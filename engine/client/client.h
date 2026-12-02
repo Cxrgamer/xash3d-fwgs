@@ -1021,6 +1021,7 @@ void V_Init (void);
 void V_Shutdown( void );
 qboolean V_PreRender( void );
 void V_PostRender( void );
+void V_GetTouchLookScale( float *yaw_scale, float *pitch_scale );
 void V_RenderView( void );
 
 //

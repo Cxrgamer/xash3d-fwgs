@@ -152,6 +152,8 @@ static CVAR_DEFINE_AUTO( touch_forwardzone, "0.06", FCVAR_FILTERABLE, "forward t
 static CVAR_DEFINE_AUTO( touch_sidezone, "0.06", FCVAR_FILTERABLE, "side touch zone" );
 static CVAR_DEFINE_AUTO( touch_pitch, "90", FCVAR_FILTERABLE, "touch pitch sensitivity" );
 static CVAR_DEFINE_AUTO( touch_yaw, "120", FCVAR_FILTERABLE, "touch yaw sensitivity" );
+static CVAR_DEFINE_AUTO( touch_look_comp, "1", FCVAR_FILTERABLE, "keep the touch look feel of the real screen when the render size has another aspect" );
+static CVAR_DEFINE_AUTO( touch_move_deadzone, "0.1", FCVAR_FILTERABLE, "movement stick dead zone (0..0.9). Weapons count any movement as moving and spread more" );
 static CVAR_DEFINE_AUTO( touch_nonlinear_look, "0", FCVAR_FILTERABLE, "enable nonlinear touch look" );
 static CVAR_DEFINE_AUTO( touch_pow_factor, "1.3", FCVAR_FILTERABLE, "set > 1 to enable" );
 static CVAR_DEFINE_AUTO( touch_pow_mult, "400.0", FCVAR_FILTERABLE, "power multiplier, usually 200-1000" );
@@ -1254,6 +1256,8 @@ void Touch_Init( void )
 	Cvar_RegisterVariable( &touch_sidezone );
 	Cvar_RegisterVariable( &touch_pitch );
 	Cvar_RegisterVariable( &touch_yaw );
+	Cvar_RegisterVariable( &touch_look_comp );
+	Cvar_RegisterVariable( &touch_move_deadzone );
 	Cvar_RegisterVariable( &touch_nonlinear_look );
 	Cvar_RegisterVariable( &touch_pow_factor );
 	Cvar_RegisterVariable( &touch_pow_mult );
@@ -1905,6 +1909,16 @@ static void Touch_Motion( int fingerID, float x, float y, float dx, float dy )
 		if( IS_NAN( dx ) || IS_NAN( dy ))
 			return;
 
+		// same movement on the real screen at any render resolution
+		if( touch_look_comp.value )
+		{
+			float yaw_scale, pitch_scale;
+
+			V_GetTouchLookScale( &yaw_scale, &pitch_scale );
+			dx *= yaw_scale;
+			dy *= pitch_scale;
+		}
+
 		// accumulate
 		touch.yaw -= dx * touch_yaw.value;
 		touch.pitch += dy * touch_pitch.value;
@@ -2373,6 +2387,37 @@ int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx
 	return Touch_ControlsEvent( type, fingerID, x, y, dx, dy );
 }
 
+/*
+====================
+Touch_ApplyMoveDeadzone
+
+A thumb resting on an analog stick always sends a tiny, non-zero movement.
+Weapons treat any speed above zero as "moving" and use a bigger spread, so
+a keyboard player standing still shoots tighter than a thumb on the stick.
+Ignore the first part of the stick travel and rescale the rest to 0..1.
+====================
+*/
+static void Touch_ApplyMoveDeadzone( float *forward, float *side )
+{
+	float deadzone = bound( 0.0f, touch_move_deadzone.value, 0.9f );
+	float length, scale;
+
+	if( deadzone <= 0.0f )
+		return;
+
+	length = sqrtf( *forward * *forward + *side * *side );
+
+	if( length <= deadzone )
+	{
+		*forward = *side = 0.0f;
+		return;
+	}
+
+	scale = (( length - deadzone ) / ( 1.0f - deadzone )) / length;
+	*forward *= scale;
+	*side *= scale;
+}
+
 void Touch_GetMove( float *forward, float *side, float *pitch, float *yaw )
 {
 	if( cls.key_dest != key_game || touch.state != state_none || ( !touch_enable.value && !touch.clientonly ))
@@ -2380,8 +2425,11 @@ void Touch_GetMove( float *forward, float *side, float *pitch, float *yaw )
 	if( cls.key_dest == key_game && touch.state == state_none &&
 		( touch_enable.value || touch.clientonly ) && ( !touch.move_stick || touch.move_finger != -1 ))
 	{
-		*forward += touch.forward;
-		*side += touch.side;
+		float move_forward = touch.forward, move_side = touch.side;
+
+		Touch_ApplyMoveDeadzone( &move_forward, &move_side );
+		*forward += move_forward;
+		*side += move_side;
 	}
 	*pitch += touch.pitch;
 	*yaw += touch.yaw;
