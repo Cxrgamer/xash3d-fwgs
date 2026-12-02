@@ -2956,6 +2956,9 @@ static void CL_ServerList( netadr_t from, sizebuf_t *msg )
 		}
 	}
 
+	netadr_t last = { 0 };
+	qboolean have_last = false, list_end = false;
+
 	// serverlist got from masterserver
 	while( MSG_GetNumBitsLeft( msg ) > 8 )
 	{
@@ -2978,11 +2981,22 @@ static void CL_ServerList( netadr_t from, sizebuf_t *msg )
 
 		// list is ends here
 		if( !servadr.port )
+		{
+			list_end = true;
 			break;
+		}
 
 		NET_Config( true, false ); // allow remote
 		NET_QueryServerByAddress( servadr, proto );
+
+		last = servadr;
+		have_last = true;
 	}
+
+	// GoldSrc masters send the list in batches, ask for the next one until
+	// the master ends it with 0.0.0.0:0
+	if( proto == PROTO_GOLDSRC && have_last && !list_end )
+		NET_MasterQueryNextPage( from, last );
 
 	CL_NotifyServerListResponse();
 }

@@ -32,6 +32,10 @@ typedef struct master_s
 	double last_heartbeat;
 
 	double resolve_time;
+
+	// GoldSrc masters answer in batches, see NET_MasterQueryNextPage
+	int pages;
+	netadr_t last_seed;
 } master_t;
 
 typedef struct masterstatic_s
@@ -47,6 +51,7 @@ static struct masterlist_s
 	master_t *head, *tail;
 	masterstatic_t *static_head, *static_tail;
 	qboolean modified;
+	string filter; // filter of the last NET_MasterQuery, reused to ask for the next batch
 } ml;
 
 static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat to console" );
@@ -54,14 +59,31 @@ static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat t
 #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
 #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
 #define NEGATIVE_RESOLVE_EXPIRE_SECONDS (300.0f) // negative cache: 5 minutes
+#define MASTER_MAX_PAGES                30       // GoldSrc batches (~230 servers each) requested per master and refresh
+#define MASTER_FIRST_SEED               "0.0.0.0:0"
 
-static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t key, qboolean nat, const char *filter, connprotocol_t proto )
+static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t key, qboolean nat, const char *filter, connprotocol_t proto, const char *seed )
 {
-	// TODO: pagination and region
-	Q_strncpy( buf, A2M_SCAN_REQUEST, size );
+	// TODO: region
+	// layout: '1', region, "<seed ip:port>", 0, "<filter>", 0
+	// seed is 0.0.0.0:0 for the first batch, or the last server received for the next one
+	size_t seed_len, header;
 
-	char *info = buf + sizeof( A2M_SCAN_REQUEST ) - 1;
-	size_t remaining = size - sizeof( A2M_SCAN_REQUEST );
+	if( !seed )
+		seed = MASTER_FIRST_SEED;
+
+	seed_len = Q_strlen( seed );
+	header = 2 + seed_len + 1; // two header bytes, seed and its terminator
+
+	if( header + 2 >= size )
+		return 0;
+
+	buf[0] = A2M_SCAN_REQUEST[0];
+	buf[1] = A2M_SCAN_REQUEST[1];
+	memcpy( buf + 2, seed, seed_len + 1 );
+
+	char *info = buf + header;
+	size_t remaining = size - header - 1;
 
 	Q_strncpy( info, filter, remaining );
 
@@ -86,7 +108,7 @@ static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t
 		Info_SetValueForKey( info, "key", temp, remaining );
 	}
 
-	return sizeof( A2M_SCAN_REQUEST ) + Q_strlen( info );
+	return header + 1 + Q_strlen( info );
 }
 
 /*
@@ -331,13 +353,21 @@ NET_MasterQuery
 qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 {
 	char buf[512];
-	size_t len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), key, nat, filter, PROTO_CURRENT );
+	size_t len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), key, nat, filter, PROTO_CURRENT, NULL );
 	qboolean wait = NET_SendToMasters( NS_CLIENT, len, buf, PROTO_CURRENT );
+
+	// new refresh: GoldSrc masters start again from the first batch
+	Q_strncpy( ml.filter, filter, sizeof( ml.filter ));
+	for( master_t *master = ml.head; master; master = master->next )
+	{
+		master->pages = 0;
+		memset( &master->last_seed, 0, sizeof( master->last_seed ));
+	}
 
 	// goldsrc don't have nat traversal extensions
 	if( !nat )
 	{
-		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, filter, PROTO_GOLDSRC );
+		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, filter, PROTO_GOLDSRC, NULL );
 		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
 	}
 
@@ -347,6 +377,46 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 		NET_ClearSendState();
 
 	return wait;
+}
+
+static master_t *NET_GetMasterFromAdr( netadr_t adr );
+
+/*
+=================
+NET_MasterQueryNextPage
+
+A GoldSrc master sends its list in batches of about 230 servers, the last
+batch ends with 0.0.0.0:0. To get the next batch the client asks again,
+using the last server it received as the starting point.
+
+Returns true if the next batch was requested.
+=================
+*/
+qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last )
+{
+	master_t *master = NET_GetMasterFromAdr( from );
+	char buf[512];
+	size_t len;
+
+	if( !master || !master->gs || NET_NetadrType( &last ) != NA_IP )
+		return false;
+
+	// the master gave the same last server again, it ignores the starting point
+	if( NET_CompareAdr( master->last_seed, last ))
+		return false;
+
+	if( master->pages >= MASTER_MAX_PAGES )
+		return false;
+
+	len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, ml.filter, PROTO_GOLDSRC, NET_AdrToString( last ));
+	if( !len )
+		return false;
+
+	master->pages++;
+	master->last_seed = last;
+
+	NET_SendPacket( NS_CLIENT, len, buf, master->adr );
+	return true;
 }
 
 /*
@@ -705,6 +775,172 @@ static void NET_LoadMasters( void )
 	ml.modified = false;
 }
 
+#define VDF_MAX_DEPTH 8
+
+// names tried for the file, in this order (the filesystem searches the game
+// directories, so cstrike/MasterServers.vdf works). The last one is there because
+// phone browsers tend to append .html when a file is downloaded
+static const char *const master_vdf_names[] =
+{
+	"MasterServers.vdf",
+	"platform/config/MasterServers.vdf",
+	"config/MasterServers.vdf",
+	"MasterServers.vdf.html",
+};
+
+/*
+========================
+NET_AddMasterGS
+
+Add an address as GoldSrc master, unless it is already in the list
+========================
+*/
+static qboolean NET_AddMasterGS( const char *addr )
+{
+	if( !addr[0] )
+		return false;
+
+	for( master_t *master = ml.head; master; master = master->next )
+	{
+		if( !Q_stricmp( master->address, addr ))
+			return false;
+	}
+
+	NET_AddMaster( addr )->gs = true;
+	return true;
+}
+
+/*
+========================
+NET_ParseMasterVDF
+
+Parse MasterServers.vdf, the file used by GoldSrc clients (Steam and non-Steam):
+
+"MasterServers"
+{
+	"hl1"
+	{
+		"0"
+		{
+			"addr"	"ms.varq.net:27010"
+		}
+	}
+	"hl2"
+	{
+		...
+	}
+}
+
+Every "addr" inside "hl1" (GoldSrc) is added as a GoldSrc master. "hl2" is for
+the Source engine and is ignored. Returns how many masters were added.
+========================
+*/
+static int NET_ParseMasterVDF( char *data )
+{
+	char key[MAX_TOKEN], value[MAX_TOKEN];
+	char section[VDF_MAX_DEPTH][64];
+	qboolean key_quoted, value_quoted;
+	int depth = 0, count = 0;
+	char *pfile = data;
+
+	// skip UTF-8 BOM
+	if( !memcmp( pfile, "\xEF\xBB\xBF", 3 ))
+		pfile += 3;
+
+	memset( section, 0, sizeof( section ));
+
+	while(( pfile = COM_ParseFileSafe( pfile, key, sizeof( key ), 0, NULL, &key_quoted )) != NULL )
+	{
+		if( !key_quoted && !Q_strcmp( key, "}" ))
+		{
+			if( depth > 0 )
+				depth--;
+			continue;
+		}
+
+		pfile = COM_ParseFileSafe( pfile, value, sizeof( value ), 0, NULL, &value_quoted );
+		if( !pfile )
+			break;
+
+		if( !value_quoted && !Q_strcmp( value, "}" ))
+		{
+			// key without a value
+			if( depth > 0 )
+				depth--;
+			continue;
+		}
+
+		if( !value_quoted && !Q_strcmp( value, "{" ))
+		{
+			// "name" { opens a section; keep counting when too deep so braces stay balanced
+			if( depth < VDF_MAX_DEPTH )
+				Q_strncpy( section[depth], key, sizeof( section[0] ));
+			depth++;
+			continue;
+		}
+
+		// "key" "value", only "addr" inside "hl1" matters
+		if( depth >= 2 && depth <= VDF_MAX_DEPTH && !Q_stricmp( key, "addr" ) && !Q_stricmp( section[1], "hl1" ))
+		{
+			if( NET_AddMasterGS( value ))
+				count++;
+		}
+	}
+
+	return count;
+}
+
+/*
+========================
+NET_LoadMastersVDF
+
+Load GoldSrc master servers from MasterServers.vdf. Without a name it tries
+the usual places. Returns how many masters were added, -1 if no file was found
+========================
+*/
+static int NET_LoadMastersVDF( const char *name )
+{
+	const char *found = NULL;
+	byte *data = NULL;
+	int count;
+
+	if( name && name[0] )
+	{
+		data = FS_LoadFile( name, NULL, false );
+		found = name;
+	}
+	else
+	{
+		for( int i = 0; i < ARRAYSIZE( master_vdf_names ) && !data; i++ )
+		{
+			data = FS_LoadFile( master_vdf_names[i], NULL, false );
+			found = master_vdf_names[i];
+		}
+	}
+
+	if( !data )
+		return -1;
+
+	count = NET_ParseMasterVDF(( char * )data );
+	Mem_Free( data );
+
+	Con_Reportf( "masterservers: %s yielded %d GoldSrc master(s)\n", found, count );
+	return count;
+}
+
+static void NET_LoadMastersVDF_f( void )
+{
+	int count = NET_LoadMastersVDF( Cmd_Argv( 1 ));
+
+	if( count < 0 )
+	{
+		Con_Printf( S_ERROR "MasterServers.vdf not found, put it in the game folder (cstrike) or use: loadmastervdf <file>\n" );
+		return;
+	}
+
+	Con_Printf( "Added %d GoldSrc master(s) from MasterServers.vdf, use `listmasters` to see them\n", count );
+}
+
 /*
 ========================
 NET_SaveMasters
@@ -766,6 +1002,7 @@ void NET_InitMasters( void )
 	Cmd_AddRestrictedCommand( "addmasterstatic", NET_AddMasterStatic_f, "add static HTTP masterserver base URL" );
 	Cmd_AddRestrictedCommand( "clearmasters", NET_ClearMasters_f, "clear masterserver list" );
 	Cmd_AddCommand( "listmasters", NET_ListMasters_f, "list masterservers" );
+	Cmd_AddRestrictedCommand( "loadmastervdf", NET_LoadMastersVDF_f, "load GoldSrc masterservers from MasterServers.vdf" );
 
 	Cvar_RegisterVariable( &sv_verbose_heartbeats );
 
@@ -779,4 +1016,5 @@ void NET_InitMasters( void )
 	// FIXME: cloudflare'd sources both HTTP and HTTPS
 
 	NET_LoadMasters();
+	NET_LoadMastersVDF( NULL );
 }
