@@ -276,12 +276,51 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height, 
 }
 
 /*
+====================
+V_GetDisplayAspectCorrection
+
+On Android the game may render into a fixed-size surface (-width/-height)
+that the system stretches over the real screen. The launcher passes the real
+screen size as -dispwidth/-dispheight. Returns the factor by which the render
+width must be multiplied so the FOV is computed for the real screen aspect,
+which keeps the stretched picture undistorted and the touch look the same as
+at native resolution. Returns 1.0 when nothing was passed.
+====================
+*/
+static float V_GetDisplayAspectCorrection( void )
+{
+	static int disp_w = -1, disp_h = -1;
+	float disp_aspect, render_aspect;
+
+	if( disp_w < 0 )
+	{
+		Sys_GetIntFromCmdLine( "-dispwidth", &disp_w );
+		Sys_GetIntFromCmdLine( "-dispheight", &disp_h );
+	}
+
+	if( disp_w < 1 || disp_h < 1 || refState.width < 1 || refState.height < 1 )
+		return 1.0f;
+
+	disp_aspect = (float)disp_w / (float)disp_h;
+	render_aspect = (float)refState.width / (float)refState.height;
+
+	// the render and the screen must have the same orientation
+	if(( disp_aspect >= 1.0f ) != ( render_aspect >= 1.0f ))
+		disp_aspect = 1.0f / disp_aspect;
+
+	return disp_aspect / render_aspect;
+}
+
+/*
 =============
 V_GetRefParams
 =============
 */
 static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
 {
+	float fov_width, fov_height;
+	qboolean wide;
+
 	// part1: deniable updates
 	VectorCopy( fd->simvel, cl.simvel );
 	VectorCopy( fd->simorg, cl.simorg );
@@ -306,12 +345,22 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
 	// calc FOV
 	rvp->fov_x = bound( 10.0f, cl.local.scr_fov, 150.0f ); // this is a final fov value
 
+	// compute FOV for the real screen aspect, not for the render size, so a
+	// stretched low resolution render keeps the proportions of native one
+	fov_width = clgame.viewport[2] * V_GetDisplayAspectCorrection();
+	fov_height = clgame.viewport[3];
+
+	if( fov_width == (float)clgame.viewport[2] )
+		wide = refState.wideScreen;
+	else wide = fabs( fov_width * 3.0f - fov_height * 4.0f ) > fov_height * 0.01f
+		&& fabs( fov_width * 4.0f - fov_height * 5.0f ) > fov_height * 0.01f;
+
 	// first we need to compute FOV and other things that needs for frustum properly work
-	rvp->fov_y = V_CalcFov( &rvp->fov_x, clgame.viewport[2], clgame.viewport[3] );
+	rvp->fov_y = V_CalcFov( &rvp->fov_x, fov_width, fov_height );
 
 	// adjust FOV for widescreen
-	if( refState.wideScreen && r_adjust_fov.value )
-		V_AdjustFov( &rvp->fov_x, &rvp->fov_y, clgame.viewport[2], clgame.viewport[3], false );
+	if( wide && r_adjust_fov.value )
+		V_AdjustFov( &rvp->fov_x, &rvp->fov_y, fov_width, fov_height, false );
 
 	rvp->flags = 0;
 

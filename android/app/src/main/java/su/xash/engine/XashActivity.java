@@ -4,15 +4,21 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
+import android.graphics.Matrix;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings.Secure;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.DisplayCutout;
 import android.view.WindowManager;
+import android.widget.RelativeLayout;
 
 import org.libsdl.app.SDLActivity;
 
@@ -21,6 +27,7 @@ import su.xash.engine.util.Prefs;
 import su.xash.engine.util.SoftKeyboardPan;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -30,9 +37,93 @@ public class XashActivity extends SDLActivity {
 	private String mPackageName;
 	private static final String TAG = "XashActivity";
 
+	// fixed render size requested with -width/-height, 0 when the native size is used
+	private volatile int mRenderWidth;
+	private volatile int mRenderHeight;
+
+	private static int parseIntArg(String argv, String name) {
+		String[] tokens = argv.trim().split("\\s+");
+		for (int i = 0; i + 1 < tokens.length; i++) {
+			if (tokens[i].equals(name)) {
+				try {
+					return Integer.parseInt(tokens[i + 1]);
+				} catch (NumberFormatException e) {
+					return 0;
+				}
+			}
+		}
+		return 0;
+	}
+
+	// Render into a fixed size surface (-width/-height) and let Android stretch it to the whole screen.
+	private void applyFixedRenderSize() {
+		if (mSurface == null) return;
+
+		String argv = getIntent().getStringExtra("argv");
+		if (argv == null) return;
+
+		int w = parseIntArg(argv, "-width");
+		int h = parseIntArg(argv, "-height");
+		if (w < 320 || h < 200) return;
+
+		mRenderWidth = w;
+		mRenderHeight = h;
+
+		// SDL adds the surface with wrap_content, which would shrink the view to the fixed size
+		mSurface.setLayoutParams(new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+		mSurface.getHolder().setFixedSize(w, h);
+	}
+
+	// Touch and mouse positions arrive in real screen pixels, SDL expects them in render surface pixels.
+	private MotionEvent scaleToRenderSize(MotionEvent ev) {
+		if (mRenderWidth <= 0 || mSurface == null) return null;
+
+		// only touch and mouse positions, not joysticks or relative mouse movement
+		if ((ev.getSource() & InputDevice.SOURCE_CLASS_POINTER) == 0) return null;
+
+		int vw = mSurface.getWidth(), vh = mSurface.getHeight();
+		if (vw <= 0 || vh <= 0 || (vw == mRenderWidth && vh == mRenderHeight)) return null;
+
+		int[] loc = new int[2];
+		mSurface.getLocationInWindow(loc);
+
+		Matrix m = new Matrix();
+		m.postTranslate(-loc[0], -loc[1]);
+		m.postScale((float) mRenderWidth / vw, (float) mRenderHeight / vh);
+		m.postTranslate(loc[0], loc[1]);
+
+		MotionEvent copy = MotionEvent.obtain(ev);
+		copy.transform(m);
+		return copy;
+	}
+
+	@Override
+	public boolean dispatchTouchEvent(MotionEvent ev) {
+		MotionEvent scaled = scaleToRenderSize(ev);
+		if (scaled == null) return super.dispatchTouchEvent(ev);
+		try {
+			return super.dispatchTouchEvent(scaled);
+		} finally {
+			scaled.recycle();
+		}
+	}
+
+	@Override
+	public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+		MotionEvent scaled = scaleToRenderSize(ev);
+		if (scaled == null) return super.dispatchGenericMotionEvent(ev);
+		try {
+			return super.dispatchGenericMotionEvent(scaled);
+		} finally {
+			scaled.recycle();
+		}
+	}
+
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+
+		applyFixedRenderSize();
 
 		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -248,6 +339,27 @@ public class XashActivity extends SDLActivity {
 		String argv = getIntent().getStringExtra("argv");
 		if (argv == null) argv = "-console -log";
 
-		return argv.split(" ");
+		String[] args = argv.split(" ");
+
+		// tell the engine the real screen size, so it can compute the FOV for it
+		if (mRenderWidth > 0 && parseIntArg(argv, "-dispwidth") == 0) {
+			int vw = mSurface != null ? mSurface.getWidth() : 0;
+			int vh = mSurface != null ? mSurface.getHeight() : 0;
+			if (vw <= 0 || vh <= 0) {
+				DisplayMetrics dm = new DisplayMetrics();
+				getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+				vw = dm.widthPixels;
+				vh = dm.heightPixels;
+			}
+
+			List<String> list = new ArrayList<>(Arrays.asList(args));
+			list.add("-dispwidth");
+			list.add(String.valueOf(vw));
+			list.add("-dispheight");
+			list.add(String.valueOf(vh));
+			args = list.toArray(new String[0]);
+		}
+
+		return args;
 	}
 }
