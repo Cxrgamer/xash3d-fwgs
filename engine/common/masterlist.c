@@ -36,6 +36,10 @@ typedef struct master_s
 	// GoldSrc masters answer in batches, see NET_MasterQueryNextPage
 	int pages;
 	netadr_t last_seed;
+
+	// answers of this refresh, shown by listmasters
+	uint replies;
+	uint received;
 } master_t;
 
 typedef struct masterstatic_s
@@ -361,6 +365,8 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 	for( master_t *master = ml.head; master; master = master->next )
 	{
 		master->pages = 0;
+		master->replies = 0;
+		master->received = 0;
 		memset( &master->last_seed, 0, sizeof( master->last_seed ));
 	}
 
@@ -380,6 +386,24 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 }
 
 static master_t *NET_GetMasterFromAdr( netadr_t adr );
+
+/*
+=================
+NET_MasterReceived
+
+Remember that a master answered, listmasters shows it
+=================
+*/
+void NET_MasterReceived( netadr_t from, int count )
+{
+	master_t *master = NET_GetMasterFromAdr( from );
+
+	if( !master )
+		return;
+
+	master->replies++;
+	master->received += count;
+}
 
 /*
 =================
@@ -699,6 +723,11 @@ static void NET_ListMasters_f( void )
 		if( master->v6only )
 			Con_Printf( " IPv6-only");
 
+		if( master->replies )
+			Con_Printf( " [%u answer(s), %u server(s)]", master->replies, master->received );
+		else if( master->adr.type != 0 )
+			Con_Printf( " [no answer yet]" );
+
 		Con_Printf( "\n" );
 	}
 
@@ -792,7 +821,11 @@ static const char *const master_vdf_names[] =
 ========================
 NET_AddMasterGS
 
-Add an address as GoldSrc master, unless it is already in the list
+Add an address as GoldSrc master. MasterServers.vdf says it is a GoldSrc
+(hl1) master, so if the same address is already in the list as a regular
+Xash3D master (for example from xashcomm.lst), it is switched to GoldSrc,
+otherwise it would be asked in the wrong protocol and never answer.
+Returns true if the list changed.
 ========================
 */
 static qboolean NET_AddMasterGS( const char *addr )
@@ -802,8 +835,14 @@ static qboolean NET_AddMasterGS( const char *addr )
 
 	for( master_t *master = ml.head; master; master = master->next )
 	{
-		if( !Q_stricmp( master->address, addr ))
+		if( Q_stricmp( master->address, addr ))
+			continue;
+
+		if( master->gs )
 			return false;
+
+		master->gs = true;
+		return true;
 	}
 
 	NET_AddMaster( addr )->gs = true;

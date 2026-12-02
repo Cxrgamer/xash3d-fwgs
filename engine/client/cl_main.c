@@ -2958,6 +2958,7 @@ static void CL_ServerList( netadr_t from, sizebuf_t *msg )
 
 	netadr_t last = { 0 };
 	qboolean have_last = false, list_end = false;
+	int count = 0;
 
 	// serverlist got from masterserver
 	while( MSG_GetNumBitsLeft( msg ) > 8 )
@@ -2991,7 +2992,10 @@ static void CL_ServerList( netadr_t from, sizebuf_t *msg )
 
 		last = servadr;
 		have_last = true;
+		count++;
 	}
+
+	NET_MasterReceived( from, count );
 
 	// GoldSrc masters send the list in batches, ask for the next one until
 	// the master ends it with 0.0.0.0:0
