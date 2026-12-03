@@ -115,7 +115,7 @@ index 391b363..c14e6b4 100644
  				picPos.y += g_FontMgr->GetFontAscent( font );
  
 diff --git a/font/BaseFontBackend.cpp b/font/BaseFontBackend.cpp
-index abf987c..c36c3d4 100644
+index abf987c..6837896 100644
 --- a/font/BaseFontBackend.cpp
 +++ b/font/BaseFontBackend.cpp
 @@ -16,6 +16,7 @@ GNU General Public License for more details.
@@ -126,16 +126,60 @@ index abf987c..c36c3d4 100644
  #include "miniutl/utlbuffer.h"
  
  CBaseFont::CBaseFont()
-@@ -490,6 +491,8 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
+@@ -26,6 +27,7 @@ CBaseFont::CBaseFont()
+ 	m_glyphs(0, 0), m_ABCCache( 0, 0 )
+ {
+ 	m_szTextureName[0] = m_szName[0] = 0;
++	m_iStretch = 100;
+ 	SetDefLessFunc( m_glyphs );
+ 	SetDefLessFunc( m_ABCCache );
+ }
+@@ -38,6 +40,11 @@ CBaseFont::GetTextureName
+ Mangle texture name, so using same font names with different attributes will not confuse engine or font renderer
+ =========================
+ +*/
++float CBaseFont::GetStretchRatio() const
++{
++	return UI_FontStretch() * 100.0f / (float)( m_iStretch > 0 ? m_iStretch : 100 );
++}
++
+ void CBaseFont::GetTextureName( char *dst, size_t len ) const
+ {
+ 	char attribs[256];
+@@ -61,16 +68,21 @@ void CBaseFont::GetTextureName( char *dst, size_t len ) const
+ 	}
+ 	attribs[i] = 0;
+ 
++	// glyphs rendered narrower or wider for non-square pixels are a different font
++	char stretch[16] = "";
++	if( m_iStretch > 0 && m_iStretch != 100 )
++		snprintf( stretch, sizeof( stretch ), "_x%i", m_iStretch );
++
+ 	// faster loading: don't query filesystem, tell engine to skip everything and load only from buffer
+ 	if( i == 0 )
+ 	{
+-		snprintf( dst, len - 1, "#%s_%i_%i_%s_font.bmp", GetName(), GetTall(), GetWeight(), GetBackendName( ));
++		snprintf( dst, len - 1, "#%s_%i_%i%s_%s_font.bmp", GetName(), GetTall(), GetWeight(), stretch, GetBackendName( ));
+ 		dst[len - 1] = 0;
+ 	}
+ 	else
+ 	{
+ 		attribs[i] = 0;
+-		snprintf( dst, len - 1, "#%s_%i_%i_%s_%s_font.bmp", GetName(), GetTall(), GetWeight(), attribs, GetBackendName( ));
++		snprintf( dst, len - 1, "#%s_%i_%i%s_%s_%s_font.bmp", GetName(), GetTall(), GetWeight(), stretch, attribs, GetBackendName( ));
+ 		dst[len - 1] = 0;
+ 	}
+ }
+@@ -490,6 +502,8 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
  
  #ifdef SCALE_FONTS
  	float factor = (float)charH / (float)GetTall();
 +	// glyphs are narrower or wider when the render pixels are not square, see UI_VidInit
-+	float factorX = factor * UI_FontStretch();
++	float factorX = factor * GetStretchRatio();
  #endif
  
  	GetCharABCWidths( ch, a, b, c );
-@@ -501,7 +504,7 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
+@@ -501,7 +515,7 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
  #ifdef SCALE_FONTS
  		if( charH > 0 )
  		{
@@ -144,7 +188,7 @@ index abf987c..c36c3d4 100644
  		}
  		else
  #endif
-@@ -524,7 +527,7 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
+@@ -524,7 +538,7 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
  #ifdef SCALE_FONTS	// Scale font
  		if( charH > 0 )
  		{
@@ -153,7 +197,7 @@ index abf987c..c36c3d4 100644
  			charSize.h = GetHeight() * factor + 0.5f;
  		}
  		else
-@@ -546,7 +549,7 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
+@@ -546,7 +560,7 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
  #ifdef SCALE_FONTS
  	if( charH > 0 )
  	{
@@ -162,39 +206,181 @@ index abf987c..c36c3d4 100644
  	}
  #endif
  	return width;
+diff --git a/font/BaseFontBackend.h b/font/BaseFontBackend.h
+index ff53fa9..d6a570f 100644
+--- a/font/BaseFontBackend.h
++++ b/font/BaseFontBackend.h
+@@ -73,6 +73,9 @@ public:
+ 	virtual int  DrawCharacter(int ch, Point pt, int charH, const unsigned int color, bool forceAdditive = false);
+ 
+ 	inline int GetHeight() const       { return m_iHeight + GetEfxOffset(); }
++
++	// how much glyphs still have to be stretched when drawn: the font may already be rendered with the right width
++	float GetStretchRatio() const;
+ 	inline int GetTall() const         { return m_iTall; }
+ 	inline const char *GetName() const { return m_szName; }
+ 	inline int GetAscent() const       { return m_iAscent; }
+@@ -97,6 +100,7 @@ protected:
+ 
+ 	char m_szName[32];
+ 	int	 m_iTall, m_iWeight, m_iFlags, m_iHeight, m_iMaxCharWidth;
++	int	 m_iStretch; // horizontal size of rendered glyphs in percent, 100 = normal. See UI_FontStretch
+ 	int  m_iAscent;
+ 	bool m_bAdditive;
+ 
 diff --git a/font/FontManager.cpp b/font/FontManager.cpp
-index e319369..36d4a98 100644
+index e319369..3d2490c 100644
 --- a/font/FontManager.cpp
 +++ b/font/FontManager.cpp
-@@ -161,7 +161,7 @@ int CFontManager::GetCharacterWidthScaled(HFont font, int ch, int height)
+@@ -65,13 +65,17 @@ CFontManager::~CFontManager()
+ void CFontManager::VidInit( void )
+ {
+ 	static float prevScale = 0;
++	static float prevStretch = 0;
+ 
+ 	float scale = uiStatic.scaleY;
++	float stretch = UI_FontStretch();
+ 
+ 	if( !prevScale
+ #ifndef SCALE_FONTS // complete disables font re-rendering
+ 	|| fabs( scale - prevScale ) > 0.1f
+ #endif
++	// glyphs are rendered with the width the screen needs, see CStbFont::Create
++	|| fabs( stretch - prevStretch ) > 0.03f
+ 	)
+ 	{
+ 		DeleteAllFonts();
+@@ -103,6 +107,7 @@ void CFontManager::VidInit( void )
+ 			.SetOutlineSize()
+ 			.Create();
+ 		prevScale = scale;
++		prevStretch = stretch;
+ 	}
+ }
+ 
+@@ -157,11 +162,18 @@ int CFontManager::GetCharacterWidth(HFont font, int ch)
+ 	return a + b + c;
+ }
+ 
++float CFontManager::GetFontStretchRatio( HFont font )
++{
++	CBaseFont *pFont = GetIFontFromHandle( font );
++
++	return pFont ? pFont->GetStretchRatio() : 1.0f;
++}
++
+ int CFontManager::GetCharacterWidthScaled(HFont font, int ch, int height)
  {
  	return GetCharacterWidth( font, ch )
  #ifdef SCALE_FONTS
 -		* ((float)height / (float)GetFontTall( font ))
-+		* ((float)height / (float)GetFontTall( font )) * UI_FontStretch()
++		* ((float)height / (float)GetFontTall( font )) * GetFontStretchRatio( font )
  #endif
  	;
  }
-@@ -268,7 +268,7 @@ int CFontManager::CutText(HFont fontHandle, const char *text, int height, int vi
+@@ -268,7 +280,7 @@ int CFontManager::CutText(HFont fontHandle, const char *text, int height, int vi
  	utfstate_t state;
  
  #ifdef SCALE_FONTS
 -	visibleSize  = (float)visibleSize / (float)height * (float)font->GetTall();
-+	visibleSize  = (float)visibleSize / ( (float)height * UI_FontStretch()) * (float)font->GetTall();
++	visibleSize  = (float)visibleSize / ( (float)height * font->GetStretchRatio()) * (float)font->GetTall();
  #endif
  
  	int whiteSpacePos = 0;
-@@ -428,7 +428,7 @@ int CFontManager::GetTextWideScaled(HFont font, const char *text, const int heig
+@@ -428,7 +440,7 @@ int CFontManager::GetTextWideScaled(HFont font, const char *text, const int heig
  	{
  		return GetTextWide( font, text, size )
  #ifdef SCALE_FONTS
 -			* ((float)height / (float)pFont->GetTall())
-+			* ((float)height / (float)pFont->GetTall()) * UI_FontStretch()
++			* ((float)height / (float)pFont->GetTall()) * pFont->GetStretchRatio()
  #endif
  		;
  	}
+diff --git a/font/FontManager.h b/font/FontManager.h
+index edb77f2..5faa4ab 100644
+--- a/font/FontManager.h
++++ b/font/FontManager.h
+@@ -45,6 +45,7 @@ public:
+ 	bool  GetFontUnderlined( HFont font );
+ 
+ 	int   GetCharacterWidthScaled(HFont font, int ch, int charH );
++	float GetFontStretchRatio( HFont font );
+ 
+ 	void  GetTextSize( HFont font, const char *text, int *wide, int *tall = NULL, int size = -1 );
+ 
+diff --git a/font/StbFont.cpp b/font/StbFont.cpp
+index 51c2431..2fb0720 100644
+--- a/font/StbFont.cpp
++++ b/font/StbFont.cpp
+@@ -36,6 +36,7 @@ GNU General Public License for more details.
+ #endif
+ 
+ #include "Utils.h"
++#include "BaseMenu.h"
+ 
+ CStbFont::CStbFont() : CBaseFont(),
+ 	m_pFontData( NULL )
+@@ -88,6 +89,14 @@ bool CStbFont::Create( const char *name, int tall, int weight, int blur, float b
+ 
+ 	// HACKHACK: for some reason size scales between ft2 and stbtt are different
+ 	scale = stbtt_ScaleForPixelHeightPrecision( &m_fontInfo, tall + 4 );
++
++	// Render pixels that are not square (see UI_VidInit): make the glyphs narrower or wider here,
++	// instead of squeezing the finished glyphs when they are drawn, which looks rough.
++	m_iStretch = (int)( UI_FontStretch() * 100.0f + 0.5f );
++	if( m_iStretch < 25 ) m_iStretch = 25;
++	if( m_iStretch > 400 ) m_iStretch = 400;
++	if( m_iStretch > 96 && m_iStretch < 104 ) m_iStretch = 100;
++	scaleX = scale * m_iStretch / 100.0;
+ 	int x0, y0, x1, y1;
+ 
+ 	stbtt_GetFontVMetrics( &m_fontInfo, &m_iAscent, NULL, NULL );
+@@ -95,7 +104,7 @@ bool CStbFont::Create( const char *name, int tall, int weight, int blur, float b
+ 
+ 	stbtt_GetFontBoundingBox( &m_fontInfo, &x0, &y0, &x1, &y1 );
+ 	m_iHeight = round(( y1 - y0 ) * scale ); // maybe wrong!
+-	m_iMaxCharWidth = round(( x1 - x0 ) * scale ); // maybe wrong!
++	m_iMaxCharWidth = round(( x1 - x0 ) * scaleX ); // maybe wrong!
+ 
+ 	return true;
+ }
+@@ -109,7 +118,7 @@ void CStbFont::GetCharRGBA(int ch, Point pt, Size sz, unsigned char *rgba, Size
+ 
+ 	int bm_top, bm_left, bm_rows, bm_width;
+ 
+-	buf = stbtt_GetCodepointBitmap( &m_fontInfo, scale, scale, ch, &bm_width, &bm_rows, &bm_left, &bm_top );
++	buf = stbtt_GetCodepointBitmap( &m_fontInfo, scaleX, scale, ch, &bm_width, &bm_rows, &bm_left, &bm_top );
+ 
+ 	// see where we should start rendering
+ 	const int pushDown = m_iAscent + bm_top;
+@@ -174,9 +183,9 @@ void CStbFont::GetCharABCWidthsNoCache(int ch, int &a, int &b, int &c)
+ 	stbtt_GetCodepointHMetrics( &m_fontInfo, ch, &horiAdvance, &horiBearingX );
+ 	width = x1 - x0;
+ 
+-	a = round( horiBearingX * scale );
+-	b = round( width * scale );
+-	c = round(( horiAdvance - horiBearingX - width ) * scale );
++	a = round( horiBearingX * scaleX );
++	b = round( width * scaleX );
++	c = round(( horiAdvance - horiBearingX - width ) * scaleX );
+ }
+ 
+ bool CStbFont::HasChar(int ch) const
+diff --git a/font/StbFont.h b/font/StbFont.h
+index 8c67f64..e6a46b5 100644
+--- a/font/StbFont.h
++++ b/font/StbFont.h
+@@ -42,7 +42,7 @@ private:
+ 	byte *m_pFontData;
+ 	stbtt_fontinfo m_fontInfo;
+ 
+-	double scale;
++	double scale, scaleX;
+ 
+ 	friend class CFontManager;
+ };
 diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
-index b374a97..2f206e7 100644
+index b374a97..5c2f223 100644
 --- a/menus/ServerBrowser.cpp
 +++ b/menus/ServerBrowser.cpp
 @@ -43,6 +43,34 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -455,7 +641,7 @@ index b374a97..2f206e7 100644
 +	filterBest.iFgTextColor = uiInputFgColor - 0x00151515;
 +	filterBest.SetCharSize( QM_SMALLFONT );
 +	filterBest.SetSize( 100, 30 );
-+	filterBest.szStatusText = "Best: only servers with players, low ping and many players first";
++	filterBest.szStatusText = "Best: low ping + many players";
 +	SET_EVENT_MULTI( filterBest.onChanged,
 +	{
 +		CMenuDropDownInt *self = (CMenuDropDownInt*)pSelf;
