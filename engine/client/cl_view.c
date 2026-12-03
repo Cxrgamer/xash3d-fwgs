@@ -277,6 +277,52 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height, 
 
 /*
 ====================
+CL_GetPixelAspect
+
+Returns a pointer to the shape of one rendered pixel as it looks on the real
+screen (width / height). It is 1.0 at native resolution. With a fixed
+-width/-height that Android stretches over the screen with another aspect,
+pixels become wide or tall and the menu looks stretched. The menu reads this
+(as the "PixelAspect" native object) to draw itself with correct proportions.
+====================
+*/
+const float *CL_GetPixelAspect( void )
+{
+	static int disp_w = -1, disp_h = -1;
+	static float aspect = 1.0f;
+	float disp_aspect, render_aspect;
+
+	aspect = 1.0f;
+
+	if( disp_w < 0 )
+	{
+		disp_w = disp_h = 0;
+		Sys_GetIntFromCmdLine( "-dispwidth", &disp_w );
+		Sys_GetIntFromCmdLine( "-dispheight", &disp_h );
+	}
+
+	if( disp_w < 1 || disp_h < 1 || refState.width < 1 || refState.height < 1 )
+		return &aspect;
+
+	disp_aspect = (float)disp_w / (float)disp_h;
+	render_aspect = (float)refState.width / (float)refState.height;
+
+	// the render and the screen must have the same orientation
+	if(( disp_aspect >= 1.0f ) != ( render_aspect >= 1.0f ))
+		disp_aspect = 1.0f / disp_aspect;
+
+	aspect = disp_aspect / render_aspect;
+
+	// ignore noise and nonsense values
+	if( aspect > 0.99f && aspect < 1.01f )
+		aspect = 1.0f;
+	else aspect = bound( 0.25f, aspect, 4.0f );
+
+	return &aspect;
+}
+
+/*
+====================
 V_GetTouchLookScale
 
 Touch look is measured in degrees per screen size. When the game renders

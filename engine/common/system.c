@@ -748,6 +748,12 @@ void *Sys_GetNativeObject( const char *obj )
 	if( !Q_strcmp( obj, "MenuFactory" ))
 		return UI_GetMenuFactory();
 
+#if !XASH_DEDICATED
+	// shape of a rendered pixel on the real screen, the menu uses it to not look stretched
+	if( !Q_strcmp( obj, "PixelAspect" ))
+		return (void *)CL_GetPixelAspect();
+#endif
+
 	void *ptr = FS_GetNativeObject( obj );
 
 	if( ptr )

@@ -912,6 +912,9 @@ qboolean NET_GetMaster( netadr_t from, uint *challenge, double *last_heartbeat )
 qboolean NET_MasterQuery( uint32_t key, qboolean net, const char *filter );
 qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last );
 void NET_MasterReceived( netadr_t from, int count );
+#if !XASH_DEDICATED
+const float *CL_GetPixelAspect( void );
+#endif
 qboolean NET_MasterIsPaging( void );
 void NET_QueryServerByAddress( netadr_t adr, connprotocol_t proto );
 
