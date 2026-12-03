@@ -1372,7 +1372,24 @@ qboolean UI_LoadProgs( void )
 
 	COM_GetCommonLibraryPath( LIBRARY_GAMEUI, dllpath, sizeof( dllpath ));
 
-	if(!( gameui.hInstance = COM_LoadLibrary( dllpath, false, false )))
+#if XASH_ANDROID
+	// A game folder can carry its own menu library (the cs16-client package does).
+	// It is found first and hides the menu built into this APK, so the changes made
+	// to that menu never show up. Use the APK menu, unless -menulib or -gamemenu is given.
+	if( COM_StringEmpty( host.menulib ) && !Sys_CheckParm( "-gamemenu" ))
+	{
+		string apkmenu = OS_LIB_PREFIX "menu." OS_LIB_EXT;
+
+		FS_AllowDirectPaths( true );
+		gameui.hInstance = COM_LoadLibrary( apkmenu, false, true );
+		FS_AllowDirectPaths( false );
+
+		if( gameui.hInstance )
+			Con_Printf( "Using the menu library built into the APK\n" );
+	}
+#endif
+
+	if( !gameui.hInstance && !( gameui.hInstance = COM_LoadLibrary( dllpath, false, false )))
 	{
 		string path = OS_LIB_PREFIX "menu." OS_LIB_EXT;
 
