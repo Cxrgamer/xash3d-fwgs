@@ -1,8 +1,40 @@
 diff --git a/BaseMenu.cpp b/BaseMenu.cpp
-index a1f773c..99980ad 100755
+index a1f773c..f4e386a 100755
 --- a/BaseMenu.cpp
 +++ b/BaseMenu.cpp
-@@ -1091,14 +1091,29 @@ int UI_VidInit( void )
+@@ -623,6 +623,19 @@ void UI_PrepareSingleplayerGame( int skill )
+ // =====================================================================
+ 
+ 
++// shape of a rendered pixel on the real screen, asked to the engine
++static float UI_GetPixelAspect( void )
++{
++	if( EngFuncs::textfuncs.pfnGetNativeObject )
++	{
++		const float *pa = (const float *)EngFuncs::textfuncs.pfnGetNativeObject( "PixelAspect" );
++		if( pa && *pa > 0.25f && *pa < 4.0f )
++			return *pa;
++	}
++
++	return 1.0f;
++}
++
+ static bool UI_UpdateWindowInsets( void )
+ {
+ 	const float *insets = NULL;
+@@ -656,7 +669,10 @@ void UI_UpdateMenu( float flTime )
+ 	if( !uiStatic.initialized )
+ 		return;
+ 
+-	if( UI_UpdateWindowInsets() )
++	// the screen aspect can change after the menu started (ui_screenaspect)
++	bool pixelAspectChanged = fabsf( UI_GetPixelAspect() - uiStatic.pixelAspect ) > 0.005f;
++
++	if( UI_UpdateWindowInsets() || pixelAspectChanged )
+ 		UI_VidInit();
+ 
+ 	static bool loadStuff = true;
+@@ -1091,14 +1107,23 @@ int UI_VidInit( void )
  	float width = ScreenWidth - uiStatic.safeLeft - uiStatic.safeRight;
  	float height = ScreenHeight - uiStatic.safeTop - uiStatic.safeBottom;
  
@@ -10,13 +42,7 @@ index a1f773c..99980ad 100755
 +	// When the game renders into a fixed size surface that Android stretches over
 +	// the screen with another aspect, the pixels are wider or taller than square.
 +	// The engine tells us how much, so the menu can be drawn with the right proportions.
-+	uiStatic.pixelAspect = 1.0f;
-+	if( EngFuncs::textfuncs.pfnGetNativeObject )
-+	{
-+		const float *pa = (const float *)EngFuncs::textfuncs.pfnGetNativeObject( "PixelAspect" );
-+		if( pa && *pa > 0.25f && *pa < 4.0f )
-+			uiStatic.pixelAspect = *pa;
-+	}
++	uiStatic.pixelAspect = UI_GetPixelAspect();
 +
 +	// a virtual unit must be square on the real screen: scaleX * pixelAspect == scaleY
 +	// (the real screen aspect is the render aspect multiplied by the pixel aspect)

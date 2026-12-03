@@ -286,25 +286,52 @@ pixels become wide or tall and the menu looks stretched. The menu reads this
 (as the "PixelAspect" native object) to draw itself with correct proportions.
 ====================
 */
-const float *CL_GetPixelAspect( void )
+static convar_t *ui_screenaspect;
+static void CL_PixelAspect_f( void );
+
+static float CL_GetScreenAspect( int *disp_w, int *disp_h )
 {
-	static int disp_w = -1, disp_h = -1;
-	static float aspect = 1.0f;
-	float disp_aspect, render_aspect;
+	static int w = -1, h = -1;
 
-	aspect = 1.0f;
-
-	if( disp_w < 0 )
+	if( w < 0 )
 	{
-		disp_w = disp_h = 0;
-		Sys_GetIntFromCmdLine( "-dispwidth", &disp_w );
-		Sys_GetIntFromCmdLine( "-dispheight", &disp_h );
+		w = h = 0;
+		Sys_GetIntFromCmdLine( "-dispwidth", &w );
+		Sys_GetIntFromCmdLine( "-dispheight", &h );
 	}
 
-	if( disp_w < 1 || disp_h < 1 || refState.width < 1 || refState.height < 1 )
+	*disp_w = w;
+	*disp_h = h;
+
+	// set by hand, for when the launcher doesn't tell the screen size
+	if( ui_screenaspect && ui_screenaspect->value > 0.1f )
+		return ui_screenaspect->value;
+
+	if( w < 1 || h < 1 )
+		return 0.0f;
+
+	return (float)w / (float)h;
+}
+
+const float *CL_GetPixelAspect( void )
+{
+	static float aspect = 1.0f;
+	float disp_aspect, render_aspect;
+	int dw, dh;
+
+	if( !ui_screenaspect )
+	{
+		ui_screenaspect = Cvar_Get( "ui_screenaspect", "0", FCVAR_ARCHIVE,
+			"real screen aspect (width / height, for example 2.28) when the game renders at a fixed resolution with another aspect, 0 = automatic" );
+		Cmd_AddCommand( "pixelaspect", CL_PixelAspect_f, "show how the menu sees the screen aspect" );
+	}
+
+	aspect = 1.0f;
+	disp_aspect = CL_GetScreenAspect( &dw, &dh );
+
+	if( disp_aspect <= 0.0f || refState.width < 1 || refState.height < 1 )
 		return &aspect;
 
-	disp_aspect = (float)disp_w / (float)disp_h;
 	render_aspect = (float)refState.width / (float)refState.height;
 
 	// the render and the screen must have the same orientation
@@ -319,6 +346,23 @@ const float *CL_GetPixelAspect( void )
 	else aspect = bound( 0.25f, aspect, 4.0f );
 
 	return &aspect;
+}
+
+/*
+====================
+CL_PixelAspect_f
+====================
+*/
+static void CL_PixelAspect_f( void )
+{
+	int dw, dh;
+	float screen = CL_GetScreenAspect( &dw, &dh );
+
+	Con_Printf( "render size: %dx%d\n", refState.width, refState.height );
+	Con_Printf( "-dispwidth/-dispheight: %dx%d\n", dw, dh );
+	Con_Printf( "ui_screenaspect: %g\n", ui_screenaspect ? ui_screenaspect->value : 0.0f );
+	Con_Printf( "screen aspect used: %g\n", screen );
+	Con_Printf( "pixel aspect: %g (1 = not stretched)\n", *CL_GetPixelAspect( ));
 }
 
 /*
@@ -338,7 +382,7 @@ rendered is not changed. The launcher passes the real screen size as
 */
 void V_GetTouchLookScale( float *yaw_scale, float *pitch_scale )
 {
-	static int disp_w = -1, disp_h = -1;
+	int disp_w, disp_h;
 	float disp_aspect, render_aspect, native_width;
 	float width, height, scr_fov;
 	float render_x, render_y, native_x, native_y;
@@ -347,19 +391,14 @@ void V_GetTouchLookScale( float *yaw_scale, float *pitch_scale )
 
 	*yaw_scale = *pitch_scale = 1.0f;
 
-	if( disp_w < 0 )
-	{
-		Sys_GetIntFromCmdLine( "-dispwidth", &disp_w );
-		Sys_GetIntFromCmdLine( "-dispheight", &disp_h );
-	}
+	disp_aspect = CL_GetScreenAspect( &disp_w, &disp_h );
 
 	width = clgame.viewport[2];
 	height = clgame.viewport[3];
 
-	if( disp_w < 1 || disp_h < 1 || width < 1.0f || height < 1.0f )
+	if( disp_aspect <= 0.0f || width < 1.0f || height < 1.0f )
 		return;
 
-	disp_aspect = (float)disp_w / (float)disp_h;
 	render_aspect = width / height;
 
 	// the render and the screen must have the same orientation
