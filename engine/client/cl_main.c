@@ -1373,6 +1373,8 @@ static void CL_SendGetChallenge( netadr_t to )
 	Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_GETCHALLENGE" steam\n" );
 }
 
+static void CL_MasterPoolFrame( void );
+
 /*
 =================
 CL_CheckForResend
@@ -1386,6 +1388,8 @@ static void CL_CheckForResend( void )
 
 	if( cls.internetservers_wait )
 		cls.internetservers_wait = NET_MasterQuery( 1, cls.internetservers_nat, cls.internetservers_customfilter );
+
+	CL_MasterPoolFrame();
 
 	// if the local server is running and we aren't then connect
 	if( cls.state == ca_disconnected && SV_Active( ))
@@ -2923,6 +2927,95 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
 
 /*
 =================
+Master server query pool
+
+mainui measures the first ping of a server as the time since the master
+answered. GoldSrc masters answer in batches and each batch costs one trip to
+the master (200 ms and more for a far master), so the servers of the later
+batches would all show that much extra ping, and the ping filter would hide
+them. So the addresses of all batches are collected first and the servers are
+queried together, after the ping timer was reset once.
+=================
+*/
+#define CL_MASTER_POOL_MAX      8192
+#define CL_MASTER_POOL_SETTLE   1.0 // seconds, lets all masters start answering
+#define CL_MASTER_POOL_MAX_WAIT 6.0 // seconds, never wait longer for the batches
+
+static struct
+{
+	netadr_t list[CL_MASTER_POOL_MAX];
+	int      count;
+	double   first_time;
+} cl_master_pool;
+
+static void CL_MasterPoolFlush( void )
+{
+	int i, n = 0;
+
+	if( !cl_master_pool.count )
+		return;
+
+	// several masters list the same servers, query every server once
+	qsort( cl_master_pool.list, cl_master_pool.count, sizeof( cl_master_pool.list[0] ), NET_CompareAdrSort );
+
+	for( i = 0; i < cl_master_pool.count; i++ )
+	{
+		if( n && NET_CompareAdr( cl_master_pool.list[n - 1], cl_master_pool.list[i] ))
+			continue;
+
+		cl_master_pool.list[n++] = cl_master_pool.list[i];
+	}
+
+	// ping is measured from this moment, all queries leave together
+	UI_ResetPing();
+	cls.internetservers_pending = false;
+
+	NET_Config( true, false ); // allow remote
+
+	for( i = 0; i < n; i++ )
+		NET_QueryServerByAddress( cl_master_pool.list[i], PROTO_GOLDSRC );
+
+	cl_master_pool.count = 0;
+}
+
+static void CL_MasterPoolAdd( netadr_t adr )
+{
+	if( cl_master_pool.count >= CL_MASTER_POOL_MAX )
+		CL_MasterPoolFlush();
+
+	if( !cl_master_pool.count )
+		cl_master_pool.first_time = host.realtime;
+
+	cl_master_pool.list[cl_master_pool.count++] = adr;
+}
+
+/*
+=================
+CL_MasterPoolFrame
+
+Called every frame, queries the collected servers once the masters are done
+=================
+*/
+static void CL_MasterPoolFrame( void )
+{
+	double elapsed;
+
+	if( !cl_master_pool.count )
+		return;
+
+	elapsed = host.realtime - cl_master_pool.first_time;
+
+	if( elapsed < CL_MASTER_POOL_SETTLE )
+		return;
+
+	if( elapsed < CL_MASTER_POOL_MAX_WAIT && NET_MasterIsPaging( ))
+		return;
+
+	CL_MasterPoolFlush();
+}
+
+/*
+=================
 CL_NotifyServerListResponse
 
 =================
@@ -2987,8 +3080,15 @@ static void CL_ServerList( netadr_t from, sizebuf_t *msg )
 			break;
 		}
 
-		NET_Config( true, false ); // allow remote
-		NET_QueryServerByAddress( servadr, proto );
+		if( proto == PROTO_GOLDSRC )
+		{
+			CL_MasterPoolAdd( servadr );
+		}
+		else
+		{
+			NET_Config( true, false ); // allow remote
+			NET_QueryServerByAddress( servadr, proto );
+		}
 
 		last = servadr;
 		have_last = true;
@@ -3002,7 +3102,9 @@ static void CL_ServerList( netadr_t from, sizebuf_t *msg )
 	if( proto == PROTO_GOLDSRC && have_last && !list_end )
 		NET_MasterQueryNextPage( from, last );
 
-	CL_NotifyServerListResponse();
+	// GoldSrc servers are queried by CL_MasterPoolFrame, which resets the ping timer
+	if( proto != PROTO_GOLDSRC )
+		CL_NotifyServerListResponse();
 }
 
 /*

@@ -36,6 +36,8 @@ typedef struct master_s
 	// GoldSrc masters answer in batches, see NET_MasterQueryNextPage
 	int pages;
 	netadr_t last_seed;
+	qboolean paging;     // the next batch was requested and did not arrive yet
+	double page_deadline;
 
 	// answers of this refresh, shown by listmasters
 	uint replies;
@@ -59,11 +61,12 @@ static struct masterlist_s
 } ml;
 
 static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat to console" );
+static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches (about 230 servers each) to request from every GoldSrc masterserver, 1 asks only the first one" );
 
 #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
 #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
 #define NEGATIVE_RESOLVE_EXPIRE_SECONDS (300.0f) // negative cache: 5 minutes
-#define MASTER_MAX_PAGES                30       // GoldSrc batches (~230 servers each) requested per master and refresh
+#define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
 #define MASTER_FIRST_SEED               "0.0.0.0:0"
 
 static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t key, qboolean nat, const char *filter, connprotocol_t proto, const char *seed )
@@ -365,6 +368,7 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 	for( master_t *master = ml.head; master; master = master->next )
 	{
 		master->pages = 0;
+		master->paging = false;
 		master->replies = 0;
 		master->received = 0;
 		memset( &master->last_seed, 0, sizeof( master->last_seed ));
@@ -403,6 +407,26 @@ void NET_MasterReceived( netadr_t from, int count )
 
 	master->replies++;
 	master->received += count;
+	master->paging = false;
+}
+
+/*
+=================
+NET_MasterIsPaging
+
+True while some GoldSrc master still owes us a batch, the client waits for
+them before it queries the servers, see CL_MasterPoolFrame
+=================
+*/
+qboolean NET_MasterIsPaging( void )
+{
+	for( master_t *master = ml.head; master; master = master->next )
+	{
+		if( master->paging && host.realtime < master->page_deadline )
+			return true;
+	}
+
+	return false;
 }
 
 /*
@@ -429,7 +453,7 @@ qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last )
 	if( NET_CompareAdr( master->last_seed, last ))
 		return false;
 
-	if( master->pages >= MASTER_MAX_PAGES )
+	if( master->pages >= (int)cl_master_pages.value - 1 ) // the first batch is page 1
 		return false;
 
 	len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, ml.filter, PROTO_GOLDSRC, NET_AdrToString( last ));
@@ -438,6 +462,8 @@ qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last )
 
 	master->pages++;
 	master->last_seed = last;
+	master->paging = true;
+	master->page_deadline = host.realtime + MASTER_PAGE_TIMEOUT;
 
 	NET_SendPacket( NS_CLIENT, len, buf, master->adr );
 	return true;
@@ -1044,6 +1070,7 @@ void NET_InitMasters( void )
 	Cmd_AddRestrictedCommand( "loadmastervdf", NET_LoadMastersVDF_f, "load GoldSrc masterservers from MasterServers.vdf" );
 
 	Cvar_RegisterVariable( &sv_verbose_heartbeats );
+	Cvar_RegisterVariable( &cl_master_pages );
 
 #if 0
 	NET_AddMasterStatic( "http://meltdown.lan/test" );
@@ -1053,6 +1080,10 @@ void NET_InitMasters( void )
 	NET_AddMasterStatic( "http://xash.su/server-list" );
 	// FIXME: https raw.githubcontent source
 	// FIXME: cloudflare'd sources both HTTP and HTTPS
+
+	// Valve's own GoldSrc masterserver, it lists the Steam servers of Counter-Strike 1.6.
+	// Added first so xashcomm.lst and MasterServers.vdf only add what is missing
+	NET_AddMaster( "hl1master.steampowered.com:27010" )->gs = true;
 
 	NET_LoadMasters();
 	NET_LoadMastersVDF( NULL );
