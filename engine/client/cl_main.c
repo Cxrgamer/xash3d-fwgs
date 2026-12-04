@@ -3888,9 +3888,43 @@ static qboolean CL_ShouldRescanFilesystem( void )
 	return retval;
 }
 
+/*
+=================
+CL_LoadingKeepAlive
+
+Loading a map, its models and sounds blocks the main loop for a long time, most
+of all the first time after the game was started, when the files are not in the
+cache of the system yet (and on a phone the storage is slow). Nothing is sent
+to the server meanwhile, and the server drops a client that is silent for too
+long ("Timed out"). Loading code calls this every now and then, it sends an
+empty packet at most twice a second.
+=================
+*/
+void CL_LoadingKeepAlive( void )
+{
+	static double next_time;
+	double now;
+
+	if( cls.demoplayback || cls.state < ca_connected || cls.state >= ca_active )
+		return;
+
+	if( NET_IsLocalAddress( cls.netchan.remote_address ))
+		return;
+
+	now = Platform_DoubleTime();
+
+	if( now < next_time )
+		return;
+
+	next_time = now + 0.5;
+	Netchan_TransmitBits( &cls.netchan, 0, "" );
+}
+
 qboolean CL_PrecacheResources( void )
 {
 	resource_t	*pRes;
+	double	start_time = Platform_DoubleTime();
+	double	world_time;
 
 	// if we downloaded new WAD files or any other archives they must be added to searchpath
 	if( CL_ShouldRescanFilesystem( ))
@@ -3909,6 +3943,8 @@ qboolean CL_PrecacheResources( void )
 
 		if( !cl.models[pRes->nIndex] )
 			return false;
+
+		CL_LoadingKeepAlive();
 
 		SetBits( pRes->ucFlags, RES_PRECACHED );
 		cl.nummodels = 1;
@@ -3943,11 +3979,15 @@ qboolean CL_PrecacheResources( void )
 	if( cls.state != ca_active )
 		S_BeginRegistration();
 
+	world_time = Platform_DoubleTime() - start_time;
+
 	// precache all the remaining resources where order is doesn't matter
 	for( pRes = cl.resourcesonhand.pNext; pRes && pRes != &cl.resourcesonhand; pRes = pRes->pNext )
 	{
 		if( FBitSet( pRes->ucFlags, RES_PRECACHED ))
 			continue;
+
+		CL_LoadingKeepAlive();
 
 		switch( pRes->type )
 		{
@@ -4042,6 +4082,10 @@ qboolean CL_PrecacheResources( void )
 
 	if( cls.state != ca_active )
 		S_EndRegistration();
+
+	// tell how long it took, a long load is the reason of timeouts
+	if( Platform_DoubleTime() - start_time > 1.0 )
+		Con_Printf( "Precache took %.1f seconds (map %.1f seconds)\n", Platform_DoubleTime() - start_time, world_time );
 
 	return true;
 }

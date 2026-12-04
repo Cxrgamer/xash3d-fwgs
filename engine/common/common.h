@@ -917,6 +917,7 @@ void NET_MasterFrame( void );
 void NET_MasterReceived( netadr_t from, int count );
 #if !XASH_DEDICATED
 const float *CL_GetPixelAspect( void );
+void CL_LoadingKeepAlive( void );
 #endif
 qboolean NET_MasterIsPaging( void );
 void NET_QueryServerByAddress( netadr_t adr, connprotocol_t proto );

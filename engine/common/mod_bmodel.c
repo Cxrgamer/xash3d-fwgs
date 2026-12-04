@@ -3001,7 +3001,15 @@ static void Mod_LoadTexture( model_t *mod, dbspmodel_t *bmod, int textureIndex )
 static void Mod_LoadAllTextures( model_t *mod, dbspmodel_t *bmod )
 {
 	for( int i = 0; i < mod->numtextures; i++ )
+	{
 		Mod_LoadTexture( mod, bmod, i );
+
+#if !XASH_DEDICATED
+		// a big map takes long to load, keep the server connection alive
+		if( !Host_IsDedicated( ))
+			CL_LoadingKeepAlive();
+#endif
+	}
 }
 
 static void Mod_SequenceAnimatedTexture( model_t *mod, int baseTextureIndex )
