@@ -39,6 +39,11 @@ typedef struct master_s
 	qboolean paging;     // the next batch was requested and did not arrive yet
 	double page_deadline;
 
+	// the next batch is sent a bit later, see NET_MasterFrame
+	qboolean page_pending;
+	double page_send_time;
+	netadr_t page_seed;
+
 	// answers of this refresh, shown by listmasters
 	uint replies;
 	uint received;
@@ -57,16 +62,23 @@ static struct masterlist_s
 	master_t *head, *tail;
 	masterstatic_t *static_head, *static_tail;
 	qboolean modified;
-	string filter; // filter of the last NET_MasterQuery, reused to ask for the next batch
+	string filter; // filter of the last NET_MasterBeginRefresh, reused to ask for the next batch
+
+	// GoldSrc (Steam) masters drop clients that ask too often, see NET_MasterBeginRefresh
+	qboolean gs_queried;
+	qboolean gs_skip;
+	double gs_last_query;
 } ml;
 
 static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat to console" );
+static CVAR_DEFINE_AUTO( cl_master_interval, "30", FCVAR_ARCHIVE, "minimum seconds between two requests to GoldSrc masterservers. Refreshing sooner shows the servers found last time instead (0 = no limit)" );
 static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches (about 230 servers each) to request from every GoldSrc masterserver, 1 asks only the first one" );
 
 #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
 #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
-#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (300.0f) // negative cache: 5 minutes
+#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (10.0f)  // negative cache: 10 seconds, a phone often has no network yet when the game starts
 #define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
+#define MASTER_PAGE_DELAY               0.25     // seconds between two batch requests, masters ignore clients that ask in a burst
 #define MASTER_FIRST_SEED               "0.0.0.0:0"
 
 static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t key, qboolean nat, const char *filter, connprotocol_t proto, const char *seed )
@@ -353,6 +365,65 @@ static void NET_MasterStaticQuery( void )
 
 /*
 =================
+NET_MasterBeginRefresh
+
+Called once when the user asks for the server list. GoldSrc (Steam) masters
+ignore, for a while, clients that ask too often, and a client that is ignored
+gets no servers at all. So the masters are not asked again before
+cl_master_interval seconds passed, the caller shows the servers of the last
+answer instead. A different filter is a different question and is not limited.
+
+Returns true if the GoldSrc masters are going to be asked.
+=================
+*/
+qboolean NET_MasterBeginRefresh( const char *filter )
+{
+	qboolean throttled = false;
+
+	if( ml.gs_queried && cl_master_interval.value > 0.0f &&
+		host.realtime - ml.gs_last_query < cl_master_interval.value &&
+		!Q_strcmp( ml.filter, filter ))
+		throttled = true;
+
+	ml.gs_skip = throttled;
+
+	if( throttled )
+		return false;
+
+	// new refresh: GoldSrc masters start again from the first batch
+	ml.gs_queried = true;
+	ml.gs_last_query = host.realtime;
+	Q_strncpy( ml.filter, filter, sizeof( ml.filter ));
+
+	for( master_t *master = ml.head; master; master = master->next )
+	{
+		master->pages = 0;
+		master->paging = false;
+		master->page_pending = false;
+		master->replies = 0;
+		master->received = 0;
+		memset( &master->last_seed, 0, sizeof( master->last_seed ));
+	}
+
+	return true;
+}
+
+/*
+=================
+NET_MasterSecondsToRetry
+
+How long until the GoldSrc masters may be asked again
+=================
+*/
+int NET_MasterSecondsToRetry( void )
+{
+	double left = cl_master_interval.value - ( host.realtime - ml.gs_last_query );
+
+	return left > 0.0 ? (int)ceil( left ) : 0;
+}
+
+/*
+=================
 NET_MasterQuery
 
 =================
@@ -363,19 +434,8 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 	size_t len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), key, nat, filter, PROTO_CURRENT, NULL );
 	qboolean wait = NET_SendToMasters( NS_CLIENT, len, buf, PROTO_CURRENT );
 
-	// new refresh: GoldSrc masters start again from the first batch
-	Q_strncpy( ml.filter, filter, sizeof( ml.filter ));
-	for( master_t *master = ml.head; master; master = master->next )
-	{
-		master->pages = 0;
-		master->paging = false;
-		master->replies = 0;
-		master->received = 0;
-		memset( &master->last_seed, 0, sizeof( master->last_seed ));
-	}
-
 	// goldsrc don't have nat traversal extensions
-	if( !nat )
+	if( !nat && !ml.gs_skip )
 	{
 		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, filter, PROTO_GOLDSRC, NULL );
 		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
@@ -456,17 +516,47 @@ qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last )
 	if( master->pages >= (int)cl_master_pages.value - 1 ) // the first batch is page 1
 		return false;
 
-	len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, ml.filter, PROTO_GOLDSRC, NET_AdrToString( last ));
-	if( !len )
-		return false;
-
+	// sent by NET_MasterFrame after a short pause
 	master->pages++;
 	master->last_seed = last;
+	master->page_seed = last;
+	master->page_pending = true;
+	master->page_send_time = host.realtime + MASTER_PAGE_DELAY;
 	master->paging = true;
-	master->page_deadline = host.realtime + MASTER_PAGE_TIMEOUT;
+	master->page_deadline = master->page_send_time + MASTER_PAGE_TIMEOUT;
 
-	NET_SendPacket( NS_CLIENT, len, buf, master->adr );
 	return true;
+}
+
+/*
+=================
+NET_MasterFrame
+
+Sends the batch requests that were delayed by NET_MasterQueryNextPage
+=================
+*/
+void NET_MasterFrame( void )
+{
+	for( master_t *master = ml.head; master; master = master->next )
+	{
+		char buf[512];
+		size_t len;
+
+		if( !master->page_pending || host.realtime < master->page_send_time )
+			continue;
+
+		master->page_pending = false;
+
+		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, ml.filter, PROTO_GOLDSRC, NET_AdrToString( master->page_seed ));
+		if( !len )
+		{
+			master->paging = false;
+			continue;
+		}
+
+		master->page_deadline = host.realtime + MASTER_PAGE_TIMEOUT;
+		NET_SendPacket( NS_CLIENT, len, buf, master->adr );
+	}
 }
 
 /*
@@ -1071,6 +1161,7 @@ void NET_InitMasters( void )
 
 	Cvar_RegisterVariable( &sv_verbose_heartbeats );
 	Cvar_RegisterVariable( &cl_master_pages );
+	Cvar_RegisterVariable( &cl_master_interval );
 
 #if 0
 	NET_AddMasterStatic( "http://meltdown.lan/test" );

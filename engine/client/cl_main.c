@@ -1374,6 +1374,8 @@ static void CL_SendGetChallenge( netadr_t to )
 }
 
 static void CL_MasterPoolFrame( void );
+static qboolean CL_MasterCacheReplay( void );
+static void CL_MasterCacheRestart( void );
 
 /*
 =================
@@ -1389,6 +1391,7 @@ static void CL_CheckForResend( void )
 	if( cls.internetservers_wait )
 		cls.internetservers_wait = NET_MasterQuery( 1, cls.internetservers_nat, cls.internetservers_customfilter );
 
+	NET_MasterFrame();
 	CL_MasterPoolFrame();
 
 	// if the local server is running and we aren't then connect
@@ -1883,6 +1886,19 @@ static void CL_InternetServers_f( void )
 	cls.internetservers_nat = cl_nat.value != 0.0f;
 	cls.internetservers_pending = true;
 	Q_strncpy( cls.internetservers_customfilter, Cmd_Argv( 1 ), sizeof( cls.internetservers_customfilter ));
+
+	// GoldSrc masters ignore clients that ask too often, so a refresh right after
+	// another one shows the servers found last time instead of asking them again
+	if( NET_MasterBeginRefresh( cls.internetservers_customfilter ))
+	{
+		// show the old list while the masters answer, or if they never do
+		CL_MasterCacheReplay();
+		CL_MasterCacheRestart();
+	}
+	else if( !CL_MasterCacheReplay( ))
+	{
+		Con_Printf( "Steam masters were asked a moment ago, wait %i seconds to ask them again\n", NET_MasterSecondsToRetry( ));
+	}
 
 	// the key is dead extension, keep for compatibility until we use UDP based master server protocol
 	cls.internetservers_wait = NET_MasterQuery( 1, cls.internetservers_nat, cls.internetservers_customfilter );
@@ -2948,23 +2964,174 @@ static struct
 	double   first_time;
 } cl_master_pool;
 
-static void CL_MasterPoolFlush( void )
+/*
+=================
+Server cache
+
+The servers of the last answer of the GoldSrc masters are remembered, also
+in a file. A refresh made right after another one, or while the masters do not
+answer (they ignore clients that ask too often), shows these servers again,
+and so does the first refresh after the game was started.
+=================
+*/
+#define CL_MASTER_CACHE_FILE    "gs_serverlist.cache"
+#define CL_MASTER_CACHE_MAGIC   0x43534758 // 'XGSC'
+#define CL_MASTER_CACHE_MAXAGE  (7 * 24 * 3600) // seconds, older files are not used
+
+static struct
+{
+	netadr_t list[CL_MASTER_POOL_MAX];
+	int      count;
+	qboolean loaded;
+	qboolean restart; // the next answer of the masters replaces the cache
+} cl_master_cache;
+
+static int CL_MasterDedupe( netadr_t *list, int count )
 {
 	int i, n = 0;
+
+	// several masters list the same servers
+	qsort( list, count, sizeof( list[0] ), NET_CompareAdrSort );
+
+	for( i = 0; i < count; i++ )
+	{
+		if( n && NET_CompareAdr( list[n - 1], list[i] ))
+			continue;
+
+		list[n++] = list[i];
+	}
+
+	return n;
+}
+
+static void CL_MasterCacheSave( void )
+{
+	static netadr_t tmp[CL_MASTER_POOL_MAX];
+	uint32_t hdr[4];
+	byte *buf;
+	int i, n;
+	size_t size;
+
+	if( !cl_master_cache.count )
+		return;
+
+	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
+	n = CL_MasterDedupe( tmp, cl_master_cache.count );
+
+	size = sizeof( hdr ) + n * 6;
+	buf = Z_Malloc( size );
+
+	hdr[0] = CL_MASTER_CACHE_MAGIC;
+	hdr[1] = 1;
+	hdr[2] = (uint32_t)time( NULL );
+	hdr[3] = (uint32_t)n;
+	memcpy( buf, hdr, sizeof( hdr ));
+
+	for( i = 0; i < n; i++ )
+	{
+		byte *p = buf + sizeof( hdr ) + i * 6;
+
+		memcpy( p, tmp[i].ip, 4 );
+		memcpy( p + 4, &tmp[i].port, 2 );
+	}
+
+	FS_WriteFile( CL_MASTER_CACHE_FILE, buf, size );
+	Mem_Free( buf );
+}
+
+static void CL_MasterCacheLoad( void )
+{
+	fs_offset_t size = 0;
+	byte *buf;
+	uint32_t hdr[4];
+	int i, n;
+
+	if( cl_master_cache.loaded )
+		return;
+
+	cl_master_cache.loaded = true;
+
+	buf = FS_LoadFile( CL_MASTER_CACHE_FILE, &size, false );
+	if( !buf )
+		return;
+
+	if( size < (fs_offset_t)sizeof( hdr ))
+	{
+		Mem_Free( buf );
+		return;
+	}
+
+	memcpy( hdr, buf, sizeof( hdr ));
+	n = (int)hdr[3];
+
+	if( hdr[0] != CL_MASTER_CACHE_MAGIC || hdr[1] != 1 || n < 0 || n > CL_MASTER_POOL_MAX ||
+		size < (fs_offset_t)( sizeof( hdr ) + n * 6 ) ||
+		(int64_t)time( NULL ) - (int64_t)hdr[2] > CL_MASTER_CACHE_MAXAGE )
+	{
+		Mem_Free( buf );
+		return;
+	}
+
+	for( i = 0; i < n; i++ )
+	{
+		const byte *p = buf + sizeof( hdr ) + i * 6;
+		netadr_t adr = { 0 };
+
+		memcpy( adr.ip, p, 4 );
+		memcpy( &adr.port, p + 4, 2 );
+		NET_NetadrSetType( &adr, NA_IP );
+
+		if( adr.port )
+			cl_master_cache.list[cl_master_cache.count++] = adr;
+	}
+
+	Mem_Free( buf );
+}
+
+/*
+=================
+CL_MasterCacheReplay
+
+Query the remembered servers again. Returns false if there are none.
+=================
+*/
+static qboolean CL_MasterCacheReplay( void )
+{
+	static netadr_t tmp[CL_MASTER_POOL_MAX];
+	int i, n;
+
+	CL_MasterCacheLoad();
+
+	if( !cl_master_cache.count )
+		return false;
+
+	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
+	n = CL_MasterDedupe( tmp, cl_master_cache.count );
+
+	UI_ResetPing();
+	cls.internetservers_pending = false;
+
+	NET_Config( true, false ); // allow remote
+
+	for( i = 0; i < n; i++ )
+		NET_QueryServerByAddress( tmp[i], PROTO_GOLDSRC );
+
+	Con_Printf( "Showing %i servers found last time\n", n );
+	return true;
+}
+
+static void CL_MasterPoolFlush( void )
+{
+	int i, n;
 
 	if( !cl_master_pool.count )
 		return;
 
 	// several masters list the same servers, query every server once
-	qsort( cl_master_pool.list, cl_master_pool.count, sizeof( cl_master_pool.list[0] ), NET_CompareAdrSort );
+	n = CL_MasterDedupe( cl_master_pool.list, cl_master_pool.count );
 
-	for( i = 0; i < cl_master_pool.count; i++ )
-	{
-		if( n && NET_CompareAdr( cl_master_pool.list[n - 1], cl_master_pool.list[i] ))
-			continue;
-
-		cl_master_pool.list[n++] = cl_master_pool.list[i];
-	}
+	// remember them for the next refresh
+	CL_MasterCacheSave();
 
 	// ping is measured from this moment, all queries leave together
 	UI_ResetPing();
@@ -2987,6 +3154,16 @@ static void CL_MasterPoolAdd( netadr_t adr )
 		cl_master_pool.first_time = host.realtime;
 
 	cl_master_pool.list[cl_master_pool.count++] = adr;
+
+	// the masters answered: what they say replaces what was remembered
+	if( cl_master_cache.restart )
+	{
+		cl_master_cache.restart = false;
+		cl_master_cache.count = 0;
+	}
+
+	if( cl_master_cache.count < CL_MASTER_POOL_MAX )
+		cl_master_cache.list[cl_master_cache.count++] = adr;
 }
 
 /*
@@ -2996,6 +3173,11 @@ CL_MasterPoolFrame
 Called every frame, queries the collected servers once the masters are done
 =================
 */
+static void CL_MasterCacheRestart( void )
+{
+	cl_master_cache.restart = true;
+}
+
 static void CL_MasterPoolFrame( void )
 {
 	double elapsed;

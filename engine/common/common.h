@@ -911,6 +911,9 @@ void NET_MasterShutdown( void );
 qboolean NET_GetMaster( netadr_t from, uint *challenge, double *last_heartbeat );
 qboolean NET_MasterQuery( uint32_t key, qboolean net, const char *filter );
 qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last );
+qboolean NET_MasterBeginRefresh( const char *filter );
+int NET_MasterSecondsToRetry( void );
+void NET_MasterFrame( void );
 void NET_MasterReceived( netadr_t from, int count );
 #if !XASH_DEDICATED
 const float *CL_GetPixelAspect( void );
