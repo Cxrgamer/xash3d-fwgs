@@ -121,6 +121,20 @@ index 067b43a..86d0488 100644
  		}
  
  		m_bLimitBySize = false;
+diff --git a/controls/BaseItem.cpp b/controls/BaseItem.cpp
+index db3ec6c..80c10b2 100644
+--- a/controls/BaseItem.cpp
++++ b/controls/BaseItem.cpp
+@@ -110,6 +110,9 @@ void CMenuBaseItem::SetCharSize( EFontSizes fs )
+ 	case QM_SMALLFONT:
+ 		charSize = UI_SMALL_CHAR_HEIGHT;
+ 		break;
++	case QM_LISTFONT:
++		charSize = UI_LIST_CHAR_HEIGHT;
++		break;
+ 	case QM_BIGFONT:
+ 		charSize = UI_BIG_CHAR_HEIGHT;
+ 		break;
 diff --git a/controls/PicButton.cpp b/controls/PicButton.cpp
 index 7a7f822..93c5d42 100644
 --- a/controls/PicButton.cpp
@@ -173,7 +187,7 @@ index 7a7f822..93c5d42 100644
  	}
  
 diff --git a/controls/Table.cpp b/controls/Table.cpp
-index 391b363..c14e6b4 100644
+index 391b363..cff4233 100644
 --- a/controls/Table.cpp
 +++ b/controls/Table.cpp
 @@ -473,7 +473,9 @@ void CMenuTable::DrawLine( Point p, const char **psz, size_t size, uint textColo
@@ -187,6 +201,15 @@ index 391b363..c14e6b4 100644
  
  				picPos.y += g_FontMgr->GetFontAscent( font );
  
+@@ -544,7 +546,7 @@ void CMenuTable::DrawLine( Point p, int line, uint textColor, bool forceCol, uin
+ 		{
+ 		case CELL_TEXT:
+ 			UI_DrawString( font, p, sz, str, textColor, m_scChSize, m_pModel->GetAlignmentForColumn( i ),
+-				textflags | ( m_pModel->IsCellTextWrapped( line, i ) ? 0 : ETF_NOSIZELIMIT ) );
++				textflags | ( m_pModel->IsCellTextWrapped( line, i ) ? 0 : ETF_NO_WRAP ) );
+ 			break;
+ 		case CELL_IMAGE_ADDITIVE:
+ 		case CELL_IMAGE_DEFAULT:
 diff --git a/font/BaseFontBackend.cpp b/font/BaseFontBackend.cpp
 index abf987c..6837896 100644
 --- a/font/BaseFontBackend.cpp
@@ -4134,7 +4157,7 @@ index 0000000..4d04dc9
 +
 +#endif // EMBEDDEDFONT_H
 diff --git a/font/FontManager.cpp b/font/FontManager.cpp
-index e319369..79ef100 100644
+index e319369..c404548 100644
 --- a/font/FontManager.cpp
 +++ b/font/FontManager.cpp
 @@ -29,6 +29,7 @@ GNU General Public License for more details.
@@ -4163,15 +4186,30 @@ index e319369..79ef100 100644
  	)
  	{
  		DeleteAllFonts();
-@@ -103,6 +108,7 @@ void CFontManager::VidInit( void )
- 			.SetOutlineSize()
+@@ -87,6 +92,9 @@ void CFontManager::VidInit( void )
+ 		uiStatic.hBoldFont = CFontBuilder( DEFAULT_MENUFONT, UI_MED_CHAR_HEIGHT * scale, 1000 )
+ 			.SetHandleNum( QM_BOLDFONT )
+ 			.Create();
++		CFontBuilder( DEFAULT_MENUFONT, UI_LIST_CHAR_HEIGHT * scale, DEFAULT_WEIGHT )
++			.SetHandleNum( QM_LISTFONT )
++			.Create();
+ 
+ 		if( !uiStatic.lowmemory )
+ 		{
+@@ -99,10 +107,11 @@ void CFontManager::VidInit( void )
+ 				.Create();
+ 		}
+ 
++		// no outline: it makes the text thick and blurry when the menu is rendered at a low resolution
+ 		uiStatic.hConsoleFont = CFontBuilder( DEFAULT_CONFONT, UI_CONSOLE_CHAR_HEIGHT * scale, 500 )
+-			.SetOutlineSize()
  			.Create();
  		prevScale = scale;
 +		prevStretch = stretch;
  	}
  }
  
-@@ -157,11 +163,18 @@ int CFontManager::GetCharacterWidth(HFont font, int ch)
+@@ -157,11 +166,18 @@ int CFontManager::GetCharacterWidth(HFont font, int ch)
  	return a + b + c;
  }
  
@@ -4191,7 +4229,7 @@ index e319369..79ef100 100644
  #endif
  	;
  }
-@@ -268,7 +281,7 @@ int CFontManager::CutText(HFont fontHandle, const char *text, int height, int vi
+@@ -268,7 +284,7 @@ int CFontManager::CutText(HFont fontHandle, const char *text, int height, int vi
  	utfstate_t state;
  
  #ifdef SCALE_FONTS
@@ -4200,7 +4238,7 @@ index e319369..79ef100 100644
  #endif
  
  	int whiteSpacePos = 0;
-@@ -428,7 +441,7 @@ int CFontManager::GetTextWideScaled(HFont font, const char *text, const int heig
+@@ -428,7 +444,7 @@ int CFontManager::GetTextWideScaled(HFont font, const char *text, const int heig
  	{
  		return GetTextWide( font, text, size )
  #ifdef SCALE_FONTS
@@ -4209,7 +4247,7 @@ index e319369..79ef100 100644
  #endif
  		;
  	}
-@@ -534,14 +547,11 @@ HFont CFontBuilder::Create()
+@@ -534,14 +550,11 @@ HFont CFontBuilder::Create()
  
  bool CFontManager::FindFontDataFile( const char *name, int tall, int weight, int flags, char *dataFile, size_t dataFileChars )
  {
@@ -4228,7 +4266,7 @@ index e319369..79ef100 100644
  		return true;
  	}
  
-@@ -550,6 +560,10 @@ bool CFontManager::FindFontDataFile( const char *name, int tall, int weight, int
+@@ -550,6 +563,10 @@ bool CFontManager::FindFontDataFile( const char *name, int tall, int weight, int
  
  byte *CFontManager::LoadFontDataFile( const char *vfspath, int *plen )
  {
@@ -4251,8 +4289,29 @@ index edb77f2..5faa4ab 100644
  
  	void  GetTextSize( HFont font, const char *text, int *wide, int *tall = NULL, int size = -1 );
  
+diff --git a/font/FontRenderer.h b/font/FontRenderer.h
+index f0b7699..691377f 100644
+--- a/font/FontRenderer.h
++++ b/font/FontRenderer.h
+@@ -20,6 +20,8 @@ enum EFontFlags
+ #define UI_MED_CHAR_WIDTH		13
+ #define UI_MED_CHAR_HEIGHT		26
+ 
++#define UI_LIST_CHAR_HEIGHT		23 // server list, a bit bigger than the small font
++
+ #define UI_BIG_CHAR_WIDTH		20
+ #define UI_BIG_CHAR_HEIGHT		40
+ 
+@@ -33,6 +35,7 @@ enum EFontSizes
+ 	QM_SMALLFONT,       // small
+ 	QM_BIGFONT,         // big
+ 	QM_BOLDFONT,
++	QM_LISTFONT,        // small, a bit bigger (tables)
+ };
+ 
+ class CFontBuilder
 diff --git a/font/StbFont.cpp b/font/StbFont.cpp
-index 51c2431..2fb0720 100644
+index 51c2431..1da108d 100644
 --- a/font/StbFont.cpp
 +++ b/font/StbFont.cpp
 @@ -36,6 +36,7 @@ GNU General Public License for more details.
@@ -4296,7 +4355,7 @@ index 51c2431..2fb0720 100644
  
  	// see where we should start rendering
  	const int pushDown = m_iAscent + bm_top;
-@@ -174,9 +183,9 @@ void CStbFont::GetCharABCWidthsNoCache(int ch, int &a, int &b, int &c)
+@@ -174,9 +183,12 @@ void CStbFont::GetCharABCWidthsNoCache(int ch, int &a, int &b, int &c)
  	stbtt_GetCodepointHMetrics( &m_fontInfo, ch, &horiAdvance, &horiBearingX );
  	width = x1 - x0;
  
@@ -4305,7 +4364,10 @@ index 51c2431..2fb0720 100644
 -	c = round(( horiAdvance - horiBearingX - width ) * scale );
 +	a = round( horiBearingX * scaleX );
 +	b = round( width * scaleX );
-+	c = round(( horiAdvance - horiBearingX - width ) * scaleX );
++
++	// the whole advance is rounded once, so letters keep an even distance
++	// (rounding all the three parts apart makes random gaps in small text)
++	c = round( horiAdvance * scaleX ) - a - b;
  }
  
  bool CStbFont::HasChar(int ch) const
@@ -4323,7 +4385,7 @@ index 8c67f64..e6a46b5 100644
  	friend class CFontManager;
  };
 diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
-index b374a97..5c2f223 100644
+index b374a97..c3279b8 100644
 --- a/menus/ServerBrowser.cpp
 +++ b/menus/ServerBrowser.cpp
 @@ -43,6 +43,34 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -4572,6 +4634,21 @@ index b374a97..5c2f223 100644
  	}
  
  	SendPings();
+@@ -1398,11 +1499,11 @@ void CMenuServerBrowser::_Init( void )
+ 	msgBox.onPositive = VoidCb( &CMenuServerBrowser::JoinGame );
+ 	msgBox.Link( this );
+ 
+-	gameList.SetCharSize( QM_SMALLFONT );
++	gameList.SetCharSize( QM_LISTFONT );
+ 	gameList.SetupColumn( COLUMN_PASSWORD, NULL, 32.0f, true );
+ 	gameList.SetupColumn( COLUMN_FAVORITE, NULL, 32.0f, true );
+-	gameList.SetupColumn( COLUMN_NAME, L( "Name" ), 0.40f );
+-	gameList.SetupColumn( COLUMN_MAP, L( "GameUI_Map" ), 0.25f );
++	gameList.SetupColumn( COLUMN_NAME, L( "Name" ), 0.50f );
++	gameList.SetupColumn( COLUMN_MAP, L( "GameUI_Map" ), 0.20f );
+ 	gameList.SetupColumn( COLUMN_PLAYERS, L( "Players" ), 100.0f, true );
+ 	gameList.SetupColumn( COLUMN_PING, L( "Ping" ), 120.0f, true );
+ 	gameList.SetupColumn( COLUMN_IP, L( "IP" ), 0, true );
 @@ -1579,6 +1680,26 @@ void CMenuServerBrowser::_Init( void )
  		parent->RefreshList();
  	});
