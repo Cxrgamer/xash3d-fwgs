@@ -350,6 +350,37 @@ const float *CL_GetPixelAspect( void )
 
 /*
 ====================
+CL_GetScreenRatio
+
+height / width of the real screen, same orientation as the render.
+The render can have a fixed size with another aspect that the system stretches over
+the whole screen, the touch controls need the real one to keep their position and size.
+Returns 0 when the real screen size isn't known.
+====================
+*/
+float CL_GetScreenRatio( void )
+{
+	float disp_aspect, render_aspect;
+	int dw, dh;
+
+	if( !ui_screenaspect )
+		CL_GetPixelAspect(); // registers ui_screenaspect
+
+	disp_aspect = CL_GetScreenAspect( &dw, &dh );
+
+	if( disp_aspect <= 0.0f || refState.width < 1 || refState.height < 1 )
+		return 0.0f;
+
+	render_aspect = (float)refState.width / (float)refState.height;
+
+	if(( disp_aspect >= 1.0f ) != ( render_aspect >= 1.0f ))
+		disp_aspect = 1.0f / disp_aspect;
+
+	return 1.0f / disp_aspect;
+}
+
+/*
+====================
 CL_PixelAspect_f
 ====================
 */

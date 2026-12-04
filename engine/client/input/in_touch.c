@@ -174,6 +174,25 @@ static CVAR_DEFINE_AUTO( touch_stick_texture, "gfx/touch/stick_thumb", FCVAR_FIL
 static CVAR_DEFINE_AUTO( touch_safearea, "1", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "keep touch controls inside the screen safe area, away from display cutouts" );
 static CVAR_DEFINE( touch_emulate, "_touch_emulate", "0", FCVAR_PRIVILEGED, "emulate touch with mouse" );
 
+/*
+==========================
+Touch_ScreenRatio
+
+height / width of the real screen. With a fixed render size (-width/-height) the render
+can have another aspect than the screen, since the system stretches it. Button positions
+and sizes are kept for the real screen, so they don't change with the render size
+==========================
+*/
+static float Touch_ScreenRatio( void )
+{
+	float ratio = CL_GetScreenRatio();
+
+	if( ratio < 0.1f && refState.width > 0 )
+		ratio = (float)refState.height / refState.width;
+
+	return ratio;
+}
+
 static void Touch_UpdateViewport( void )
 {
 	const float none[4] = { 0 };
@@ -200,7 +219,7 @@ void Touch_NotifyResize( void )
 	Touch_UpdateViewport();
 	if( refState.width && refState.height && ( !touch.configchanged || !touch.actual_aspect_ratio ))
 	{
-		float aspect_ratio = (float)refState.height / refState.width;
+		float aspect_ratio = Touch_ScreenRatio();
 		if( aspect_ratio < 0.99 && aspect_ratio > touch.actual_aspect_ratio )
 			touch.actual_aspect_ratio = aspect_ratio;
 	}
@@ -215,7 +234,7 @@ static inline float Touch_ProfileAspectRatio( void )
 		return touch.actual_aspect_ratio;
 
 	if( refState.width && refState.height )
-		return (float)refState.height / refState.width;
+		return Touch_ScreenRatio();
 
 	return 9.0f / 16.0f;
 }
@@ -224,8 +243,9 @@ static inline float Touch_AspectRatio( void )
 {
 	float ratio = Touch_ProfileAspectRatio();
 
+	// the render is stretched over the real screen, so use its ratio and not the render one
 	if( refState.width > 0 && refState.height > 0 && touch.view_width > 0 )
-		ratio *= touch.view_height * refState.width / ( touch.view_width * refState.height );
+		ratio *= touch.view_height / ( touch.view_width * Touch_ScreenRatio( ));
 	return ratio;
 }
 
@@ -1094,7 +1114,7 @@ static void Touch_AddButton_f( void )
 static void Touch_EnableEdit_f( void )
 {
 	Touch_ResetSticks();
-	float current_ratio = (float)refState.height / refState.width;
+	float current_ratio = Touch_ScreenRatio();
 
 	if( touch.state == state_none )
 		touch.state = state_edit;
@@ -2375,7 +2395,7 @@ int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx
 		return false;
 
 	Touch_UpdateViewport();
-	float screen_y = y * (float)refState.height / refState.width / Touch_ProfileAspectRatio();
+	float screen_y = y * Touch_ScreenRatio() / Touch_ProfileAspectRatio();
 
 	if( clgame.dllFuncs.pfnTouchEvent && clgame.dllFuncs.pfnTouchEvent( type, fingerID, x, screen_y, dx, dy ) )
 		return true;
