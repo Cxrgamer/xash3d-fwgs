@@ -1335,9 +1335,25 @@ static void Touch_InitConfig( void )
 ============================================================================
 */
 
+/*
+==========================
+Touch_IsCfgMenuButton
+
+Buttons of the touch/*.cfg menus (numeric, weapon, buy, team, cmd, bots...) are
+named _menu_*. Those scripts switch to clientonly mode to hide the game buttons,
+but when they are run from the console, from a touch button or by an engine
+without the cs16-client menu, their own buttons are not made by the client
+and would be hidden too: the menu never appeared. Show them in any case.
+==========================
+*/
+static qboolean Touch_IsCfgMenuButton( const touch_button_t *button )
+{
+	return !Q_strncmp( button->name, "_menu_", 6 );
+}
+
 static qboolean Touch_IsVisible( touch_button_t *button )
 {
-	if( !FBitSet( button->flags, TOUCH_FL_CLIENT ) && touch.clientonly )
+	if( touch.clientonly && !FBitSet( button->flags, TOUCH_FL_CLIENT ) && !Touch_IsCfgMenuButton( button ))
 		return false; // skip nonclient buttons in clientonly mode
 
 	if( touch.state >= state_edit )
