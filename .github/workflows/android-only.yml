@@ -20,6 +20,10 @@ jobs:
         cd 3rdparty/mainui
         git apply --check ../../patches/mainui-serverlist.patch
         git apply ../../patches/mainui-serverlist.patch
+    - name: Apply SILK voice patch
+      run: |
+        git apply --check patches/xash3d-fwgs-steam-silk-voice.patch
+        git apply patches/xash3d-fwgs-steam-silk-voice.patch
     - name: Cache Gradle dependencies
       uses: actions/cache@v6
       with:
