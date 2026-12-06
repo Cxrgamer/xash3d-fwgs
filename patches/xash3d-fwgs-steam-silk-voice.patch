@@ -1,6 +1,6 @@
 diff --git a/engine/client/sound/silk/LICENSE.wrapper b/engine/client/sound/silk/LICENSE.wrapper
 new file mode 100644
-index 00000000..bc8c0cce
+index 0000000..bc8c0cc
 --- /dev/null
 +++ b/engine/client/sound/silk/LICENSE.wrapper
 @@ -0,0 +1,21 @@
@@ -27,7 +27,7 @@ index 00000000..bc8c0cce
 +SOFTWARE.
 diff --git a/engine/client/sound/silk/SKP_Silk_AsmHelper.h b/engine/client/sound/silk/SKP_Silk_AsmHelper.h
 new file mode 100644
-index 00000000..4e8a69bf
+index 0000000..4e8a69b
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_AsmHelper.h
 @@ -0,0 +1,180 @@
@@ -213,7 +213,7 @@ index 00000000..4e8a69bf
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_AsmPreproc.h b/engine/client/sound/silk/SKP_Silk_AsmPreproc.h
 new file mode 100644
-index 00000000..d2e47e89
+index 0000000..d2e47e8
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_AsmPreproc.h
 @@ -0,0 +1,220 @@
@@ -439,7 +439,7 @@ index 00000000..d2e47e89
 +#endif //_SKP_ASM_PREPROC_H_
 diff --git a/engine/client/sound/silk/SKP_Silk_CNG.c b/engine/client/sound/silk/SKP_Silk_CNG.c
 new file mode 100644
-index 00000000..8d0e6a13
+index 0000000..8d0e6a1
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_CNG.c
 @@ -0,0 +1,149 @@
@@ -594,7 +594,7 @@ index 00000000..8d0e6a13
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_Inlines.h b/engine/client/sound/silk/SKP_Silk_Inlines.h
 new file mode 100644
-index 00000000..6810e86f
+index 0000000..6810e86
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_Inlines.h
 @@ -0,0 +1,278 @@
@@ -878,7 +878,7 @@ index 00000000..6810e86f
 +#endif /*_SKP_SILK_FIX_INLINES_H_*/
 diff --git a/engine/client/sound/silk/SKP_Silk_LPC_inv_pred_gain.c b/engine/client/sound/silk/SKP_Silk_LPC_inv_pred_gain.c
 new file mode 100644
-index 00000000..368cafbc
+index 0000000..368cafb
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_LPC_inv_pred_gain.c
 @@ -0,0 +1,153 @@
@@ -1037,7 +1037,7 @@ index 00000000..368cafbc
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_LPC_synthesis_filter.c b/engine/client/sound/silk/SKP_Silk_LPC_synthesis_filter.c
 new file mode 100644
-index 00000000..9121e58e
+index 0000000..9121e58
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_LPC_synthesis_filter.c
 @@ -0,0 +1,117 @@
@@ -1160,7 +1160,7 @@ index 00000000..9121e58e
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_LPC_synthesis_order16.c b/engine/client/sound/silk/SKP_Silk_LPC_synthesis_order16.c
 new file mode 100644
-index 00000000..eae24356
+index 0000000..eae2435
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_LPC_synthesis_order16.c
 @@ -0,0 +1,216 @@
@@ -1382,7 +1382,7 @@ index 00000000..eae24356
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_LSF_cos_table.c b/engine/client/sound/silk/SKP_Silk_LSF_cos_table.c
 new file mode 100644
-index 00000000..4d9ffe50
+index 0000000..4d9ffe5
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_LSF_cos_table.c
 @@ -0,0 +1,65 @@
@@ -1453,7 +1453,7 @@ index 00000000..4d9ffe50
 +};
 diff --git a/engine/client/sound/silk/SKP_Silk_MA.c b/engine/client/sound/silk/SKP_Silk_MA.c
 new file mode 100644
-index 00000000..fcdce14b
+index 0000000..fcdce14
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_MA.c
 @@ -0,0 +1,120 @@
@@ -1579,7 +1579,7 @@ index 00000000..fcdce14b
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_NLSF2A.c b/engine/client/sound/silk/SKP_Silk_NLSF2A.c
 new file mode 100644
-index 00000000..732b0f97
+index 0000000..732b0f9
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_NLSF2A.c
 @@ -0,0 +1,151 @@
@@ -1736,7 +1736,7 @@ index 00000000..732b0f97
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_NLSF2A_stable.c b/engine/client/sound/silk/SKP_Silk_NLSF2A_stable.c
 new file mode 100644
-index 00000000..63da3392
+index 0000000..63da339
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_NLSF2A_stable.c
 @@ -0,0 +1,58 @@
@@ -1800,7 +1800,7 @@ index 00000000..63da3392
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_NLSF_MSVQ_decode.c b/engine/client/sound/silk/SKP_Silk_NLSF_MSVQ_decode.c
 new file mode 100644
-index 00000000..aa3983fa
+index 0000000..aa3983f
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_NLSF_MSVQ_decode.c
 @@ -0,0 +1,91 @@
@@ -1897,7 +1897,7 @@ index 00000000..aa3983fa
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_NLSF_stabilize.c b/engine/client/sound/silk/SKP_Silk_NLSF_stabilize.c
 new file mode 100644
-index 00000000..9fc2f611
+index 0000000..9fc2f61
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_NLSF_stabilize.c
 @@ -0,0 +1,139 @@
@@ -2042,7 +2042,7 @@ index 00000000..9fc2f611
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_PLC.c b/engine/client/sound/silk/SKP_Silk_PLC.c
 new file mode 100644
-index 00000000..80586107
+index 0000000..8058610
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_PLC.c
 @@ -0,0 +1,418 @@
@@ -2466,7 +2466,7 @@ index 00000000..80586107
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_PLC.h b/engine/client/sound/silk/SKP_Silk_PLC.h
 new file mode 100644
-index 00000000..17239439
+index 0000000..1723943
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_PLC.h
 @@ -0,0 +1,79 @@
@@ -2551,7 +2551,7 @@ index 00000000..17239439
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_SDK_API.h b/engine/client/sound/silk/SKP_Silk_SDK_API.h
 new file mode 100644
-index 00000000..0e9041b8
+index 0000000..0e9041b
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_SDK_API.h
 @@ -0,0 +1,152 @@
@@ -2709,10 +2709,10 @@ index 00000000..0e9041b8
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_SigProc_FIX.h b/engine/client/sound/silk/SKP_Silk_SigProc_FIX.h
 new file mode 100644
-index 00000000..d53cb408
+index 0000000..6833b93
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_SigProc_FIX.h
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,642 @@
 +/***********************************************************************
 +Copyright (c) 2006-2012, Skype Limited. All rights reserved. 
 +Redistribution and use in source and binary forms, with or without 
@@ -2755,34 +2755,13 @@ index 00000000..d53cb408
 +#include <stdlib.h>                                            /* for abs() */
 +#include "SKP_Silk_resampler_structs.h"
 +
-+#ifndef NO_ASM
-+#	if defined (__ARM_ARCH_4__) || defined (__ARM_ARCH_4T__) || defined (__ARM_ARCH_5__) || defined (__ARM_ARCH_5T__)
-+#		define EMBEDDED_ARM 4
-+#		define EMBEDDED_ARMv4
-+#		include "SKP_Silk_macros_arm.h"
-+#	elif defined (__ARM_ARCH_5TE__) || defined (__ARM_ARCH_5TEJ__)
-+#		define EMBEDDED_ARM 5
-+#		define EMBEDDED_ARMv5
-+#		include "SKP_Silk_macros_arm.h"	
-+#	elif defined (__ARM_ARCH_6__) ||defined (__ARM_ARCH_6J__) || defined (__ARM_ARCH_6Z__) || defined (__ARM_ARCH_6K__) || defined(__ARM_ARCH_6ZK__) || defined(__ARM_ARCH_6T2__)
-+#		define EMBEDDED_ARM 6
-+#		define EMBEDDED_ARMv6
-+#		include "SKP_Silk_macros_arm.h"
-+#	elif defined (__ARM_ARCH_7A__) && defined (__ARM_NEON__)
-+#		define EMBEDDED_ARM 7
-+#		define EMBEDDED_ARMv6
-+#		include "SKP_Silk_macros_arm.h"
-+#	elif defined (__ARM_ARCH_7A__)
-+#		define EMBEDDED_ARM 6
-+#		define EMBEDDED_ARMv6
-+#		include "SKP_Silk_macros_arm.h"
-+#	else
-+#		include "SKP_Silk_macros.h"
-+#	endif
-+#else
-+#	define EMBEDDED_ARM 0
-+#	include "SKP_Silk_macros.h"
++/* C-only build: the ARM-specific macro header (SKP_Silk_macros_arm.h) is not part of this tree,
++   so every architecture (armeabi-v7a included) uses the portable C macros. */
++#ifdef EMBEDDED_ARM
++#	undef EMBEDDED_ARM
 +#endif
++#define EMBEDDED_ARM 0
++#include "SKP_Silk_macros.h"
 +
 +
 +
@@ -3378,7 +3357,7 @@ index 00000000..d53cb408
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_biquad.c b/engine/client/sound/silk/SKP_Silk_biquad.c
 new file mode 100644
-index 00000000..f98de55b
+index 0000000..f98de55
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_biquad.c
 @@ -0,0 +1,72 @@
@@ -3456,7 +3435,7 @@ index 00000000..f98de55b
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_bwexpander.c b/engine/client/sound/silk/SKP_Silk_bwexpander.c
 new file mode 100644
-index 00000000..6affb6b4
+index 0000000..6affb6b
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_bwexpander.c
 @@ -0,0 +1,49 @@
@@ -3511,7 +3490,7 @@ index 00000000..6affb6b4
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_bwexpander_32.c b/engine/client/sound/silk/SKP_Silk_bwexpander_32.c
 new file mode 100644
-index 00000000..0a838693
+index 0000000..0a83869
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_bwexpander_32.c
 @@ -0,0 +1,46 @@
@@ -3563,7 +3542,7 @@ index 00000000..0a838693
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_code_signs.c b/engine/client/sound/silk/SKP_Silk_code_signs.c
 new file mode 100644
-index 00000000..3149f4a3
+index 0000000..3149f4a
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_code_signs.c
 @@ -0,0 +1,91 @@
@@ -3660,7 +3639,7 @@ index 00000000..3149f4a3
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_common_pitch_est_defines.h b/engine/client/sound/silk/SKP_Silk_common_pitch_est_defines.h
 new file mode 100644
-index 00000000..7ca23d3f
+index 0000000..7ca23d3
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_common_pitch_est_defines.h
 @@ -0,0 +1,76 @@
@@ -3742,7 +3721,7 @@ index 00000000..7ca23d3f
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_control.h b/engine/client/sound/silk/SKP_Silk_control.h
 new file mode 100644
-index 00000000..ef0eac24
+index 0000000..ef0eac2
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_control.h
 @@ -0,0 +1,91 @@
@@ -3839,7 +3818,7 @@ index 00000000..ef0eac24
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_create_init_destroy.c b/engine/client/sound/silk/SKP_Silk_create_init_destroy.c
 new file mode 100644
-index 00000000..355ca850
+index 0000000..355ca85
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_create_init_destroy.c
 @@ -0,0 +1,53 @@
@@ -3898,7 +3877,7 @@ index 00000000..355ca850
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_dec_API.c b/engine/client/sound/silk/SKP_Silk_dec_API.c
 new file mode 100644
-index 00000000..8fdf3321
+index 0000000..8fdf332
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_dec_API.c
 @@ -0,0 +1,279 @@
@@ -4183,7 +4162,7 @@ index 00000000..8fdf3321
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_decode_core.c b/engine/client/sound/silk/SKP_Silk_decode_core.c
 new file mode 100644
-index 00000000..247f24d9
+index 0000000..247f24d
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_decode_core.c
 @@ -0,0 +1,314 @@
@@ -4503,7 +4482,7 @@ index 00000000..247f24d9
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_decode_frame.c b/engine/client/sound/silk/SKP_Silk_decode_frame.c
 new file mode 100644
-index 00000000..c0ff322c
+index 0000000..c0ff322
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_decode_frame.c
 @@ -0,0 +1,155 @@
@@ -4664,7 +4643,7 @@ index 00000000..c0ff322c
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_decode_parameters.c b/engine/client/sound/silk/SKP_Silk_decode_parameters.c
 new file mode 100644
-index 00000000..108a9394
+index 0000000..108a939
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_decode_parameters.c
 @@ -0,0 +1,244 @@
@@ -4914,7 +4893,7 @@ index 00000000..108a9394
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_decode_pitch.c b/engine/client/sound/silk/SKP_Silk_decode_pitch.c
 new file mode 100644
-index 00000000..38b7aa77
+index 0000000..38b7aa7
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_decode_pitch.c
 @@ -0,0 +1,57 @@
@@ -4977,7 +4956,7 @@ index 00000000..38b7aa77
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_decode_pulses.c b/engine/client/sound/silk/SKP_Silk_decode_pulses.c
 new file mode 100644
-index 00000000..119553f2
+index 0000000..119553f
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_decode_pulses.c
 @@ -0,0 +1,105 @@
@@ -5088,7 +5067,7 @@ index 00000000..119553f2
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_decoder_set_fs.c b/engine/client/sound/silk/SKP_Silk_decoder_set_fs.c
 new file mode 100644
-index 00000000..b4cd08be
+index 0000000..b4cd08b
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_decoder_set_fs.c
 @@ -0,0 +1,80 @@
@@ -5174,7 +5153,7 @@ index 00000000..b4cd08be
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_define.h b/engine/client/sound/silk/SKP_Silk_define.h
 new file mode 100644
-index 00000000..43e8e681
+index 0000000..43e8e68
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_define.h
 @@ -0,0 +1,306 @@
@@ -5486,7 +5465,7 @@ index 00000000..43e8e681
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_errors.h b/engine/client/sound/silk/SKP_Silk_errors.h
 new file mode 100644
-index 00000000..ee2a487f
+index 0000000..ee2a487
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_errors.h
 @@ -0,0 +1,89 @@
@@ -5581,7 +5560,7 @@ index 00000000..ee2a487f
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_gain_quant.c b/engine/client/sound/silk/SKP_Silk_gain_quant.c
 new file mode 100644
-index 00000000..c33fe49e
+index 0000000..c33fe49
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_gain_quant.c
 @@ -0,0 +1,94 @@
@@ -5681,7 +5660,7 @@ index 00000000..c33fe49e
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_lin2log.c b/engine/client/sound/silk/SKP_Silk_lin2log.c
 new file mode 100644
-index 00000000..b917c970
+index 0000000..b917c97
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_lin2log.c
 @@ -0,0 +1,51 @@
@@ -5738,7 +5717,7 @@ index 00000000..b917c970
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_log2lin.c b/engine/client/sound/silk/SKP_Silk_log2lin.c
 new file mode 100644
-index 00000000..0124c30d
+index 0000000..0124c30
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_log2lin.c
 @@ -0,0 +1,61 @@
@@ -5805,7 +5784,7 @@ index 00000000..0124c30d
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_macros.h b/engine/client/sound/silk/SKP_Silk_macros.h
 new file mode 100644
-index 00000000..9ccd750f
+index 0000000..9ccd750
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_macros.h
 @@ -0,0 +1,125 @@
@@ -5936,7 +5915,7 @@ index 00000000..9ccd750f
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_main.h b/engine/client/sound/silk/SKP_Silk_main.h
 new file mode 100644
-index 00000000..bba7fa7a
+index 0000000..bba7fa7
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_main.h
 @@ -0,0 +1,388 @@
@@ -6330,7 +6309,7 @@ index 00000000..bba7fa7a
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_main_FIX.h b/engine/client/sound/silk/SKP_Silk_main_FIX.h
 new file mode 100644
-index 00000000..4d760a44
+index 0000000..4d760a4
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_main_FIX.h
 @@ -0,0 +1,338 @@
@@ -6674,7 +6653,7 @@ index 00000000..4d760a44
 +#endif /* SKP_SILK_MAIN_FIX_H */
 diff --git a/engine/client/sound/silk/SKP_Silk_pitch_est_defines.h b/engine/client/sound/silk/SKP_Silk_pitch_est_defines.h
 new file mode 100644
-index 00000000..df299b4c
+index 0000000..df299b4
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_pitch_est_defines.h
 @@ -0,0 +1,40 @@
@@ -6720,7 +6699,7 @@ index 00000000..df299b4c
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_pitch_est_tables.c b/engine/client/sound/silk/SKP_Silk_pitch_est_tables.c
 new file mode 100644
-index 00000000..26902b3b
+index 0000000..26902b3
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_pitch_est_tables.c
 @@ -0,0 +1,89 @@
@@ -6815,7 +6794,7 @@ index 00000000..26902b3b
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_range_coder.c b/engine/client/sound/silk/SKP_Silk_range_coder.c
 new file mode 100644
-index 00000000..45f9ce4b
+index 0000000..45f9ce4
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_range_coder.c
 @@ -0,0 +1,372 @@
@@ -7193,7 +7172,7 @@ index 00000000..45f9ce4b
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler.c b/engine/client/sound/silk/SKP_Silk_resampler.c
 new file mode 100644
-index 00000000..c3d25e51
+index 0000000..c3d25e5
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler.c
 @@ -0,0 +1,323 @@
@@ -7522,7 +7501,7 @@ index 00000000..c3d25e51
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_down2.c b/engine/client/sound/silk/SKP_Silk_resampler_down2.c
 new file mode 100644
-index 00000000..fedba1fb
+index 0000000..fedba1f
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_down2.c
 @@ -0,0 +1,79 @@
@@ -7607,7 +7586,7 @@ index 00000000..fedba1fb
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private.h b/engine/client/sound/silk/SKP_Silk_resampler_private.h
 new file mode 100644
-index 00000000..04563fa1
+index 0000000..04563fa
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private.h
 @@ -0,0 +1,131 @@
@@ -7744,7 +7723,7 @@ index 00000000..04563fa1
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_AR2.c b/engine/client/sound/silk/SKP_Silk_resampler_private_AR2.c
 new file mode 100644
-index 00000000..5d581a4b
+index 0000000..5d581a4
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_AR2.c
 @@ -0,0 +1,60 @@
@@ -7810,7 +7789,7 @@ index 00000000..5d581a4b
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_ARMA4.c b/engine/client/sound/silk/SKP_Silk_resampler_private_ARMA4.c
 new file mode 100644
-index 00000000..43515923
+index 0000000..4351592
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_ARMA4.c
 @@ -0,0 +1,79 @@
@@ -7895,7 +7874,7 @@ index 00000000..43515923
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_IIR_FIR.c b/engine/client/sound/silk/SKP_Silk_resampler_private_IIR_FIR.c
 new file mode 100644
-index 00000000..09764517
+index 0000000..0976451
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_IIR_FIR.c
 @@ -0,0 +1,110 @@
@@ -8011,7 +7990,7 @@ index 00000000..09764517
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_copy.c b/engine/client/sound/silk/SKP_Silk_resampler_private_copy.c
 new file mode 100644
-index 00000000..71df0331
+index 0000000..71df033
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_copy.c
 @@ -0,0 +1,49 @@
@@ -8066,7 +8045,7 @@ index 00000000..71df0331
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_down4.c b/engine/client/sound/silk/SKP_Silk_resampler_private_down4.c
 new file mode 100644
-index 00000000..3d65ad7d
+index 0000000..3d65ad7
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_down4.c
 @@ -0,0 +1,77 @@
@@ -8149,7 +8128,7 @@ index 00000000..3d65ad7d
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_down_FIR.c b/engine/client/sound/silk/SKP_Silk_resampler_private_down_FIR.c
 new file mode 100644
-index 00000000..4a441b1b
+index 0000000..4a441b1
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_down_FIR.c
 @@ -0,0 +1,167 @@
@@ -8322,7 +8301,7 @@ index 00000000..4a441b1b
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_up2_HQ.c b/engine/client/sound/silk/SKP_Silk_resampler_private_up2_HQ.c
 new file mode 100644
-index 00000000..a95082e6
+index 0000000..a95082e
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_up2_HQ.c
 @@ -0,0 +1,120 @@
@@ -8448,7 +8427,7 @@ index 00000000..a95082e6
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_private_up4.c b/engine/client/sound/silk/SKP_Silk_resampler_private_up4.c
 new file mode 100644
-index 00000000..f1cff61a
+index 0000000..f1cff61
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_private_up4.c
 @@ -0,0 +1,81 @@
@@ -8535,7 +8514,7 @@ index 00000000..f1cff61a
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_rom.c b/engine/client/sound/silk/SKP_Silk_resampler_rom.c
 new file mode 100644
-index 00000000..b8e8ef8e
+index 0000000..b8e8ef8
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_rom.c
 @@ -0,0 +1,269 @@
@@ -8810,7 +8789,7 @@ index 00000000..b8e8ef8e
 +};
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_rom.h b/engine/client/sound/silk/SKP_Silk_resampler_rom.h
 new file mode 100644
-index 00000000..8c12f67f
+index 0000000..8c12f67
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_rom.h
 @@ -0,0 +1,91 @@
@@ -8907,7 +8886,7 @@ index 00000000..8c12f67f
 +#endif // _SKP_SILK_FIX_RESAMPLER_ROM_H_
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_structs.h b/engine/client/sound/silk/SKP_Silk_resampler_structs.h
 new file mode 100644
-index 00000000..743c9928
+index 0000000..743c992
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_structs.h
 @@ -0,0 +1,80 @@
@@ -8993,7 +8972,7 @@ index 00000000..743c9928
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_resampler_up2.c b/engine/client/sound/silk/SKP_Silk_resampler_up2.c
 new file mode 100644
-index 00000000..9ede6a94
+index 0000000..9ede6a9
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_resampler_up2.c
 @@ -0,0 +1,77 @@
@@ -9076,7 +9055,7 @@ index 00000000..9ede6a94
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_setup_complexity.h b/engine/client/sound/silk/SKP_Silk_setup_complexity.h
 new file mode 100644
-index 00000000..f00ab557
+index 0000000..f00ab55
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_setup_complexity.h
 @@ -0,0 +1,99 @@
@@ -9181,7 +9160,7 @@ index 00000000..f00ab557
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_shell_coder.c b/engine/client/sound/silk/SKP_Silk_shell_coder.c
 new file mode 100644
-index 00000000..0163ab48
+index 0000000..0163ab4
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_shell_coder.c
 @@ -0,0 +1,155 @@
@@ -9342,7 +9321,7 @@ index 00000000..0163ab48
 +}
 diff --git a/engine/client/sound/silk/SKP_Silk_sort.c b/engine/client/sound/silk/SKP_Silk_sort.c
 new file mode 100644
-index 00000000..3753c7b0
+index 0000000..3753c7b
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_sort.c
 @@ -0,0 +1,147 @@
@@ -9495,7 +9474,7 @@ index 00000000..3753c7b0
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_structs.h b/engine/client/sound/silk/SKP_Silk_structs.h
 new file mode 100644
-index 00000000..4cb1db5a
+index 0000000..4cb1db5
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_structs.h
 @@ -0,0 +1,353 @@
@@ -9854,7 +9833,7 @@ index 00000000..4cb1db5a
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_structs_FIX.h b/engine/client/sound/silk/SKP_Silk_structs_FIX.h
 new file mode 100644
-index 00000000..967c90cb
+index 0000000..967c90c
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_structs_FIX.h
 @@ -0,0 +1,151 @@
@@ -10011,7 +9990,7 @@ index 00000000..967c90cb
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_sum_sqr_shift.c b/engine/client/sound/silk/SKP_Silk_sum_sqr_shift.c
 new file mode 100644
-index 00000000..a67ecbe9
+index 0000000..a67ecbe
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_sum_sqr_shift.c
 @@ -0,0 +1,102 @@
@@ -10119,7 +10098,7 @@ index 00000000..a67ecbe9
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_tables.h b/engine/client/sound/silk/SKP_Silk_tables.h
 new file mode 100644
-index 00000000..37613bd6
+index 0000000..37613bd
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables.h
 @@ -0,0 +1,168 @@
@@ -10293,7 +10272,7 @@ index 00000000..37613bd6
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_LTP.c b/engine/client/sound/silk/SKP_Silk_tables_LTP.c
 new file mode 100644
-index 00000000..77533abe
+index 0000000..77533ab
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_LTP.c
 @@ -0,0 +1,324 @@
@@ -10623,7 +10602,7 @@ index 00000000..77533abe
 +};
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_10.c b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_10.c
 new file mode 100644
-index 00000000..d91bda39
+index 0000000..d91bda3
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_10.c
 @@ -0,0 +1,890 @@
@@ -11519,7 +11498,7 @@ index 00000000..d91bda39
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_10.h b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_10.h
 new file mode 100644
-index 00000000..37e29068
+index 0000000..37e2906
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_10.h
 @@ -0,0 +1,51 @@
@@ -11576,7 +11555,7 @@ index 00000000..37e29068
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_16.c b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_16.c
 new file mode 100644
-index 00000000..cfa87c62
+index 0000000..cfa87c6
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_16.c
 @@ -0,0 +1,1320 @@
@@ -12902,7 +12881,7 @@ index 00000000..cfa87c62
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_16.h b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_16.h
 new file mode 100644
-index 00000000..bf110e5e
+index 0000000..bf110e5
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB0_16.h
 @@ -0,0 +1,51 @@
@@ -12959,7 +12938,7 @@ index 00000000..bf110e5e
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_10.c b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_10.c
 new file mode 100644
-index 00000000..46b35437
+index 0000000..46b3543
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_10.c
 @@ -0,0 +1,578 @@
@@ -13543,7 +13522,7 @@ index 00000000..46b35437
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_10.h b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_10.h
 new file mode 100644
-index 00000000..22fddf12
+index 0000000..22fddf1
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_10.h
 @@ -0,0 +1,51 @@
@@ -13600,7 +13579,7 @@ index 00000000..22fddf12
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_16.c b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_16.c
 new file mode 100644
-index 00000000..e68aedc4
+index 0000000..e68aedc
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_16.c
 @@ -0,0 +1,704 @@
@@ -14310,7 +14289,7 @@ index 00000000..e68aedc4
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_16.h b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_16.h
 new file mode 100644
-index 00000000..ca63a447
+index 0000000..ca63a44
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_NLSF_CB1_16.h
 @@ -0,0 +1,51 @@
@@ -14367,7 +14346,7 @@ index 00000000..ca63a447
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_gain.c b/engine/client/sound/silk/SKP_Silk_tables_gain.c
 new file mode 100644
-index 00000000..75561231
+index 0000000..7556123
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_gain.c
 @@ -0,0 +1,77 @@
@@ -14450,7 +14429,7 @@ index 00000000..75561231
 +#endif
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_other.c b/engine/client/sound/silk/SKP_Silk_tables_other.c
 new file mode 100644
-index 00000000..27bba2b8
+index 0000000..27bba2b
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_other.c
 @@ -0,0 +1,148 @@
@@ -14604,7 +14583,7 @@ index 00000000..27bba2b8
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_pitch_lag.c b/engine/client/sound/silk/SKP_Silk_tables_pitch_lag.c
 new file mode 100644
-index 00000000..555bc676
+index 0000000..555bc67
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_pitch_lag.c
 @@ -0,0 +1,199 @@
@@ -14809,7 +14788,7 @@ index 00000000..555bc676
 +const SKP_int SKP_Silk_pitch_delta_CDF_offset = 11;
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_pulses_per_block.c b/engine/client/sound/silk/SKP_Silk_tables_pulses_per_block.c
 new file mode 100644
-index 00000000..b5803d4c
+index 0000000..b5803d4
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_pulses_per_block.c
 @@ -0,0 +1,235 @@
@@ -15050,7 +15029,7 @@ index 00000000..b5803d4c
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_sign.c b/engine/client/sound/silk/SKP_Silk_tables_sign.c
 new file mode 100644
-index 00000000..96fc34d0
+index 0000000..96fc34d
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_sign.c
 @@ -0,0 +1,42 @@
@@ -15098,7 +15077,7 @@ index 00000000..96fc34d0
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tables_type_offset.c b/engine/client/sound/silk/SKP_Silk_tables_type_offset.c
 new file mode 100644
-index 00000000..7effe386
+index 0000000..7effe38
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tables_type_offset.c
 @@ -0,0 +1,52 @@
@@ -15156,7 +15135,7 @@ index 00000000..7effe386
 +
 diff --git a/engine/client/sound/silk/SKP_Silk_tuning_parameters.h b/engine/client/sound/silk/SKP_Silk_tuning_parameters.h
 new file mode 100644
-index 00000000..09b96ed8
+index 0000000..09b96ed
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_tuning_parameters.h
 @@ -0,0 +1,183 @@
@@ -15345,7 +15324,7 @@ index 00000000..09b96ed8
 +#endif // SKP_SILK_TUNING_PARAMETERS_H
 diff --git a/engine/client/sound/silk/SKP_Silk_typedef.h b/engine/client/sound/silk/SKP_Silk_typedef.h
 new file mode 100644
-index 00000000..5e1d2e75
+index 0000000..5e1d2e7
 --- /dev/null
 +++ b/engine/client/sound/silk/SKP_Silk_typedef.h
 @@ -0,0 +1,107 @@
@@ -15457,7 +15436,7 @@ index 00000000..5e1d2e75
 +
 +#endif
 diff --git a/engine/client/sound/voice.c b/engine/client/sound/voice.c
-index c44345d0..1d2d192f 100644
+index c44345d..1d2d192 100644
 --- a/engine/client/sound/voice.c
 +++ b/engine/client/sound/voice.c
 @@ -20,6 +20,7 @@ GNU General Public License for more details.
@@ -15563,7 +15542,7 @@ index c44345d0..1d2d192f 100644
  	{
  		size_t silence_samples = data_len / 2;
 diff --git a/engine/client/voice.h b/engine/client/voice.h
-index 69e0ec2d..466459c6 100644
+index 69e0ec2..466459c 100644
 --- a/engine/client/voice.h
 +++ b/engine/client/voice.h
 @@ -97,6 +97,7 @@ typedef struct voice_state_s
