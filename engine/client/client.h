@@ -555,7 +555,10 @@ typedef struct server_query_s
 	struct server_query_s *next;
 	netadr_t adr;
 	double expire_time;
+	double send_time;    // when the request that is waiting for an answer was sent
 	qboolean challenged;
+	qboolean rtt_valid;  // false once the request was repeated, the answer may belong to the first one
+	int retries;
 } server_query_t;
 
 typedef struct

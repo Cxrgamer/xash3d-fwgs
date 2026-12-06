@@ -1376,6 +1376,7 @@ static void CL_SendGetChallenge( netadr_t to )
 static void CL_MasterPoolFrame( void );
 static qboolean CL_MasterCacheReplay( void );
 static void CL_MasterCacheRestart( void );
+static void CL_QueryQueueReset( void );
 
 /*
 =================
@@ -1887,6 +1888,8 @@ static void CL_InternetServers_f( void )
 	cls.internetservers_pending = true;
 	Q_strncpy( cls.internetservers_customfilter, Cmd_Argv( 1 ), sizeof( cls.internetservers_customfilter ));
 
+	CL_QueryQueueReset();
+
 	// GoldSrc masters ignore clients that ask too often, so a refresh right after
 	// another one shows the servers found last time instead of asking them again
 	if( NET_MasterBeginRefresh( cls.internetservers_customfilter ))
@@ -2253,7 +2256,10 @@ void CL_ServerQueryTrack( netadr_t adr )
 	}
 
 	query->expire_time = host.realtime + SERVER_QUERY_TIMEOUT;
+	query->send_time = host.realtime;
 	query->challenged = false;
+	query->rtt_valid = true;
+	query->retries = 0;
 }
 
 /*
@@ -2275,8 +2281,80 @@ static void CL_ServerQueryChallenge( netadr_t from, int challenge )
 			return;
 
 		query->challenged = true;
+		query->send_time = host.realtime; // the answer to this request is what will be measured
 		CL_SendGoldSrcQuery( from, NETAPI_REQUEST_DETAILS, challenge );
 		return;
+	}
+}
+
+/*
+=================
+CL_ServerQueryRTT
+
+Seconds between the last request sent to the server and its answer,
+or -1 if that can't be told. This is the real round trip, it doesn't depend
+on when the list was refreshed or how long the other servers took.
+=================
+*/
+static double CL_ServerQueryRTT( netadr_t from )
+{
+	for( server_query_t *query = cls.server_queries[CL_ServerQueryHash( from )]; query; query = query->next )
+	{
+		double rtt;
+
+		if( !NET_CompareAdr( query->adr, from ))
+			continue;
+
+		if( !query->rtt_valid )
+			return -1.0;
+
+		rtt = host.realtime - query->send_time;
+		return rtt < 0.0 ? -1.0 : rtt;
+	}
+
+	return -1.0;
+}
+
+/*
+=================
+CL_ServerQueryRetry
+
+UDP packets get lost, and a server that is asked in a burst may drop the
+request. Ask once more the ones that didn't answer in a while.
+=================
+*/
+#define SERVER_QUERY_RETRY_DELAY 1.5
+#define SERVER_QUERY_RETRY_MAX   100 // per pass, don't make a burst out of it
+
+static void CL_ServerQueryRetry( void )
+{
+	static double next_time;
+	int sent = 0;
+
+	if( host.realtime < next_time )
+		return;
+
+	next_time = host.realtime + 0.25;
+
+	for( int i = 0; i < SERVER_QUERY_BUCKETS; i++ )
+	{
+		for( server_query_t *query = cls.server_queries[i]; query; query = query->next )
+		{
+			if( query->challenged || query->retries >= 1 )
+				continue;
+
+			if( query->expire_time <= host.realtime || host.realtime - query->send_time < SERVER_QUERY_RETRY_DELAY )
+				continue;
+
+			Netchan_OutOfBand( NS_CLIENT, query->adr, sizeof( A2S_GOLDSRC_INFO ), (const byte *)A2S_GOLDSRC_INFO );
+
+			query->retries++;
+			query->rtt_valid = false;
+			query->send_time = host.realtime;
+
+			if( ++sent >= SERVER_QUERY_RETRY_MAX )
+				return;
+		}
 	}
 }
 
@@ -2378,6 +2456,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 	}
 
 	// now construct infostring for mainui
+	s[0] = 0;
 	Info_SetValueForKeyf( s, "p", sizeof( s ), "%i", p );
 	Info_SetValueForKey( s, "gs", "1", sizeof( s )); // we only support GoldSrc here, Xash never should reply with this message
 	Info_SetValueForKey( s, "map", map, sizeof( s ));
@@ -2388,6 +2467,11 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 	Info_SetValueForKeyf( s, "maxcl", sizeof( s ), "%i", maxcl );
 	Info_SetValueForKey( s, "gamedir", gamedir, sizeof( s ));
 	Info_SetValueForKey( s, "password", password ? "1" : "0", sizeof( s ));
+
+	// the real round trip of this answer, mainui uses it as the first ping
+	double rtt = CL_ServerQueryRTT( from );
+	if( rtt >= 0.0 )
+		Info_SetValueForKeyf( s, "rtt", sizeof( s ), "%.4f", rtt );
 
 	// write host last so we can try to cut off too long hostnames
 	// TODO: value size limit for infostrings
@@ -2943,26 +3027,59 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
 
 /*
 =================
-Master server query pool
+Master server query queue
 
-mainui measures the first ping of a server as the time since the master
-answered. GoldSrc masters answer in batches and each batch costs one trip to
-the master (200 ms and more for a far master), so the servers of the later
-batches would all show that much extra ping, and the ping filter would hide
-them. So the addresses of all batches are collected first and the servers are
-queried together, after the ping timer was reset once.
+The addresses given by the masters (and by the cache) are queried a few at a
+time instead of all at once. A burst of thousands of requests overflows the
+socket buffers and the router, so many answers got lost and the others came
+late. Every server is queried once per refresh, even if several masters list it.
+The ping is not taken from the time the master answered anymore, each query
+measures its own round trip (see CL_ServerQueryRTT).
 =================
 */
 #define CL_MASTER_POOL_MAX      8192
-#define CL_MASTER_POOL_SETTLE   1.0 // seconds, lets all masters start answering
-#define CL_MASTER_POOL_MAX_WAIT 6.0 // seconds, never wait longer for the batches
+#define CL_QUERY_RATE           1000.0 // servers per second
+#define CL_QUERY_SEEN_SIZE      16384  // power of two, bigger than CL_MASTER_POOL_MAX
 
 static struct
 {
 	netadr_t list[CL_MASTER_POOL_MAX];
+	int      seen[CL_QUERY_SEEN_SIZE]; // hash table, index in list + 1
 	int      count;
-	double   first_time;
+	int      pos;     // next to send
+	qboolean started; // the ping timer was reset for this refresh
 } cl_master_pool;
+
+static void CL_QueryQueueReset( void )
+{
+	memset( cl_master_pool.seen, 0, sizeof( cl_master_pool.seen ));
+	cl_master_pool.count = 0;
+	cl_master_pool.pos = 0;
+	cl_master_pool.started = false;
+}
+
+// returns false if the address is already queued
+static qboolean CL_QueryQueueAdd( netadr_t adr )
+{
+	uint h;
+
+	if( cl_master_pool.count >= CL_MASTER_POOL_MAX )
+		return false;
+
+	h = COM_HashKey( NET_AdrToString( adr ), CL_QUERY_SEEN_SIZE );
+
+	while( cl_master_pool.seen[h] )
+	{
+		if( NET_CompareAdr( cl_master_pool.list[cl_master_pool.seen[h] - 1], adr ))
+			return false;
+
+		h = ( h + 1 ) & ( CL_QUERY_SEEN_SIZE - 1 );
+	}
+
+	cl_master_pool.list[cl_master_pool.count++] = adr;
+	cl_master_pool.seen[h] = cl_master_pool.count;
+	return true;
+}
 
 /*
 =================
@@ -2984,6 +3101,8 @@ static struct
 	int      count;
 	qboolean loaded;
 	qboolean restart; // the next answer of the masters replaces the cache
+	qboolean dirty;   // answers came after the last save
+	double   last_add;
 } cl_master_cache;
 
 static int CL_MasterDedupe( netadr_t *list, int count )
@@ -3108,53 +3227,15 @@ static qboolean CL_MasterCacheReplay( void )
 	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
 	n = CL_MasterDedupe( tmp, cl_master_cache.count );
 
-	UI_ResetPing();
-	cls.internetservers_pending = false;
-
-	NET_Config( true, false ); // allow remote
-
 	for( i = 0; i < n; i++ )
-		NET_QueryServerByAddress( tmp[i], PROTO_GOLDSRC );
+		CL_QueryQueueAdd( tmp[i] );
 
 	Con_Printf( "Showing %i servers found last time\n", n );
 	return true;
 }
 
-static void CL_MasterPoolFlush( void )
-{
-	int i, n;
-
-	if( !cl_master_pool.count )
-		return;
-
-	// several masters list the same servers, query every server once
-	n = CL_MasterDedupe( cl_master_pool.list, cl_master_pool.count );
-
-	// remember them for the next refresh
-	CL_MasterCacheSave();
-
-	// ping is measured from this moment, all queries leave together
-	UI_ResetPing();
-	cls.internetservers_pending = false;
-
-	NET_Config( true, false ); // allow remote
-
-	for( i = 0; i < n; i++ )
-		NET_QueryServerByAddress( cl_master_pool.list[i], PROTO_GOLDSRC );
-
-	cl_master_pool.count = 0;
-}
-
 static void CL_MasterPoolAdd( netadr_t adr )
 {
-	if( cl_master_pool.count >= CL_MASTER_POOL_MAX )
-		CL_MasterPoolFlush();
-
-	if( !cl_master_pool.count )
-		cl_master_pool.first_time = host.realtime;
-
-	cl_master_pool.list[cl_master_pool.count++] = adr;
-
 	// the masters answered: what they say replaces what was remembered
 	if( cl_master_cache.restart )
 	{
@@ -3164,36 +3245,57 @@ static void CL_MasterPoolAdd( netadr_t adr )
 
 	if( cl_master_cache.count < CL_MASTER_POOL_MAX )
 		cl_master_cache.list[cl_master_cache.count++] = adr;
+
+	cl_master_cache.dirty = true;
+	cl_master_cache.last_add = host.realtime;
+
+	CL_QueryQueueAdd( adr );
+}
+
+static void CL_MasterCacheRestart( void )
+{
+	cl_master_cache.restart = true;
 }
 
 /*
 =================
 CL_MasterPoolFrame
 
-Called every frame, queries the collected servers once the masters are done
+Called every frame: sends the next part of the queued queries, repeats the lost
+ones and remembers the list when the masters are done
 =================
 */
-static void CL_MasterCacheRestart( void )
-{
-	cl_master_cache.restart = true;
-}
-
 static void CL_MasterPoolFrame( void )
 {
-	double elapsed;
+	int budget;
 
-	if( !cl_master_pool.count )
+	CL_ServerQueryRetry();
+
+	if( cl_master_cache.dirty && ( host.realtime - cl_master_cache.last_add > 8.0 ||
+		( host.realtime - cl_master_cache.last_add > 1.0 && !NET_MasterIsPaging( ))))
+	{
+		cl_master_cache.dirty = false;
+		CL_MasterCacheSave();
+	}
+
+	if( cl_master_pool.pos >= cl_master_pool.count )
 		return;
 
-	elapsed = host.realtime - cl_master_pool.first_time;
+	if( !cl_master_pool.started )
+	{
+		cl_master_pool.started = true;
 
-	if( elapsed < CL_MASTER_POOL_SETTLE )
-		return;
+		UI_ResetPing();
+		cls.internetservers_pending = false;
 
-	if( elapsed < CL_MASTER_POOL_MAX_WAIT && NET_MasterIsPaging( ))
-		return;
+		NET_Config( true, false ); // allow remote
+	}
 
-	CL_MasterPoolFlush();
+	budget = (int)( CL_QUERY_RATE * host.frametime ) + 1;
+	budget = Q_min( Q_max( budget, 10 ), 80 );
+
+	while( budget-- > 0 && cl_master_pool.pos < cl_master_pool.count )
+		NET_QueryServerByAddress( cl_master_pool.list[cl_master_pool.pos++], PROTO_GOLDSRC );
 }
 
 /*

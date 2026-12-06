@@ -5111,10 +5111,30 @@ index edcbe50..616065d 100644
  	if( !hideLogos )
  	{
 diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
-index b374a97..c3279b8 100644
+index b374a97..bcfffba 100644
 --- a/menus/ServerBrowser.cpp
 +++ b/menus/ServerBrowser.cpp
-@@ -43,6 +43,34 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+@@ -36,13 +36,52 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #define ART_BANNER_FAVORITE "gfx/shell/favorite"
+ 
+ #define MAX_PING 9.999f
+-#define MAX_PINGS_IN_FLIGHT 32 // engine has 64 request slots, shared with client.dll and server info menu
+-#define PING_TIMEOUT 2.0
++#define MAX_PINGS_IN_FLIGHT 40 // engine has 64 request slots, shared with client.dll and server info menu
++#define PING_TIMEOUT 1.5
++#define PING_SAMPLES 6          // measures remembered for every server
++#define PING_ROUNDS 3           // pings sent to every server on a refresh
++#define PING_RETRIES 2          // a lost ping is sent again this many times
++#define PING_ROUND_DELAY 0.35   // seconds between two pings of the same server
++#define PING_TOLERANCE 0.10f    // the shown ping only changes when the new one differs more than this...
++#define PING_TOLERANCE_MIN 0.003f // ...or more than this many seconds
++#define PING_STATS_MAX 8192
++#define PING_STATS_HASH 16384   // power of two, bigger than PING_STATS_MAX
++#define STALE_SWEEP_MS 12000    // servers that didn't answer a refresh are removed after this
++#define STALE_SWEEP_LAN_MS 5000
++#define RESORT_INTERVAL_MS 250  // the list is sorted again at most this often
+ #define FILTER_MAX_MAPS 16
+ #define INTERNET_TAB_COUNT 4  // number of internet tabs; valid indices are 0..3
  
  class CMenuServerBrowser;
  
@@ -5149,7 +5169,44 @@ index b374a97..c3279b8 100644
  enum
  {
  	COLUMN_PASSWORD = 0,
-@@ -118,6 +146,26 @@ struct server_t
+@@ -55,6 +94,18 @@ enum
+ 	COLUMN_LAST
+ };
+ 
++// same as NET_CompareAdr, but without calling into the engine for every IPv4 address
++static inline bool AdrEqual( const netadr_t &a, const netadr_t &b )
++{
++	if( a.type != b.type )
++		return false;
++
++	if( a.type == NA_IP )
++		return a.ip4 == b.ip4 && a.port == b.port;
++
++	return EngFuncs::NET_CompareAdr( &a, &b ) == 0;
++}
++
+ struct server_t
+ {
+ 	netadr_t adr;
+@@ -71,7 +122,8 @@ struct server_t
+ 	bool havePassword;
+ 	bool isGoldSrc;
+ 	bool pending_info;
+-	bool ping_measured; // false while ping is only the info reply time
++	bool ping_measured; // false while there is no ping for this server yet
++	int  gen;           // refresh that last brought news of this server, old ones are removed
+ 
+ 	float prevPing;
+ 	float pingChangedTime;
+@@ -82,6 +134,7 @@ struct server_t
+ 	server_t( netadr_t adr, const char *info, bool is_favorite, bool pending_info = false );
+ 	void UpdateData();
+ 	void SetPing( float ping );
++	void SetPingUnknown( bool placeholder );
+ 
+ 	const char *ToProtocol( void )
+ 	{
+@@ -118,6 +171,26 @@ struct server_t
  		return 0;
  	}
  
@@ -5176,7 +5233,7 @@ index b374a97..c3279b8 100644
  	bool IsEmpty( ) const
  	{
  		return numcl == 0;
-@@ -143,6 +191,7 @@ struct server_t
+@@ -143,6 +216,7 @@ struct server_t
  	GENERATE_COMPAR_FN( MapCmp )
  	GENERATE_COMPAR_FN( ClientCmp )
  	GENERATE_COMPAR_FN( PingCmp )
@@ -5184,7 +5241,178 @@ index b374a97..c3279b8 100644
  #undef GENERATE_COMPAR_FN
  };
  
-@@ -266,6 +315,8 @@ public:
+@@ -191,6 +265,163 @@ struct ping_request_t
+ 	int context;
+ };
+ 
++struct ping_later_t
++{
++	netadr_t adr;
++	double ready; // time when the next ping of this server can be sent
++};
++
++// Everything known about the ping of one server. One measure is easily wrong
++// (lost packet, busy server, frame time), so several are kept and the ones that
++// are too high are not taken into account.
++struct ping_stat_t
++{
++	netadr_t adr;
++	float samples[PING_SAMPLES];
++	float fallback; // seconds from the refresh to the info reply, used only when nothing better exists
++	unsigned char count;
++	unsigned char next;
++	unsigned char rounds; // pings answered on this refresh
++	unsigned char lost;   // pings lost in a row
++	bool pending;         // waiting in a queue or for the answer
++
++	void Init( const netadr_t &a )
++	{
++		adr = a;
++		fallback = -1.0f;
++		count = next = rounds = lost = 0;
++		pending = false;
++	}
++
++	void AddSample( float ping )
++	{
++		samples[next] = bound( 0.0f, ping, MAX_PING );
++		next = ( next + 1 ) % PING_SAMPLES;
++		if( count < PING_SAMPLES )
++			count++;
++	}
++
++	// average of the lower half of the measures: noise only makes the ping higher
++	float Value( void ) const
++	{
++		float tmp[PING_SAMPLES];
++
++		if( !count )
++			return MAX_PING;
++
++		for( int i = 0; i < count; i++ )
++		{
++			float v = samples[i];
++			int j = i;
++
++			while( j > 0 && tmp[j - 1] > v )
++			{
++				tmp[j] = tmp[j - 1];
++				j--;
++			}
++			tmp[j] = v;
++		}
++
++		int use = ( count + 1 ) / 2;
++		float sum = 0.0f;
++
++		for( int i = 0; i < use; i++ )
++			sum += tmp[i];
++
++		return sum / use;
++	}
++};
++
++class CPingStats
++{
++public:
++	CPingStats() { Clear(); }
++
++	void Clear( void )
++	{
++		m_iCount = 0;
++		memset( m_Hash, 0xff, sizeof( m_Hash ));
++	}
++
++	int Count( void ) const { return m_iCount; }
++
++	ping_stat_t *Find( const netadr_t &adr )
++	{
++		unsigned h = Hash( adr );
++
++		while( m_Hash[h] >= 0 )
++		{
++			ping_stat_t &st = m_Stats[m_Hash[h]];
++
++			if( AdrEqual( st.adr, adr ))
++				return &st;
++
++			h = ( h + 1 ) & ( PING_STATS_HASH - 1 );
++		}
++
++		return NULL;
++	}
++
++	// NULL when there is no room for more
++	ping_stat_t *Get( const netadr_t &adr )
++	{
++		unsigned h = Hash( adr );
++
++		while( m_Hash[h] >= 0 )
++		{
++			ping_stat_t &st = m_Stats[m_Hash[h]];
++
++			if( AdrEqual( st.adr, adr ))
++				return &st;
++
++			h = ( h + 1 ) & ( PING_STATS_HASH - 1 );
++		}
++
++		if( m_iCount >= PING_STATS_MAX )
++			return NULL;
++
++		m_Stats[m_iCount].Init( adr );
++		m_Hash[h] = (short)m_iCount;
++		return &m_Stats[m_iCount++];
++	}
++
++	void ClearPending( void )
++	{
++		for( int i = 0; i < m_iCount; i++ )
++			m_Stats[i].pending = false;
++	}
++
++	// new refresh: every server gets its pings again
++	void NewRefresh( void )
++	{
++		for( int i = 0; i < m_iCount; i++ )
++		{
++			m_Stats[i].rounds = 0;
++			m_Stats[i].lost = 0;
++			m_Stats[i].fallback = -1.0f;
++		}
++	}
++
++private:
++	static unsigned Hash( const netadr_t &adr )
++	{
++		unsigned h = adr.ip4 * 2654435761u + adr.port;
++
++		if( adr.type != NA_IP )
++		{
++			for( int i = 0; i < 10; i++ )
++				h = h * 31 + adr.ipx[i];
++		}
++
++		h ^= h >> 15;
++		return h & ( PING_STATS_HASH - 1 );
++	}
++
++	ping_stat_t m_Stats[PING_STATS_MAX];
++	short m_Hash[PING_STATS_HASH]; // index in m_Stats, -1 when empty
++	int m_iCount;
++};
++
+ struct filterMap_t
+ {
+ 	char name[64];
+@@ -260,12 +491,14 @@ class CMenuGameListModel : public CMenuBaseModel
+ {
+ public:
+ 	CMenuGameListModel( CMenuServerBrowser *parent ) :
+-		CMenuBaseModel(), parent( parent ), m_iSortingColumn(-1)
++		CMenuBaseModel(), needResort( false ), parent( parent ), m_iSortingColumn(-1)
+ 	{
+ 		filterPing = MAX_PING * 1000.0f;
  		filterEmpty = 0;
  		filterFull = 0;
  		filterProtocol = 0;
@@ -5193,11 +5421,22 @@ index b374a97..c3279b8 100644
  	}
  
  	void Update() override;
-@@ -362,12 +413,36 @@ public:
+@@ -357,19 +590,49 @@ public:
+ 	}
+ 
+ 	// pending adds a placeholder for a server that hasn't replied yet
+-	// negative measuredPing means ping is unknown yet and is taken from the time since refresh
+-	void AddServerToList( netadr_t adr, const char *info, bool is_favorite, bool pending = false, float measuredPing = -1.0f );
++	// the ping comes from the statistics of the browser
++	void AddServerToList( netadr_t adr, const char *info, bool is_favorite, bool pending = false );
  	int FindServer( const netadr_t &adr ) const;
- 	bool SetServerPing( const netadr_t &adr, float ping );
+-	bool SetServerPing( const netadr_t &adr, float ping );
  
 -	bool Sort( int column, bool ascend ) override;
++	// takes the ping of the statistics. -1: not in the list, 0: nothing to change, 1: ping changed
++	int UpdateServerPing( const netadr_t &adr );
++	bool RefreshPing( server_t &server );
++
 +	// header click: the user picked an order, it replaces the "best" one
 +	bool Sort( int column, bool ascend ) override
 +	{
@@ -5229,11 +5468,16 @@ index b374a97..c3279b8 100644
 -		if( m_iSortingColumn == COLUMN_PING )
 -			Sort( m_iSortingColumn, m_bAscend );
 +		if( m_iSortingColumn == COLUMN_PING || ( m_bBestOrder && filterBest ))
-+			Resort();
++			needResort = true;
  	}
  
++	// the list changed, sort it again soon (not on every single change)
++	bool needResort;
++
  	void SetFilterMap( const char *mapname )
-@@ -380,6 +455,7 @@ public:
+ 	{
+ 		filterMap = filterMap_t( mapname );
+@@ -380,6 +643,7 @@ public:
  	char filterEmpty;
  	char filterFull;
  	char filterProtocol;
@@ -5241,7 +5485,7 @@ index b374a97..c3279b8 100644
  	CUtlVector<server_t> servers;
  
  	filterMap_t filterMap;
-@@ -389,6 +465,7 @@ private:
+@@ -389,12 +653,14 @@ private:
  
  	int m_iSortingColumn;
  	bool m_bAscend;
@@ -5249,7 +5493,30 @@ index b374a97..c3279b8 100644
  };
  
  class CMenuServerBrowser: public CMenuFramework
-@@ -454,6 +531,7 @@ public:
+ {
+ public:
+-	CMenuServerBrowser() : CMenuFramework( "CMenuServerBrowser" ), gameListModel( this ), m_iLastRefreshTab( -1 ), m_bFullRefresh( true ), m_bPingsChanged( false ) { }
++	CMenuServerBrowser() : CMenuFramework( "CMenuServerBrowser" ), gameListModel( this ), m_iLastRefreshTab( -1 ), m_iPingQueueHead( 0 ), m_bFullRefresh( true ), m_bPingsChanged( false ),
++		m_iRefreshGen( 0 ), m_bSweep( false ), m_iSweepTime( 0 ), m_iNextResort( 0 ) { }
+ 	void Draw() override;
+ 	void Show() override;
+ 	void Hide() override;
+@@ -435,8 +701,13 @@ public:
+ 	void PingServers( void );
+ 	void SendPings( void );
+ 	void CancelPings( void );
++	void ResetPingQueue( void );
++	void SchedulePing( const netadr_t &adr, double delay );
+ 	void PingResponse( net_response_t *resp );
+-	void SetServerPing( const netadr_t &adr, float ping );
++	void ApplyServerPing( const netadr_t &adr );
++	bool GetServerPing( const netadr_t &adr, float &ping );
++	void ResortKeepSelection( void );
++	void SweepStale( void );
+ 	static void PingResponseFunc( net_response_t *resp );
+ 
+ 	static void Connect( server_t &server );
+@@ -454,6 +725,7 @@ public:
  	CMenuDropDownInt filterFull;
  	CMenuDropDownStr filterMap;
  	CMenuDropDownInt filterProtocol;
@@ -5257,7 +5524,50 @@ index b374a97..c3279b8 100644
  
  	CMenuYesNoMessageBox msgBox;
  	CMenuTable	gameList;
-@@ -556,13 +634,20 @@ void server_t::SetPing( float ping )
+@@ -478,10 +750,17 @@ public:
+ 	CUtlVector<server_t> m_InternetServers[INTERNET_TAB_COUNT];
+ 	CUtlVector<server_t> m_LanServers;
+ 
+-	CUtlVector<netadr_t> m_PingQueue;
++	CUtlVector<netadr_t> m_PingQueue; // first in, first out: m_iPingQueueHead is the next one
++	int m_iPingQueueHead;
++	CUtlVector<ping_later_t> m_PingLater;
+ 	CUtlVector<ping_request_t> m_PingsInFlight;
++	CPingStats m_PingStats;
+ 	bool m_bFullRefresh; // timed refresh queries servers again, otherwise it only pings known ones
+ 	bool m_bPingsChanged;
++	int  m_iRefreshGen;  // counts the refreshes of the list
++	bool m_bSweep;       // remove what didn't answer the last refresh when m_iSweepTime comes
++	int  m_iSweepTime;
++	int  m_iNextResort;
+ private:
+ 	void _Init() override;
+ 	void _VidInit() override;
+@@ -529,7 +808,7 @@ void UI_LanGame_Menu( void )
+ }
+ 
+ server_t::server_t( netadr_t adr, const char *info, bool is_favorite, bool pending_info ) :
+-	adr( adr ), favorite( is_favorite ), pending_info( pending_info ), ping_measured( false ),
++	adr( adr ), favorite( is_favorite ), pending_info( pending_info ), ping_measured( false ), gen( 0 ),
+ 	prevPing( 0.0f ), pingChangedTime( 0.0f ),
+ 	prevNumcl( 0 ), playersChangedTime( 0.0f ), mapChangedTime( 0.0f )
+ {
+@@ -548,6 +827,14 @@ void server_t::UpdateData( void )
+ 	isGoldSrc = !strcmp( Info_ValueForKey( info, "gs" ), "1" );
+ }
+ 
++void server_t::SetPingUnknown( bool placeholder )
++{
++	// the biggest value sorts it after the ones that have a ping
++	ping = MAX_PING;
++	ping_measured = false;
++	Q_strncpy( pingstr, placeholder ? "---" : "...", sizeof( pingstr ));
++}
++
+ void server_t::SetPing( float ping )
+ {
+ 	ping = bound( 0.0f, ping, MAX_PING );
+@@ -556,13 +843,20 @@ void server_t::SetPing( float ping )
  	snprintf( pingstr, sizeof( pingstr ), "%.f ms", ping * 1000 );
  }
  
@@ -5279,7 +5589,7 @@ index b374a97..c3279b8 100644
  	switch( column )
  	{
  	case COLUMN_PASSWORD:
-@@ -609,7 +694,7 @@ void CMenuGameListModel::Update( void )
+@@ -609,7 +903,7 @@ void CMenuGameListModel::Update( void )
  	{
  		parent->OnChangeSelectedServer();
  		if( m_iSortingColumn != -1 )
@@ -5288,17 +5598,132 @@ index b374a97..c3279b8 100644
  	}
  }
  
-@@ -702,8 +787,7 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -625,46 +919,53 @@ int CMenuGameListModel::FindServer( const netadr_t &adr ) const
+ {
+ 	FOR_EACH_VEC( servers, i )
+ 	{
+-		if( !EngFuncs::NET_CompareAdr( &servers[i].adr, &adr ))
++		if( AdrEqual( servers[i].adr, adr ))
+ 			return i;
+ 	}
+ 
+ 	return -1;
+ }
+ 
+-bool CMenuGameListModel::SetServerPing( const netadr_t &adr, float ping )
++int CMenuGameListModel::UpdateServerPing( const netadr_t &adr )
+ {
+ 	int pos = FindServer( adr );
+ 
+ 	if( pos < 0 )
++		return -1;
++
++	return RefreshPing( servers[pos] ) ? 1 : 0;
++}
++
++bool CMenuGameListModel::RefreshPing( server_t &server )
++{
++	float value;
++
++	if( !parent->GetServerPing( server.adr, value ))
+ 		return false;
+ 
+-	server_t &server = servers[pos];
++	bool wasMeasured = server.ping_measured;
+ 	float oldPing = server.ping;
+ 
+-	server.SetPing( ping );
++	// small changes are noise, the number would flicker all the time
++	if( wasMeasured && fabsf( value - oldPing ) <= Q_max( PING_TOLERANCE_MIN, oldPing * PING_TOLERANCE ))
++		return false;
+ 
+-	if( fabsf( server.ping - oldPing ) > 0.005f )
++	server.SetPing( value );
++	server.ping_measured = true;
++
++	if( wasMeasured )
+ 	{
+ 		server.prevPing = oldPing;
+ 		server.pingChangedTime = EngFuncs::DoubleTime();
+ 	}
+ 
+-	server.ping_measured = true;
+ 	return true;
+ }
+ 
+-void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool is_favorite, bool pending, float measuredPing )
++void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool is_favorite, bool pending )
+ {
+-	bool measured = measuredPing >= 0.0f;
+-	float ping = EngFuncs::DoubleTime() - serversRefreshTime;
+ 	int pos = FindServer( adr );
+ 
+-	if( measured )
+-		ping = measuredPing;
+-	else if( pending )
+-		ping = MAX_PING;
+-
+ 	// update existing entry's ping/info in place; skip filter re-check
+ 	if( pos >= 0 )
+ 	{
+@@ -672,7 +973,6 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+ 		if( pending )
+ 			return;
+ 
+-		float oldPing = servers[pos].ping;
+ 		int oldNumcl = servers[pos].numcl;
+ 		char oldMap[sizeof( servers[pos].mapname )];
+ 		Q_strncpy( oldMap, servers[pos].mapname, sizeof( oldMap ));
+@@ -680,19 +980,14 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+ 
+ 		Q_strncpy( servers[pos].info, info, sizeof( servers[pos].info ));
+ 		servers[pos].UpdateData();
+-		if( !servers[pos].ping_measured )
+-			servers[pos].SetPing( ping );
++		servers[pos].gen = parent->m_iRefreshGen;
+ 		servers[pos].pending_info = false;
++		RefreshPing( servers[pos] );
+ 
+ 		if( !wasPending )
+ 		{
+ 			float now = EngFuncs::DoubleTime();
+ 
+-			if( fabsf( servers[pos].ping - oldPing ) > 0.005f )
+-			{
+-				servers[pos].prevPing = oldPing;
+-				servers[pos].pingChangedTime = now;
+-			}
+ 			if( servers[pos].numcl != oldNumcl )
+ 			{
+ 				servers[pos].prevNumcl = oldNumcl;
+@@ -702,16 +997,22 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  				servers[pos].mapChangedTime = now;
  		}
  
 -		if( m_iSortingColumn != -1 )
 -			Sort( m_iSortingColumn, m_bAscend );
-+		Resort();
++		needResort = true;
  		return;
  	}
  
-@@ -726,6 +810,10 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+ 	server_t server( adr, info, is_favorite, pending );
++	float ping;
+ 
+ 	server.UpdateData();
+-	server.SetPing( ping );
+-	server.ping_measured = measured;
++	server.gen = parent->m_iRefreshGen;
++
++	if( !pending && parent->GetServerPing( adr, ping ))
++	{
++		server.SetPing( ping );
++		server.ping_measured = true;
++	}
++	else server.SetPingUnknown( pending );
+ 
+ 	if( server.ping > filterPing )
+ 		return;
+@@ -726,6 +1027,10 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  	if( filterFull == '0' && server.IsFull( ))
  		return;
  	
@@ -5309,17 +5734,70 @@ index b374a97..c3279b8 100644
  	if( filterProtocol == '1' && server.isGoldSrc )
  		return;
  	if( filterProtocol == '2' && !server.isGoldSrc )
-@@ -768,8 +856,7 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -768,8 +1073,7 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  
  	servers.AddToTail( server );
  
 -	if( m_iSortingColumn != -1 )
 -		Sort( m_iSortingColumn, m_bAscend );
-+	Resort();
++	needResort = true;
  }
  
  void CMenuServerBrowser::Connect( server_t &server )
-@@ -1071,8 +1158,10 @@ void CMenuServerBrowser::RefreshList()
+@@ -904,7 +1208,7 @@ void CMenuServerBrowser::ClearList()
+ 	filterMap.AddItem( L( "any map" ), "" );
+ 
+ 	gameListModel.Flush();
+-	m_PingQueue.RemoveAll();
++	ResetPingQueue();
+ 	// old selection points to a different server or past the end of the new list
+ 	gameList.SetCurrentIndex( 0 );
+ 	joinGame->SetGrayed( true );
+@@ -993,7 +1297,7 @@ void CMenuServerBrowser::QueryServerList( const CUtlVector<favlist_entry_t> &lis
+ 			bool favorite = IsFavorite( adr );
+ 			server_t serv( adr, fakeInfoString, favorite, true );
+ 			serv.UpdateData();
+-			serv.SetPing( 9.999f );
++			serv.SetPingUnknown( true );
+ 
+ 			// store dummy entry into per-tab buffer
+ 			m_InternetServers[curTab].AddToTail( serv );
+@@ -1020,6 +1324,11 @@ void CMenuServerBrowser::RefreshList()
+ 
+ 	if( m_bLanOnly )
+ 	{
++		m_iRefreshGen++;
++		m_bSweep = true;
++		m_iSweepTime = uiStatic.realTime + STALE_SWEEP_LAN_MS;
++		m_PingStats.NewRefresh();
++
+ 		m_LanServers.RemoveAll();
+ 		EngFuncs::ClientCmd( false, "localservers\n" );
+ 	}
+@@ -1035,6 +1344,22 @@ void CMenuServerBrowser::RefreshList()
+ 		if( m_iLastRefreshTab >= 0 && m_iLastRefreshTab < INTERNET_TAB_COUNT )
+ 			m_InternetServers[m_iLastRefreshTab].RemoveAll();
+ 
++		// every server is pinged again. The measures of the last time stay, they make the number steadier
++		if( m_PingStats.Count() > PING_STATS_MAX * 3 / 4 )
++		{
++			CancelPings();
++			m_PingStats.Clear();
++		}
++		m_PingStats.NewRefresh();
++
++		m_iRefreshGen++;
++		if( m_iLastRefreshTab == 0 || m_iLastRefreshTab == 1 )
++		{
++			m_bSweep = true;
++			m_iSweepTime = uiStatic.realTime + STALE_SWEEP_MS;
++		}
++		else m_bSweep = false;
++
+ 		if( tabSwitch.GetState() == 2 )
+ 			QueryServerList( favoritesList );
+ 		else if( tabSwitch.GetState() == 3 )
+@@ -1071,8 +1396,10 @@ void CMenuServerBrowser::RefreshList()
  
  		refreshTime2 = uiStatic.realTime + (EngFuncs::GetCvarFloat("cl_nat") ? 4000:1000);
  		refresh->SetGrayed( true );
@@ -5332,7 +5810,308 @@ index b374a97..c3279b8 100644
  	}
  }
  
-@@ -1327,12 +1416,24 @@ void CMenuServerBrowser::Draw( void )
+@@ -1194,7 +1521,7 @@ void CMenuServerBrowser::AddServer( void )
+ 
+ 	server_t serv( adr, fakeInfoString, false, true );
+ 	serv.UpdateData();
+-	serv.SetPing( MAX_PING );
++	serv.SetPingUnknown( true );
+ 	m_InternetServers[2].AddToTail( serv );
+ 	if( tabSwitch.GetState() == 2 )
+ 	{
+@@ -1211,52 +1538,108 @@ void CMenuServerBrowser::QueuePing( const netadr_t &adr )
+ 	if( gameListModel.FindServer( adr ) < 0 && gameListModel.filterPing >= MAX_PING )
+ 		return;
+ 
+-	FOR_EACH_VEC( m_PingQueue, i )
+-	{
+-		if( !EngFuncs::NET_CompareAdr( &m_PingQueue[i], &adr ))
+-			return;
+-	}
++	ping_stat_t *st = m_PingStats.Get( adr );
+ 
+-	FOR_EACH_VEC( m_PingsInFlight, i )
+-	{
+-		if( !EngFuncs::NET_CompareAdr( &m_PingsInFlight[i].adr, &adr ))
+-			return;
+-	}
++	// already waiting, or already pinged enough on this refresh
++	if( !st || st->pending || st->rounds >= PING_ROUNDS )
++		return;
+ 
++	st->pending = true;
+ 	m_PingQueue.AddToTail( adr );
+ }
+ 
++void CMenuServerBrowser::SchedulePing( const netadr_t &adr, double delay )
++{
++	ping_later_t later;
++
++	later.adr = adr;
++	later.ready = EngFuncs::DoubleTime() + delay;
++	m_PingLater.AddToTail( later );
++}
++
+ void CMenuServerBrowser::PingServers( void )
+ {
+ 	// previous round is still going
+-	if( m_PingQueue.Count())
++	if( m_iPingQueueHead < m_PingQueue.Count() || m_PingLater.Count())
+ 		return;
+ 
+-	// the queue is drained from the tail, so the top of the list goes first
+-	FOR_EACH_VEC_BACK( gameListModel.servers, i )
+-		m_PingQueue.AddToTail( gameListModel.servers[i].adr );
++	// the list is only measured again, one more sample for each server, top of the list first
++	FOR_EACH_VEC( gameListModel.servers, i )
++	{
++		const netadr_t &adr = gameListModel.servers[i].adr;
++		ping_stat_t *st = m_PingStats.Get( adr );
++
++		if( !st || st->pending )
++			continue;
++
++		st->rounds = PING_ROUNDS - 1;
++		st->lost = 0;
++		st->pending = true;
++		m_PingQueue.AddToTail( adr );
++	}
+ }
+ 
+ void CMenuServerBrowser::SendPings( void )
+ {
+-	while( m_PingQueue.Count() && m_PingsInFlight.Count() < MAX_PINGS_IN_FLIGHT )
++	double now = EngFuncs::DoubleTime();
++
++	// the ones that waited between two pings are sent now
++	for( int i = 0; i < m_PingLater.Count(); )
++	{
++		if( m_PingLater[i].ready > now )
++		{
++			i++;
++			continue;
++		}
++
++		m_PingQueue.AddToTail( m_PingLater[i].adr );
++		m_PingLater.FastRemove( i );
++	}
++
++	while( m_iPingQueueHead < m_PingQueue.Count() && m_PingsInFlight.Count() < MAX_PINGS_IN_FLIGHT )
+ 	{
+ 		ping_request_t ping;
+ 
+-		ping.adr = m_PingQueue.Tail();
++		ping.adr = m_PingQueue[m_iPingQueueHead++];
+ 		ping.context = EngFuncs::RandomLong( 1, 0x7fffffff );
+ 
+-		m_PingQueue.RemoveMultipleFromTail( 1 );
+ 		m_PingsInFlight.AddToTail( ping );
+ 
+ 		EngFuncs::textfuncs.pNetAPI->SendRequest( ping.context, NETAPI_REQUEST_PING, 0, PING_TIMEOUT, &ping.adr, PingResponseFunc );
+ 	}
++
++	if( m_iPingQueueHead >= m_PingQueue.Count())
++	{
++		m_PingQueue.RemoveAll();
++		m_iPingQueueHead = 0;
++	}
++	else if( m_iPingQueueHead > 1024 )
++	{
++		m_PingQueue.RemoveMultiple( 0, m_iPingQueueHead );
++		m_iPingQueueHead = 0;
++	}
+ }
+ 
+-void CMenuServerBrowser::CancelPings( void )
++// forgets what is waiting to be sent. Pings already sent keep going
++void CMenuServerBrowser::ResetPingQueue( void )
+ {
+ 	m_PingQueue.RemoveAll();
++	m_iPingQueueHead = 0;
++	m_PingLater.RemoveAll();
++
++	m_PingStats.ClearPending();
++
++	FOR_EACH_VEC( m_PingsInFlight, i )
++	{
++		ping_stat_t *st = m_PingStats.Find( m_PingsInFlight[i].adr );
++
++		if( st )
++			st->pending = true;
++	}
++}
+ 
++void CMenuServerBrowser::CancelPings( void )
++{
+ 	// the engine calls back on cancel, forget the request first so the callback finds nothing
+ 	while( m_PingsInFlight.Count())
+ 	{
+@@ -1265,6 +1648,8 @@ void CMenuServerBrowser::CancelPings( void )
+ 		m_PingsInFlight.RemoveMultipleFromTail( 1 );
+ 		EngFuncs::textfuncs.pNetAPI->CancelRequest( context );
+ 	}
++
++	ResetPingQueue();
+ }
+ 
+ void CMenuServerBrowser::PingResponse( net_response_t *resp )
+@@ -1278,8 +1663,40 @@ void CMenuServerBrowser::PingResponse( net_response_t *resp )
+ 
+ 		m_PingsInFlight.FastRemove( i );
+ 
++		ping_stat_t *st = m_PingStats.Get( adr );
++
++		if( !st )
++			return;
++
+ 		if( resp->error == NET_SUCCESS )
+-			SetServerPing( adr, resp->ping );
++		{
++			st->AddSample( resp->ping );
++			st->lost = 0;
++			st->rounds++;
++
++			if( st->rounds < PING_ROUNDS )
++				SchedulePing( adr, PING_ROUND_DELAY );
++			else st->pending = false;
++
++			ApplyServerPing( adr );
++		}
++		else if( ++st->lost <= PING_RETRIES )
++		{
++			SchedulePing( adr, 0.25 );
++		}
++		else
++		{
++			// the server doesn't answer pings, leave it alone until the next refresh
++			st->pending = false;
++			st->rounds = PING_ROUNDS;
++
++			if( !st->count && st->fallback >= 0.0f )
++			{
++				st->AddSample( st->fallback );
++				ApplyServerPing( adr );
++			}
++		}
++
+ 		return;
+ 	}
+ }
+@@ -1289,15 +1706,29 @@ void CMenuServerBrowser::PingResponseFunc( net_response_t *resp )
+ 	menu_internetgames->PingResponse( resp );
+ }
+ 
+-void CMenuServerBrowser::SetServerPing( const netadr_t &adr, float ping )
++bool CMenuServerBrowser::GetServerPing( const netadr_t &adr, float &ping )
+ {
+-	if( gameListModel.SetServerPing( adr, ping ))
+-	{
++	ping_stat_t *st = m_PingStats.Find( adr );
++
++	if( !st || !st->count )
++		return false;
++
++	ping = st->Value();
++	return true;
++}
++
++// a new measure of the server arrived: show it
++void CMenuServerBrowser::ApplyServerPing( const netadr_t &adr )
++{
++	int result = gameListModel.UpdateServerPing( adr );
++
++	if( result > 0 )
+ 		m_bPingsChanged = true;
++
++	if( result >= 0 )
+ 		return;
+-	}
+ 
+-	// not in the list: the ping filter rejected the info reply time, try again with the real ping
++	// not in the list: the ping filter rejected it without a ping, try again with the measured one
+ 	int tab = tabSwitch.GetState();
+ 
+ 	if( !m_bLanOnly && ( tab < 0 || tab >= INTERNET_TAB_COUNT ))
+@@ -1307,15 +1738,76 @@ void CMenuServerBrowser::SetServerPing( const netadr_t &adr, float ping )
+ 
+ 	FOR_EACH_VEC( buf, i )
+ 	{
+-		if( EngFuncs::NET_CompareAdr( &buf[i].adr, &adr ))
++		if( !AdrEqual( buf[i].adr, adr ))
+ 			continue;
+ 
+-		gameListModel.AddServerToList( adr, buf[i].info, buf[i].favorite, buf[i].pending_info, ping );
++		gameListModel.AddServerToList( adr, buf[i].info, buf[i].favorite, buf[i].pending_info );
+ 		OnChangeSelectedServer();
+ 		return;
+ 	}
+ }
+ 
++// sorts the list again and keeps the selected server selected, it moves to another row
++void CMenuServerBrowser::ResortKeepSelection( void )
++{
++	int cur = gameList.GetCurrentIndex();
++	bool had = gameListModel.servers.IsValidIndex( cur );
++	netadr_t selected;
++
++	if( had )
++		selected = gameListModel.servers[cur].adr;
++
++	gameListModel.Resort();
++
++	if( had )
++	{
++		int idx = gameListModel.FindServer( selected );
++
++		if( idx >= 0 && idx != cur )
++			gameList.SetCurrentIndex( idx );
++	}
++
++	OnChangeSelectedServer();
++}
++
++// removes the servers that didn't answer the last refresh: they are gone or too slow to be worth showing
++void CMenuServerBrowser::SweepStale( void )
++{
++	int tab = tabSwitch.GetState();
++
++	if( !m_bLanOnly && tab != 0 && tab != 1 )
++		return;
++
++	CUtlVector<server_t> &list = gameListModel.servers;
++	int cur = gameList.GetCurrentIndex();
++	bool had = list.IsValidIndex( cur );
++	netadr_t selected;
++	bool removed = false;
++
++	if( had )
++		selected = list[cur].adr;
++
++	for( int i = list.Count() - 1; i >= 0; i-- )
++	{
++		if( list[i].pending_info || list[i].gen == m_iRefreshGen )
++			continue;
++
++		list.Remove( i );
++		removed = true;
++	}
++
++	if( !removed )
++		return;
++
++	int idx = had ? gameListModel.FindServer( selected ) : -1;
++
++	if( idx < 0 )
++		idx = 0;
++
++	gameList.SetCurrentIndex( idx );
++	OnChangeSelectedServer();
++}
++
+ /*
+ =================
+ UI_Background_Ownerdraw
+@@ -1327,12 +1819,24 @@ void CMenuServerBrowser::Draw( void )
  
  	if( uiStatic.realTime > refreshTime )
  	{
@@ -5360,7 +6139,32 @@ index b374a97..c3279b8 100644
  	}
  
  	SendPings();
-@@ -1398,11 +1499,11 @@ void CMenuServerBrowser::_Init( void )
+@@ -1340,10 +1844,23 @@ void CMenuServerBrowser::Draw( void )
+ 	if( m_bPingsChanged )
+ 	{
+ 		gameListModel.ResortPings();
+-		OnChangeSelectedServer();
+ 		m_bPingsChanged = false;
+ 	}
+ 
++	// the list is sorted every now and then, not for every change: the rows would never stay still
++	if( gameListModel.needResort && uiStatic.realTime >= m_iNextResort )
++	{
++		m_iNextResort = uiStatic.realTime + RESORT_INTERVAL_MS;
++		gameListModel.needResort = false;
++		ResortKeepSelection();
++	}
++
++	if( m_bSweep && uiStatic.realTime >= m_iSweepTime )
++	{
++		m_bSweep = false;
++		SweepStale();
++	}
++
+ 	if( uiStatic.realTime > refreshTime2 )
+ 	{
+ 		refresh->SetGrayed( false );
+@@ -1398,11 +1915,11 @@ void CMenuServerBrowser::_Init( void )
  	msgBox.onPositive = VoidCb( &CMenuServerBrowser::JoinGame );
  	msgBox.Link( this );
  
@@ -5375,7 +6179,7 @@ index b374a97..c3279b8 100644
  	gameList.SetupColumn( COLUMN_PLAYERS, L( "Players" ), 100.0f, true );
  	gameList.SetupColumn( COLUMN_PING, L( "Ping" ), 120.0f, true );
  	gameList.SetupColumn( COLUMN_IP, L( "IP" ), 0, true );
-@@ -1579,6 +1680,26 @@ void CMenuServerBrowser::_Init( void )
+@@ -1579,6 +2096,26 @@ void CMenuServerBrowser::_Init( void )
  		parent->RefreshList();
  	});
  
@@ -5402,7 +6206,7 @@ index b374a97..c3279b8 100644
  	AddItem( gameList );
  	AddItem( tabSwitch );
  
-@@ -1587,6 +1708,9 @@ void CMenuServerBrowser::_Init( void )
+@@ -1587,6 +2124,9 @@ void CMenuServerBrowser::_Init( void )
  	AddItem( filterFull );
  	AddItem( filterMap );
  	AddItem( filterProtocol );
@@ -5412,7 +6216,7 @@ index b374a97..c3279b8 100644
  }
  
  /*
-@@ -1618,9 +1742,9 @@ void CMenuServerBrowser::_VidInit()
+@@ -1618,9 +2158,9 @@ void CMenuServerBrowser::_VidInit()
  	// map filter shrinks when the filters row doesn't fit under the table
  	int tableWidth = uiStatic.width - 20 - x;
  	int fixedWidth = filterPing.size.w + filterEmpty.size.w + filterFull.size.w + 30;
@@ -5425,7 +6229,7 @@ index b374a97..c3279b8 100644
  
  	filterPing.SetCoord( x, y );
  	x += filterPing.size.w + 10;
-@@ -1631,6 +1755,8 @@ void CMenuServerBrowser::_VidInit()
+@@ -1631,6 +2171,8 @@ void CMenuServerBrowser::_VidInit()
  	filterMap.SetCoord( x, y );
  	x += filterMap.size.w + 10;
  	filterProtocol.SetCoord( x, y );
@@ -5434,7 +6238,7 @@ index b374a97..c3279b8 100644
  
  	// force close all menus
  	filterPing.MenuClose( );
-@@ -1638,6 +1764,7 @@ void CMenuServerBrowser::_VidInit()
+@@ -1638,6 +2180,7 @@ void CMenuServerBrowser::_VidInit()
  	filterFull.MenuClose( );
  	filterMap.MenuClose( );
  	filterProtocol.MenuClose( );
@@ -5442,7 +6246,7 @@ index b374a97..c3279b8 100644
  }
  
  bool CMenuServerBrowser::IsAddressInTab( int tab, const netadr_t &adr ) const
-@@ -1679,6 +1806,8 @@ void CMenuServerBrowser::Show()
+@@ -1679,6 +2222,8 @@ void CMenuServerBrowser::Show()
  		tabSwitch.Hide();
  		filterProtocol.Hide();
  		gameListModel.filterProtocol = 0;
@@ -5451,7 +6255,7 @@ index b374a97..c3279b8 100644
  	}
  	else
  	{
-@@ -1688,6 +1817,8 @@ void CMenuServerBrowser::Show()
+@@ -1688,6 +2233,8 @@ void CMenuServerBrowser::Show()
  		tabSwitch.Show();
  		filterProtocol.Show();
  		gameListModel.filterProtocol = filterProtocol.GetItem( );
@@ -5460,7 +6264,81 @@ index b374a97..c3279b8 100644
  
  		favoritesList.RemoveAll();
  		historyList.RemoveAll();
-@@ -1922,3 +2053,44 @@ void UI_MenuResetPing_f( void )
+@@ -1769,6 +2316,23 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+ 	bool is_favorite = IsFavorite( adr );
+ 	const char *s = EngFuncs::NET_AdrToString( adr );
+ 
++	// the engine measured the round trip of this answer: first and best ping of the server
++	ping_stat_t *stat = m_PingStats.Get( adr );
++
++	if( stat )
++	{
++		const char *rtt = Info_ValueForKey( info, "rtt" );
++
++		if( rtt[0] )
++		{
++			float value = atof( rtt );
++
++			if( value >= 0.0f )
++				stat->AddSample( value );
++		}
++		else stat->fallback = EngFuncs::DoubleTime() - gameListModel.serversRefreshTime;
++	}
++
+ 	// Handle LAN servers separately
+ 	if( m_bLanOnly )
+ 	{
+@@ -1776,7 +2340,7 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+ 		int pos = -1;
+ 		for( int i = 0; i < buf.Count(); ++i )
+ 		{
+-			if( !EngFuncs::NET_CompareAdr( &buf[i].adr, &adr ))
++			if( AdrEqual( buf[i].adr, adr ))
+ 			{
+ 				pos = i;
+ 				break;
+@@ -1787,14 +2351,13 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+ 		{
+ 			Q_strncpy( buf[pos].info, info, sizeof( buf[pos].info ));
+ 			buf[pos].UpdateData();
+-			buf[pos].SetPing( EngFuncs::DoubleTime() - gameListModel.serversRefreshTime );
+ 			buf[pos].pending_info = false;
+ 		}
+ 		else
+ 		{
+ 			server_t serv( adr, info, false );
+ 			serv.UpdateData();
+-			serv.SetPing( EngFuncs::DoubleTime() - gameListModel.serversRefreshTime );
++			serv.SetPingUnknown( false );
+ 			buf.AddToTail( serv );
+ 		}
+ 
+@@ -1867,7 +2430,7 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+ 	int pos = -1;
+ 	for( int i = 0; i < buf.Count(); ++i )
+ 	{
+-		if( !EngFuncs::NET_CompareAdr( &buf[i].adr, &adr ))
++		if( AdrEqual( buf[i].adr, adr ))
+ 		{
+ 			pos = i;
+ 			break;
+@@ -1878,14 +2441,13 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+ 	{
+ 		Q_strncpy( buf[pos].info, info, sizeof( buf[pos].info ));
+ 		buf[pos].UpdateData();
+-		buf[pos].SetPing( EngFuncs::DoubleTime() - gameListModel.serversRefreshTime );
+ 		buf[pos].pending_info = false;
+ 	}
+ 	else
+ 	{
+ 		server_t serv( adr, info, is_favorite );
+ 		serv.UpdateData();
+-		serv.SetPing( EngFuncs::DoubleTime() - gameListModel.serversRefreshTime );
++		serv.SetPingUnknown( false );
+ 		buf.AddToTail( serv );
+ 	}
+ 
+@@ -1922,3 +2484,44 @@ void UI_MenuResetPing_f( void )
  		menu_internetgames->ResetPing();
  }
  ADD_COMMAND( menu_resetping, UI_MenuResetPing_f );
