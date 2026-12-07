@@ -67,11 +67,10 @@ CVAR_DEFINE_AUTO( hud_fontrender, "0", FCVAR_ARCHIVE, "hud font render mode (0: 
 CVAR_DEFINE_AUTO( hud_scale, "0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud at current resolution" );
 CVAR_DEFINE_AUTO( hud_scale_minimal_width, "640", FCVAR_ARCHIVE|FCVAR_LATCH, "if hud_scale results in a HUD virtual screen smaller than this value, it won't be applied" );
 CVAR_DEFINE_AUTO( cl_solid_players, "1", 0, "Make all players not solid (can't traceline them)" );
-CVAR_DEFINE_AUTO( cl_updaterate, "60", FCVAR_USERINFO|FCVAR_ARCHIVE, "refresh rate of server messages" );
+CVAR_DEFINE_AUTO( cl_updaterate, "20", FCVAR_USERINFO|FCVAR_ARCHIVE, "refresh rate of server messages" );
 CVAR_DEFINE_AUTO( cl_showevents, "0", FCVAR_ARCHIVE, "show events playback" );
-CVAR_DEFINE_AUTO( cl_cmdrate, "60", FCVAR_ARCHIVE, "Max number of command packets sent to server per second" );
+CVAR_DEFINE_AUTO( cl_cmdrate, "30", FCVAR_ARCHIVE, "Max number of command packets sent to server per second" );
 CVAR_DEFINE( cl_interp, "ex_interp", "0.1", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "Interpolate object positions starting this many seconds in past" );
-static CVAR_DEFINE_AUTO( cl_interp_adaptive, "1", FCVAR_ARCHIVE, "adapt entity interpolation to observed server snapshot timing (0 disables)" );
 CVAR_DEFINE_AUTO( cl_nointerp, "0", 0, "disable interpolation of entities and players" );
 static CVAR_DEFINE_AUTO( cl_dlmax, "0", FCVAR_USERINFO|FCVAR_ARCHIVE, "max allowed outcoming fragment size" );
 static CVAR_DEFINE_AUTO( cl_upmax, "508", FCVAR_ARCHIVE, "max allowed incoming fragment size" );
@@ -451,12 +450,10 @@ static float CL_LerpPoint( void )
 		return 1.0f;
 	}
 
-	float interp_time = CL_GetInterpolationTime();
-
-	if( interp_time <= 0.001f )
+	if( cl_interp.value <= 0.001 )
 		return 1.0f;
 
-	double frac = ( cl.time - cl.mtime[0] ) / interp_time;
+	double frac = ( cl.time - cl.mtime[0] ) / cl_interp.value;
 
 	return frac;
 }
@@ -474,38 +471,16 @@ static int CL_DriftInterpolationAmount( int goal )
 
 	if( fgoal != cl.local.interp_amount )
 	{
-		// Increase the interpolation buffer quickly after a jitter spike, but
-		// reduce it slowly to avoid visible oscillation when the connection stabilizes.
-		float rate = fgoal > cl.local.interp_amount ? 0.20f : 0.05f;
-		float maxmove = Q_min( host.frametime * rate, 0.01f );
+		float	maxmove = host.frametime * 0.05;
 		float	diff = fgoal - cl.local.interp_amount;
 		diff = bound( -maxmove, diff, maxmove );
 		cl.local.interp_amount += diff;
 	}
 
 	int	msec = Q_rint( cl.local.interp_amount * 1000.0f );
-	msec = bound( 0, msec, cls.spectator ? 200 : 100 );
+	msec = bound( 0, msec, 100 );
 
 	return msec;
-}
-
-/*
-=================
-CL_GetInterpolationTime
-
-Return the same smoothed interpolation value that is reported to the server
-in usercmd_t::lerp_msec. Keeping rendering and lag-compensation metadata in
-sync avoids a client/server disagreement while the interpolation target drifts.
-=================
-*/
-float CL_GetInterpolationTime( void )
-{
-	float value = cl_interp.value;
-
-	if( cls.state == ca_active && !cls.demoplayback && cl.local.interp_amount > 0.001f )
-		value = cl.local.interp_amount;
-
-	return bound( 0.001f, value, cls.spectator ? 0.2f : MAX_EX_INTERP );
 }
 
 /*
@@ -535,15 +510,7 @@ static void CL_ComputeClientInterpolationAmount( usercmd_t *cmd )
 	float max_interp = cls.spectator ? 0.2f : MAX_EX_INTERP;
 	float interpolation_time = cl_interp.value;
 
-	if( cl_interp_adaptive.value )
-	{
-		// Wait for a few real snapshots before replacing the manual fallback.
-		// The measured interval automatically follows server-side rate limits,
-		// while the jitter margin gives the renderer room for packet variation.
-		if( cl.local.snapshot_samples >= 4 && cl.local.snapshot_interval > 0.0f )
-			interpolation_time = cl.local.snapshot_interval + 2.0f * cl.local.snapshot_jitter;
-	}
-	else if(( cl_interp.value + epsilon ) < min_interp )
+	if(( cl_interp.value + epsilon ) < min_interp )
 	{
 		Con_Printf( "ex_interp forced up to %.1f msec\n", min_interp * 1000.f );
 		Cvar_DirectSetValue( &cl_interp, min_interp );
@@ -2417,7 +2384,9 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 {
 	static char	s[512+8];
 	int p, numcl, maxcl, password, bots;
-	string host, map, gamedir, version;
+	string host, map, gamedir, version, desc;
+
+	desc[0] = 0;
 
 	// set to beginning but skip header
 	MSG_SeekToBit( msg, (sizeof( uint32_t ) + sizeof( uint8_t )) << 3, SEEK_SET );
@@ -2435,7 +2404,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 		Q_strncpy( host, MSG_ReadString( msg ), sizeof( host ));
 		Q_strncpy( map, MSG_ReadString( msg ), sizeof( map ));
 		Q_strncpy( gamedir, MSG_ReadString( msg ), sizeof( gamedir ));
-		MSG_ReadString( msg ); // game description
+		Q_strncpy( desc, MSG_ReadString( msg ), sizeof( desc )); // game description
 		numcl = MSG_ReadByte( msg );
 		maxcl = MSG_ReadByte( msg );
 		MSG_ReadByte( msg ); // protocol version
@@ -2467,7 +2436,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 		Q_strncpy( host, MSG_ReadString( msg ), sizeof( host ));
 		Q_strncpy( map, MSG_ReadString( msg ), sizeof( map ));
 		Q_strncpy( gamedir, MSG_ReadString( msg ), sizeof( gamedir ));
-		MSG_ReadString( msg ); // game description
+		Q_strncpy( desc, MSG_ReadString( msg ), sizeof( desc )); // game description
 		MSG_ReadShort( msg ); // app id
 		numcl = MSG_ReadByte( msg );
 		maxcl = MSG_ReadByte( msg );
@@ -2500,6 +2469,10 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
 	Info_SetValueForKeyf( s, "maxcl", sizeof( s ), "%i", maxcl );
 	Info_SetValueForKey( s, "gamedir", gamedir, sizeof( s ));
 	Info_SetValueForKey( s, "password", password ? "1" : "0", sizeof( s ));
+
+	// game description ("Counter-Strike", or whatever the server wants to show), the browser has a column for it
+	if( desc[0] )
+		Info_SetValueForKey( s, "desc", desc, sizeof( s ));
 
 	// the real round trip of this answer, mainui uses it as the first ping
 	double rtt = CL_ServerQueryRTT( from );
@@ -4322,7 +4295,6 @@ static void CL_InitLocal( void )
 	Cvar_RegisterVariable( &cl_idealpitchscale );
 	Cvar_RegisterVariable( &cl_solid_players );
 	Cvar_RegisterVariable( &cl_interp );
-	Cvar_RegisterVariable( &cl_interp_adaptive );
 	Cvar_RegisterVariable( &cl_timeout );
 	Cvar_RegisterVariable( &cl_charset );
 	Cvar_RegisterVariable( &hud_utf8 );

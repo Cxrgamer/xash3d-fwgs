@@ -156,6 +156,229 @@ index db3ec6c..80c10b2 100644
  	case QM_BIGFONT:
  		charSize = UI_BIG_CHAR_HEIGHT;
  		break;
+diff --git a/controls/CS16Style.h b/controls/CS16Style.h
+new file mode 100644
+index 0000000..0032595
+--- /dev/null
++++ b/controls/CS16Style.h
+@@ -0,0 +1,217 @@
++/*
++CS16Style.h -- flat widgets in the style of the Counter-Strike 1.6 (GoldSrc VGUI) windows
++Copyright (C) 2026
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU General Public License as published by
++the Free Software Foundation, either version 3 of the License, or
++(at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++*/
++#pragma once
++#ifndef CS16STYLE_H
++#define CS16STYLE_H
++
++#include "extdll_menu.h"
++#include "BaseMenu.h"
++#include "Utils.h"
++#include "Action.h"
++
++namespace cs16
++{
++
++// palette sampled from the real CS 1.6 options dialog
++const unsigned int CS_BG     = 0xFF4C5844; // window and panels
++const unsigned int CS_BG_DK  = 0xFF424B3C; // inactive tabs
++const unsigned int CS_HI     = 0xFF889180; // light frame
++const unsigned int CS_LO     = 0xFF282E24; // dark frame
++const unsigned int CS_LIST   = 0xFF3E4637; // sunken content
++const unsigned int CS_YEL    = 0xFFC4B550; // highlighted text
++const unsigned int CS_SEL    = 0xFF8E8923; // selected row of a list
++const unsigned int CS_TEXT   = 0xFFFFFFFF;
++const unsigned int CS_DIM    = 0xFF98A090; // disabled text
++
++// 1px lines scaled with the screen
++inline int Px()
++{
++	int t = (int)( uiStatic.scaleY + 0.5f );
++	return t < 1 ? 1 : t;
++}
++
++inline void Outline( int x, int y, int w, int h, unsigned int col, int t )
++{
++	UI_FillRect( x, y, w, t, col );
++	UI_FillRect( x, y + h - t, w, t, col );
++	UI_FillRect( x, y, t, h, col );
++	UI_FillRect( x + w - t, y, t, h, col );
++}
++
++inline void Bevel( int x, int y, int w, int h, unsigned int fill, bool raised )
++{
++	int t = Px();
++	unsigned int hi = raised ? CS_HI : CS_LO;
++	unsigned int lo = raised ? CS_LO : CS_HI;
++
++	if( fill )
++		UI_FillRect( x, y, w, h, fill );
++
++	UI_FillRect( x, y, w, t, hi );
++	UI_FillRect( x, y, t, h, hi );
++	UI_FillRect( x, y + h - t, w, t, lo );
++	UI_FillRect( x + w - t, y, t, h, lo );
++}
++
++inline void DrawText( HFont font, int x, int y, int w, int h, const char *str, unsigned int col, int charH, uint align )
++{
++	UI_DrawString( font, x, y, w, h, str, col, charH, align, ETF_NOSIZELIMIT | ETF_FORCECOL );
++}
++
++/*
++=================
++Window decoration: window frame, tab pane, group boxes
++=================
++*/
++class CSBox : public CMenuBaseItem
++{
++public:
++	enum Style { DIM, WINDOW, PANE, GROUP };
++
++	CSBox( Style s ) : style( s )
++	{
++		SetBits( iFlags, QMF_INACTIVE );
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Draw() override
++	{
++		const int t = Px();
++		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
++
++		switch( style )
++		{
++		case DIM:
++			UI_FillRect( 0, 0, (int)ScreenWidth, (int)ScreenHeight, 0xA0000000 );
++			break;
++		case WINDOW:
++			Bevel( x, y, w, h, CS_BG, true );
++			Outline( x + t, y + t, w - t * 2, h - t * 2, CS_BG, t );
++			break;
++		case PANE:
++			Bevel( x, y, w, h, CS_BG, true );
++			break;
++		case GROUP:
++		{
++			int top = y + m_scChSize / 2;
++			int gh = h - ( top - y );
++
++			Outline( x + t, top + t, w - t, gh - t, CS_HI, t );
++			Outline( x, top, w - t, gh - t, CS_LO, t );
++
++			if( szName && szName[0] )
++			{
++				int tx = x + 14 * uiStatic.scaleX;
++				int tw = g_FontMgr->GetTextWideScaled( font, szName, m_scChSize );
++
++				UI_FillRect( tx - 5 * uiStatic.scaleX, top - t, tw + 10 * uiStatic.scaleX, t * 3, CS_BG );
++				DrawText( font, tx, y, tw + 8, m_scChSize, szName, CS_TEXT, m_scChSize, QM_LEFT );
++			}
++			break;
++		}
++		}
++	}
++
++	Style style;
++};
++
++class CSLabel : public CMenuBaseItem
++{
++public:
++	CSLabel() : col( CS_TEXT ), align( QM_LEFT )
++	{
++		SetBits( iFlags, QMF_INACTIVE );
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Draw() override
++	{
++		DrawText( font, m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, szName, col, m_scChSize, align );
++	}
++
++	unsigned int col;
++	uint align;
++};
++
++/*
++=================
++Push button
++=================
++*/
++class CSButton : public CMenuAction
++{
++public:
++	typedef CMenuAction BaseClass;
++
++	CSButton()
++	{
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Draw() override
++	{
++		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
++		const bool down = m_bPressed && focus;
++		unsigned int col = CS_TEXT;
++
++		if( iFlags & QMF_GRAYED ) col = CS_DIM;
++		else if( focus ) col = CS_YEL;
++
++		Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, CS_BG, !down );
++
++		int off = down ? Px() : 0;
++		DrawText( font, m_scPos.x + off, m_scPos.y + off, m_scSize.w, m_scSize.h, szName, col, m_scChSize, QM_CENTER );
++	}
++};
++
++class CSTab : public CSButton
++{
++public:
++	CSTab() : active( false ), page( 0 ) {}
++
++	void Draw() override
++	{
++		const int t = Px();
++		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
++		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
++
++		if( active )
++		{
++			// the selected tab grows into the pane so there is no line below it
++			UI_FillRect( x, y, w, h + t * 2, CS_BG );
++			UI_FillRect( x, y, w, t, CS_HI );
++			UI_FillRect( x, y, t, h + t, CS_HI );
++			UI_FillRect( x + w - t, y, t, h, CS_LO );
++			DrawText( font, x, y, w, h, szName, CS_TEXT, m_scChSize, QM_CENTER );
++		}
++		else
++		{
++			int lower = t * 3;
++
++			UI_FillRect( x, y + lower, w, h - lower, CS_BG_DK );
++			UI_FillRect( x, y + lower, w, t, CS_HI );
++			UI_FillRect( x, y + lower, t, h - lower, CS_HI );
++			UI_FillRect( x + w - t, y + lower, t, h - lower, CS_LO );
++			DrawText( font, x, y + lower, w, h - lower, szName, focus ? CS_YEL : CS_DIM, m_scChSize, QM_CENTER );
++		}
++	}
++
++	bool active;
++	int page;
++};
++
++} // namespace cs16
++
++#endif // CS16STYLE_H
 diff --git a/controls/PicButton.cpp b/controls/PicButton.cpp
 index 7a7f822..93c5d42 100644
 --- a/controls/PicButton.cpp
@@ -208,10 +431,19 @@ index 7a7f822..93c5d42 100644
  	}
  
 diff --git a/controls/Table.cpp b/controls/Table.cpp
-index 391b363..cff4233 100644
+index 391b363..2da7a13 100644
 --- a/controls/Table.cpp
 +++ b/controls/Table.cpp
-@@ -473,7 +473,9 @@ void CMenuTable::DrawLine( Point p, const char **psz, size_t size, uint textColo
+@@ -51,6 +51,8 @@ void CMenuTable::VidInit()
+ 	iHeaderColor.SetDefault( uiColorHelp );
+ 	colorStroke.SetDefault( uiInputFgColor );
+ 	iStrokeFocusedColor.SetDefault( uiInputTextColor );
++	iSelectedColor.SetDefault( PackRGB( 80, 56, 24 ));
++	iHighlightColor.SetDefault( 0x80383838 );
+ 
+ 	iStrokeWidth = uiStatic.outlineWidth;
+ 
+@@ -473,7 +475,9 @@ void CMenuTable::DrawLine( Point p, const char **psz, size_t size, uint textColo
  			if( hPic )
  			{
  				Point picPos = pt;
@@ -222,7 +454,7 @@ index 391b363..cff4233 100644
  
  				picPos.y += g_FontMgr->GetFontAscent( font );
  
-@@ -544,7 +546,7 @@ void CMenuTable::DrawLine( Point p, int line, uint textColor, bool forceCol, uin
+@@ -544,7 +548,7 @@ void CMenuTable::DrawLine( Point p, int line, uint textColor, bool forceCol, uin
  		{
  		case CELL_TEXT:
  			UI_DrawString( font, p, sz, str, textColor, m_scChSize, m_pModel->GetAlignmentForColumn( i ),
@@ -231,6 +463,37 @@ index 391b363..cff4233 100644
  			break;
  		case CELL_IMAGE_ADDITIVE:
  		case CELL_IMAGE_DEFAULT:
+@@ -606,7 +610,7 @@ void CMenuTable::DrawLine( Point p, int line, uint textColor, bool forceCol, uin
+ void CMenuTable::Draw()
+ {
+ 	int i, y;
+-	int selColor = PackRGB( 80, 56, 24 );
++	int selColor = iSelectedColor;
+ 	int upFocus, downFocus, scrollbarFocus;
+ 
+ 	// HACKHACK: recalc iNumRows, to be not greater than iNumItems
+@@ -770,7 +774,7 @@ void CMenuTable::Draw()
+ 			}
+ 			else if( i == iHighlight )
+ 			{
+-				fillColor = 0x80383838;
++				fillColor = iHighlightColor;
+ 			}
+ 		}
+ 
+diff --git a/controls/Table.h b/controls/Table.h
+index e38f09d..dbecb41 100644
+--- a/controls/Table.h
++++ b/controls/Table.h
+@@ -133,6 +133,8 @@ public:
+ 
+ 	CColor iBackgroundColor;
+ 	CColor iHeaderColor;
++	CColor iSelectedColor;  // row of the current item
++	CColor iHighlightColor; // row under the cursor
+ 
+ private:
+ 	float Step( void );
 diff --git a/font/BaseFontBackend.cpp b/font/BaseFontBackend.cpp
 index abf987c..6837896 100644
 --- a/font/BaseFontBackend.cpp
@@ -5071,12 +5334,25 @@ index 0000000..0aebc3b
 +
 +ADD_MENU( menu_crosshair, CMenuCrosshair, UI_Crosshair_Menu );
 \ No newline at end of file
+diff --git a/menus/Multiplayer.cpp b/menus/Multiplayer.cpp
+index a4dd599..2264383 100644
+--- a/menus/Multiplayer.cpp
++++ b/menus/Multiplayer.cpp
+@@ -60,7 +60,7 @@ void CMenuMultiplayer::_Init( void )
+ 	banner.SetPicture( ART_BANNER );
+ 	AddItem( banner );
+ 
+-	AddButton( L( "Internet game" ), L( "View list of a game internet servers and join the one of your choice" ), PC_INET_GAME, UI_InternetGames_Menu, QMF_NOTIFY );
++	AddButton( L( "Find servers" ), L( "View list of a game internet servers and join the one of your choice" ), PC_INET_GAME, UI_InternetGames_Menu, QMF_NOTIFY );
+ 	// AddButton( L( "Spectate game" ), L( "Spectate internet games" ), PC_SPECTATE_GAMES, NoopCb, QMF_GRAYED | QMF_NOTIFY );
+ 	AddButton( L( "LAN game" ), L( "Set up the game on the local area network" ), PC_LAN_GAME, UI_LanGame_Menu, QMF_NOTIFY );
+ 	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..ddd4496
+index 0000000..682e053
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1529 @@
+@@ -0,0 +1,1345 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -5106,6 +5382,7 @@ index 0000000..ddd4496
 +#include "Field.h"
 +#include "YesNoMessageBox.h"
 +#include "utlvector.h"
++#include "CS16Style.h"
 +
 +#include <math.h>
 +#include <stdio.h>
@@ -5114,192 +5391,7 @@ index 0000000..ddd4496
 +namespace
 +{
 +
-+// palette sampled from the real CS 1.6 options dialog
-+const unsigned int CS_BG     = 0xFF4C5844; // window and panels
-+const unsigned int CS_BG_DK  = 0xFF424B3C; // inactive tabs
-+const unsigned int CS_HI     = 0xFF889180; // light frame
-+const unsigned int CS_LO     = 0xFF282E24; // dark frame
-+const unsigned int CS_LIST   = 0xFF3E4637; // sunken content
-+const unsigned int CS_YEL    = 0xFFC4B550; // highlighted text
-+const unsigned int CS_TEXT   = 0xFFFFFFFF;
-+const unsigned int CS_DIM    = 0xFF98A090; // disabled text
-+
-+// 1px lines scaled with the screen
-+inline int Px()
-+{
-+	int t = (int)( uiStatic.scaleY + 0.5f );
-+	return t < 1 ? 1 : t;
-+}
-+
-+void Outline( int x, int y, int w, int h, unsigned int col, int t )
-+{
-+	UI_FillRect( x, y, w, t, col );
-+	UI_FillRect( x, y + h - t, w, t, col );
-+	UI_FillRect( x, y, t, h, col );
-+	UI_FillRect( x + w - t, y, t, h, col );
-+}
-+
-+void Bevel( int x, int y, int w, int h, unsigned int fill, bool raised )
-+{
-+	int t = Px();
-+	unsigned int hi = raised ? CS_HI : CS_LO;
-+	unsigned int lo = raised ? CS_LO : CS_HI;
-+
-+	if( fill )
-+		UI_FillRect( x, y, w, h, fill );
-+
-+	UI_FillRect( x, y, w, t, hi );
-+	UI_FillRect( x, y, t, h, hi );
-+	UI_FillRect( x, y + h - t, w, t, lo );
-+	UI_FillRect( x + w - t, y, t, h, lo );
-+}
-+
-+void DrawText( HFont font, int x, int y, int w, int h, const char *str, unsigned int col, int charH, uint align )
-+{
-+	UI_DrawString( font, x, y, w, h, str, col, charH, align, ETF_NOSIZELIMIT | ETF_FORCECOL );
-+}
-+
-+/*
-+=================
-+Window decoration: window frame, tab pane, group boxes
-+=================
-+*/
-+class CSBox : public CMenuBaseItem
-+{
-+public:
-+	enum Style { DIM, WINDOW, PANE, GROUP };
-+
-+	CSBox( Style s ) : style( s )
-+	{
-+		SetBits( iFlags, QMF_INACTIVE );
-+		SetCharSize( QM_DEFAULTFONT );
-+	}
-+
-+	void Draw() override
-+	{
-+		const int t = Px();
-+		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
-+
-+		switch( style )
-+		{
-+		case DIM:
-+			UI_FillRect( 0, 0, (int)ScreenWidth, (int)ScreenHeight, 0xA0000000 );
-+			break;
-+		case WINDOW:
-+			Bevel( x, y, w, h, CS_BG, true );
-+			Outline( x + t, y + t, w - t * 2, h - t * 2, CS_BG, t );
-+			break;
-+		case PANE:
-+			Bevel( x, y, w, h, CS_BG, true );
-+			break;
-+		case GROUP:
-+		{
-+			int top = y + m_scChSize / 2;
-+			int gh = h - ( top - y );
-+
-+			Outline( x + t, top + t, w - t, gh - t, CS_HI, t );
-+			Outline( x, top, w - t, gh - t, CS_LO, t );
-+
-+			if( szName && szName[0] )
-+			{
-+				int tx = x + 14 * uiStatic.scaleX;
-+				int tw = g_FontMgr->GetTextWideScaled( font, szName, m_scChSize );
-+
-+				UI_FillRect( tx - 5 * uiStatic.scaleX, top - t, tw + 10 * uiStatic.scaleX, t * 3, CS_BG );
-+				DrawText( font, tx, y, tw + 8, m_scChSize, szName, CS_TEXT, m_scChSize, QM_LEFT );
-+			}
-+			break;
-+		}
-+		}
-+	}
-+
-+	Style style;
-+};
-+
-+class CSLabel : public CMenuBaseItem
-+{
-+public:
-+	CSLabel() : col( CS_TEXT ), align( QM_LEFT )
-+	{
-+		SetBits( iFlags, QMF_INACTIVE );
-+		SetCharSize( QM_DEFAULTFONT );
-+	}
-+
-+	void Draw() override
-+	{
-+		DrawText( font, m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, szName, col, m_scChSize, align );
-+	}
-+
-+	unsigned int col;
-+	uint align;
-+};
-+
-+/*
-+=================
-+Push button
-+=================
-+*/
-+class CSButton : public CMenuAction
-+{
-+public:
-+	typedef CMenuAction BaseClass;
-+
-+	CSButton()
-+	{
-+		SetCharSize( QM_DEFAULTFONT );
-+	}
-+
-+	void Draw() override
-+	{
-+		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
-+		const bool down = m_bPressed && focus;
-+		unsigned int col = CS_TEXT;
-+
-+		if( iFlags & QMF_GRAYED ) col = CS_DIM;
-+		else if( focus ) col = CS_YEL;
-+
-+		Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, CS_BG, !down );
-+
-+		int off = down ? Px() : 0;
-+		DrawText( font, m_scPos.x + off, m_scPos.y + off, m_scSize.w, m_scSize.h, szName, col, m_scChSize, QM_CENTER );
-+	}
-+};
-+
-+class CSTab : public CSButton
-+{
-+public:
-+	CSTab() : active( false ), page( 0 ) {}
-+
-+	void Draw() override
-+	{
-+		const int t = Px();
-+		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
-+		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
-+
-+		if( active )
-+		{
-+			// the selected tab grows into the pane so there is no line below it
-+			UI_FillRect( x, y, w, h + t * 2, CS_BG );
-+			UI_FillRect( x, y, w, t, CS_HI );
-+			UI_FillRect( x, y, t, h + t, CS_HI );
-+			UI_FillRect( x + w - t, y, t, h, CS_LO );
-+			DrawText( font, x, y, w, h, szName, CS_TEXT, m_scChSize, QM_CENTER );
-+		}
-+		else
-+		{
-+			int lower = t * 3;
-+
-+			UI_FillRect( x, y + lower, w, h - lower, CS_BG_DK );
-+			UI_FillRect( x, y + lower, w, t, CS_HI );
-+			UI_FillRect( x, y + lower, t, h - lower, CS_HI );
-+			UI_FillRect( x + w - t, y + lower, t, h - lower, CS_LO );
-+			DrawText( font, x, y + lower, w, h - lower, szName, focus ? CS_YEL : CS_DIM, m_scChSize, QM_CENTER );
-+		}
-+	}
-+
-+	bool active;
-+	int page;
-+};
++using namespace cs16;
 +
 +/*
 +=================
@@ -6656,10 +6748,18 @@ index edcbe50..616065d 100644
  	if( !hideLogos )
  	{
 diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
-index b374a97..bcfffba 100644
+index b374a97..6035326 100644
 --- a/menus/ServerBrowser.cpp
 +++ b/menus/ServerBrowser.cpp
-@@ -36,13 +36,52 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "SpinControl.h"
+ #include "StringArrayModel.h"
+ #include "DropDown.h"
++#include "CS16Style.h"
+ 
+ #define ART_BANNER_INET     "gfx/shell/head_inetgames"
+ #define ART_BANNER_LAN      "gfx/shell/head_lan"
+@@ -36,25 +37,77 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  #define ART_BANNER_FAVORITE "gfx/shell/favorite"
  
  #define MAX_PING 9.999f
@@ -6714,7 +6814,14 @@ index b374a97..bcfffba 100644
  enum
  {
  	COLUMN_PASSWORD = 0,
-@@ -55,6 +94,18 @@ enum
+ 	COLUMN_FAVORITE,
+ 	COLUMN_NAME,
+-	COLUMN_MAP,
++	COLUMN_GAME,
+ 	COLUMN_PLAYERS,
++	COLUMN_MAP,
+ 	COLUMN_PING,
+ 	COLUMN_IP,
  	COLUMN_LAST
  };
  
@@ -6733,7 +6840,15 @@ index b374a97..bcfffba 100644
  struct server_t
  {
  	netadr_t adr;
-@@ -71,7 +122,8 @@ struct server_t
+@@ -64,6 +117,7 @@ struct server_t
+ 	int  maxcl;
+ 	char name[64];
+ 	char mapname[64];
++	char game[64];
+ 	char clientsstr[64];
+ 	char pingstr[64];
+ 	char ipstr[64];
+@@ -71,7 +125,8 @@ struct server_t
  	bool havePassword;
  	bool isGoldSrc;
  	bool pending_info;
@@ -6743,7 +6858,7 @@ index b374a97..bcfffba 100644
  
  	float prevPing;
  	float pingChangedTime;
-@@ -82,6 +134,7 @@ struct server_t
+@@ -82,6 +137,7 @@ struct server_t
  	server_t( netadr_t adr, const char *info, bool is_favorite, bool pending_info = false );
  	void UpdateData();
  	void SetPing( float ping );
@@ -6751,7 +6866,19 @@ index b374a97..bcfffba 100644
  
  	const char *ToProtocol( void )
  	{
-@@ -118,6 +171,26 @@ struct server_t
+@@ -99,6 +155,11 @@ struct server_t
+ 		return EngFuncs::NET_CompareAdr( &adr, &other.adr );
+ 	}
+ 
++	int GameCmp( const server_t &other ) const
++	{
++		return stricmp( game, other.game );
++	}
++
+ 	int MapCmp( const server_t &other ) const
+ 	{
+ 		return stricmp( mapname, other.mapname );
+@@ -118,6 +179,26 @@ struct server_t
  		return 0;
  	}
  
@@ -6778,15 +6905,18 @@ index b374a97..bcfffba 100644
  	bool IsEmpty( ) const
  	{
  		return numcl == 0;
-@@ -143,6 +216,7 @@ struct server_t
+@@ -141,8 +222,10 @@ struct server_t
+ 	GENERATE_COMPAR_FN( NameCmp )
+ 	GENERATE_COMPAR_FN( AdrCmp )
  	GENERATE_COMPAR_FN( MapCmp )
++	GENERATE_COMPAR_FN( GameCmp )
  	GENERATE_COMPAR_FN( ClientCmp )
  	GENERATE_COMPAR_FN( PingCmp )
 +	GENERATE_COMPAR_FN( BestCmp )
  #undef GENERATE_COMPAR_FN
  };
  
-@@ -191,6 +265,163 @@ struct ping_request_t
+@@ -191,6 +274,163 @@ struct ping_request_t
  	int context;
  };
  
@@ -6950,7 +7080,7 @@ index b374a97..bcfffba 100644
  struct filterMap_t
  {
  	char name[64];
-@@ -260,12 +491,14 @@ class CMenuGameListModel : public CMenuBaseModel
+@@ -260,12 +500,14 @@ class CMenuGameListModel : public CMenuBaseModel
  {
  public:
  	CMenuGameListModel( CMenuServerBrowser *parent ) :
@@ -6966,7 +7096,15 @@ index b374a97..bcfffba 100644
  	}
  
  	void Update() override;
-@@ -357,19 +590,49 @@ public:
+@@ -294,6 +536,7 @@ public:
+ 		case COLUMN_PASSWORD: return servers[line].havePassword ? ART_BANNER_LOCK : NULL;
+ 		case COLUMN_FAVORITE: return servers[line].favorite ? ART_BANNER_FAVORITE : NULL;
+ 		case COLUMN_NAME: return servers[line].name;
++		case COLUMN_GAME: return servers[line].game;
+ 		case COLUMN_MAP: return servers[line].mapname;
+ 		case COLUMN_PLAYERS: return servers[line].clientsstr;
+ 		case COLUMN_PING: return servers[line].pingstr;
+@@ -357,19 +600,49 @@ public:
  	}
  
  	// pending adds a placeholder for a server that hasn't replied yet
@@ -7022,7 +7160,7 @@ index b374a97..bcfffba 100644
  	void SetFilterMap( const char *mapname )
  	{
  		filterMap = filterMap_t( mapname );
-@@ -380,6 +643,7 @@ public:
+@@ -380,6 +653,7 @@ public:
  	char filterEmpty;
  	char filterFull;
  	char filterProtocol;
@@ -7030,7 +7168,7 @@ index b374a97..bcfffba 100644
  	CUtlVector<server_t> servers;
  
  	filterMap_t filterMap;
-@@ -389,12 +653,14 @@ private:
+@@ -389,12 +663,15 @@ private:
  
  	int m_iSortingColumn;
  	bool m_bAscend;
@@ -7042,11 +7180,12 @@ index b374a97..bcfffba 100644
  public:
 -	CMenuServerBrowser() : CMenuFramework( "CMenuServerBrowser" ), gameListModel( this ), m_iLastRefreshTab( -1 ), m_bFullRefresh( true ), m_bPingsChanged( false ) { }
 +	CMenuServerBrowser() : CMenuFramework( "CMenuServerBrowser" ), gameListModel( this ), m_iLastRefreshTab( -1 ), m_iPingQueueHead( 0 ), m_bFullRefresh( true ), m_bPingsChanged( false ),
-+		m_iRefreshGen( 0 ), m_bSweep( false ), m_iSweepTime( 0 ), m_iNextResort( 0 ) { }
++		m_iRefreshGen( 0 ), m_bSweep( false ), m_iSweepTime( 0 ), m_iNextResort( 0 ),
++		csDim( cs16::CSBox::DIM ), csWindow( cs16::CSBox::WINDOW ), csPane( cs16::CSBox::PANE ), m_bShowFilters( false ) { }
  	void Draw() override;
  	void Show() override;
  	void Hide() override;
-@@ -435,8 +701,13 @@ public:
+@@ -435,12 +712,34 @@ public:
  	void PingServers( void );
  	void SendPings( void );
  	void CancelPings( void );
@@ -7061,7 +7200,28 @@ index b374a97..bcfffba 100644
  	static void PingResponseFunc( net_response_t *resp );
  
  	static void Connect( server_t &server );
-@@ -454,6 +725,7 @@ public:
+ 
++	// CS 1.6 style window
++	void LayoutWindow( void );
++	void SetupMode( void );
++	void SwitchMode( bool lan );
++	void OnCSTab( int tab );
++	void ToggleFilters( void );
++	void QuickRefresh( void );
++	void SyncWindow( void );
++	static void TabCb( CMenuBaseItem *pSelf, void *pExtra );
++
++	cs16::CSBox csDim, csWindow, csPane;
++	cs16::CSLabel csTitle;
++	cs16::CSTab csTabs[4];
++	cs16::CSButton csClose, csFilters, csQuick, csRefreshAll, csConnect, csAdd, csFav, csInfo;
++	bool m_bShowFilters;
++
++	// the old framework buttons only keep the logic, they are never drawn
+ 	CMenuPicButton *joinGame;
+ 	CMenuPicButton *createGame;
+ 	CMenuPicButton *refresh;
+@@ -454,6 +753,7 @@ public:
  	CMenuDropDownInt filterFull;
  	CMenuDropDownStr filterMap;
  	CMenuDropDownInt filterProtocol;
@@ -7069,7 +7229,7 @@ index b374a97..bcfffba 100644
  
  	CMenuYesNoMessageBox msgBox;
  	CMenuTable	gameList;
-@@ -478,10 +750,17 @@ public:
+@@ -478,10 +778,17 @@ public:
  	CUtlVector<server_t> m_InternetServers[INTERNET_TAB_COUNT];
  	CUtlVector<server_t> m_LanServers;
  
@@ -7088,7 +7248,7 @@ index b374a97..bcfffba 100644
  private:
  	void _Init() override;
  	void _VidInit() override;
-@@ -529,7 +808,7 @@ void UI_LanGame_Menu( void )
+@@ -529,7 +836,7 @@ void UI_LanGame_Menu( void )
  }
  
  server_t::server_t( netadr_t adr, const char *info, bool is_favorite, bool pending_info ) :
@@ -7097,7 +7257,17 @@ index b374a97..bcfffba 100644
  	prevPing( 0.0f ), pingChangedTime( 0.0f ),
  	prevNumcl( 0 ), playersChangedTime( 0.0f ), mapChangedTime( 0.0f )
  {
-@@ -548,6 +827,14 @@ void server_t::UpdateData( void )
+@@ -543,11 +850,23 @@ void server_t::UpdateData( void )
+ 	Q_strncpy( ipstr, EngFuncs::NET_AdrToString( adr ), sizeof( ipstr ));
+ 	numcl = atoi( Info_ValueForKey( info, "numcl" ));
+ 	maxcl = atoi( Info_ValueForKey( info, "maxcl" ));
+-	snprintf( clientsstr, sizeof( clientsstr ), "%d\\%d", numcl, maxcl );
++	snprintf( clientsstr, sizeof( clientsstr ), "%d / %d", numcl, maxcl );
++	// game description sent by the server, the game folder when it doesn't send any
++	Q_strncpy( game, Info_ValueForKey( info, "desc" ), sizeof( game ));
++	if( !game[0] )
++		Q_strncpy( game, Info_ValueForKey( info, "gamedir" ), sizeof( game ));
+ 	havePassword = !strcmp( Info_ValueForKey( info, "password" ), "1" );
  	isGoldSrc = !strcmp( Info_ValueForKey( info, "gs" ), "1" );
  }
  
@@ -7112,7 +7282,7 @@ index b374a97..bcfffba 100644
  void server_t::SetPing( float ping )
  {
  	ping = bound( 0.0f, ping, MAX_PING );
-@@ -556,13 +843,20 @@ void server_t::SetPing( float ping )
+@@ -556,13 +875,20 @@ void server_t::SetPing( float ping )
  	snprintf( pingstr, sizeof( pingstr ), "%.f ms", ping * 1000 );
  }
  
@@ -7134,7 +7304,18 @@ index b374a97..bcfffba 100644
  	switch( column )
  	{
  	case COLUMN_PASSWORD:
-@@ -609,7 +903,7 @@ void CMenuGameListModel::Update( void )
+@@ -571,6 +897,10 @@ bool CMenuGameListModel::Sort(int column, bool ascend)
+ 		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
+ 			ascend ? server_t::NameCmpAscend : server_t::NameCmpDescend );
+ 		return true;
++	case COLUMN_GAME:
++		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
++			ascend ? server_t::GameCmpAscend : server_t::GameCmpDescend );
++		return true;
+ 	case COLUMN_MAP:
+ 		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
+ 			ascend ? server_t::MapCmpAscend : server_t::MapCmpDescend );
+@@ -609,7 +939,7 @@ void CMenuGameListModel::Update( void )
  	{
  		parent->OnChangeSelectedServer();
  		if( m_iSortingColumn != -1 )
@@ -7143,7 +7324,7 @@ index b374a97..bcfffba 100644
  	}
  }
  
-@@ -625,46 +919,53 @@ int CMenuGameListModel::FindServer( const netadr_t &adr ) const
+@@ -625,46 +955,53 @@ int CMenuGameListModel::FindServer( const netadr_t &adr ) const
  {
  	FOR_EACH_VEC( servers, i )
  	{
@@ -7181,11 +7362,11 @@ index b374a97..bcfffba 100644
 +	// small changes are noise, the number would flicker all the time
 +	if( wasMeasured && fabsf( value - oldPing ) <= Q_max( PING_TOLERANCE_MIN, oldPing * PING_TOLERANCE ))
 +		return false;
- 
--	if( fabsf( server.ping - oldPing ) > 0.005f )
++
 +	server.SetPing( value );
 +	server.ping_measured = true;
-+
+ 
+-	if( fabsf( server.ping - oldPing ) > 0.005f )
 +	if( wasMeasured )
  	{
  		server.prevPing = oldPing;
@@ -7211,7 +7392,7 @@ index b374a97..bcfffba 100644
  	// update existing entry's ping/info in place; skip filter re-check
  	if( pos >= 0 )
  	{
-@@ -672,7 +973,6 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -672,7 +1009,6 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  		if( pending )
  			return;
  
@@ -7219,7 +7400,7 @@ index b374a97..bcfffba 100644
  		int oldNumcl = servers[pos].numcl;
  		char oldMap[sizeof( servers[pos].mapname )];
  		Q_strncpy( oldMap, servers[pos].mapname, sizeof( oldMap ));
-@@ -680,19 +980,14 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -680,19 +1016,14 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  
  		Q_strncpy( servers[pos].info, info, sizeof( servers[pos].info ));
  		servers[pos].UpdateData();
@@ -7241,7 +7422,7 @@ index b374a97..bcfffba 100644
  			if( servers[pos].numcl != oldNumcl )
  			{
  				servers[pos].prevNumcl = oldNumcl;
-@@ -702,16 +997,22 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -702,16 +1033,22 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  				servers[pos].mapChangedTime = now;
  		}
  
@@ -7268,7 +7449,7 @@ index b374a97..bcfffba 100644
  
  	if( server.ping > filterPing )
  		return;
-@@ -726,6 +1027,10 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -726,6 +1063,10 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  	if( filterFull == '0' && server.IsFull( ))
  		return;
  	
@@ -7279,7 +7460,7 @@ index b374a97..bcfffba 100644
  	if( filterProtocol == '1' && server.isGoldSrc )
  		return;
  	if( filterProtocol == '2' && !server.isGoldSrc )
-@@ -768,8 +1073,7 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
+@@ -768,8 +1109,7 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
  
  	servers.AddToTail( server );
  
@@ -7289,7 +7470,21 @@ index b374a97..bcfffba 100644
  }
  
  void CMenuServerBrowser::Connect( server_t &server )
-@@ -904,7 +1208,7 @@ void CMenuServerBrowser::ClearList()
+@@ -888,11 +1228,13 @@ void CMenuServerBrowser::ToggleFavoriteButton( bool en )
+ 	{
+ 		favorite->szName = L( "Favorite" );
+ 		favorite->SetPicture( PC_FAVORITE, 'o' );
++		csFav.szName = "Añadir a favoritos";
+ 	}
+ 	else
+ 	{
+ 		favorite->szName = L( "Unfavorite" );
+ 		favorite->SetPicture( PC_UNFAVORITE, 'o' );
++		csFav.szName = "Quitar de favoritos";
+ 	}
+ }
+ 
+@@ -904,7 +1246,7 @@ void CMenuServerBrowser::ClearList()
  	filterMap.AddItem( L( "any map" ), "" );
  
  	gameListModel.Flush();
@@ -7298,7 +7493,7 @@ index b374a97..bcfffba 100644
  	// old selection points to a different server or past the end of the new list
  	gameList.SetCurrentIndex( 0 );
  	joinGame->SetGrayed( true );
-@@ -993,7 +1297,7 @@ void CMenuServerBrowser::QueryServerList( const CUtlVector<favlist_entry_t> &lis
+@@ -993,7 +1335,7 @@ void CMenuServerBrowser::QueryServerList( const CUtlVector<favlist_entry_t> &lis
  			bool favorite = IsFavorite( adr );
  			server_t serv( adr, fakeInfoString, favorite, true );
  			serv.UpdateData();
@@ -7307,7 +7502,7 @@ index b374a97..bcfffba 100644
  
  			// store dummy entry into per-tab buffer
  			m_InternetServers[curTab].AddToTail( serv );
-@@ -1020,6 +1324,11 @@ void CMenuServerBrowser::RefreshList()
+@@ -1020,6 +1362,11 @@ void CMenuServerBrowser::RefreshList()
  
  	if( m_bLanOnly )
  	{
@@ -7319,7 +7514,7 @@ index b374a97..bcfffba 100644
  		m_LanServers.RemoveAll();
  		EngFuncs::ClientCmd( false, "localservers\n" );
  	}
-@@ -1035,6 +1344,22 @@ void CMenuServerBrowser::RefreshList()
+@@ -1035,6 +1382,22 @@ void CMenuServerBrowser::RefreshList()
  		if( m_iLastRefreshTab >= 0 && m_iLastRefreshTab < INTERNET_TAB_COUNT )
  			m_InternetServers[m_iLastRefreshTab].RemoveAll();
  
@@ -7342,7 +7537,7 @@ index b374a97..bcfffba 100644
  		if( tabSwitch.GetState() == 2 )
  			QueryServerList( favoritesList );
  		else if( tabSwitch.GetState() == 3 )
-@@ -1071,8 +1396,10 @@ void CMenuServerBrowser::RefreshList()
+@@ -1071,8 +1434,10 @@ void CMenuServerBrowser::RefreshList()
  
  		refreshTime2 = uiStatic.realTime + (EngFuncs::GetCvarFloat("cl_nat") ? 4000:1000);
  		refresh->SetGrayed( true );
@@ -7355,7 +7550,7 @@ index b374a97..bcfffba 100644
  	}
  }
  
-@@ -1194,7 +1521,7 @@ void CMenuServerBrowser::AddServer( void )
+@@ -1194,7 +1559,7 @@ void CMenuServerBrowser::AddServer( void )
  
  	server_t serv( adr, fakeInfoString, false, true );
  	serv.UpdateData();
@@ -7364,7 +7559,7 @@ index b374a97..bcfffba 100644
  	m_InternetServers[2].AddToTail( serv );
  	if( tabSwitch.GetState() == 2 )
  	{
-@@ -1211,52 +1538,108 @@ void CMenuServerBrowser::QueuePing( const netadr_t &adr )
+@@ -1211,52 +1576,108 @@ void CMenuServerBrowser::QueuePing( const netadr_t &adr )
  	if( gameListModel.FindServer( adr ) < 0 && gameListModel.filterPing >= MAX_PING )
  		return;
  
@@ -7474,7 +7669,7 @@ index b374a97..bcfffba 100644
  	m_PingQueue.RemoveAll();
 +	m_iPingQueueHead = 0;
 +	m_PingLater.RemoveAll();
-+
+ 
 +	m_PingStats.ClearPending();
 +
 +	FOR_EACH_VEC( m_PingsInFlight, i )
@@ -7485,13 +7680,13 @@ index b374a97..bcfffba 100644
 +			st->pending = true;
 +	}
 +}
- 
++
 +void CMenuServerBrowser::CancelPings( void )
 +{
  	// the engine calls back on cancel, forget the request first so the callback finds nothing
  	while( m_PingsInFlight.Count())
  	{
-@@ -1265,6 +1648,8 @@ void CMenuServerBrowser::CancelPings( void )
+@@ -1265,6 +1686,8 @@ void CMenuServerBrowser::CancelPings( void )
  		m_PingsInFlight.RemoveMultipleFromTail( 1 );
  		EngFuncs::textfuncs.pNetAPI->CancelRequest( context );
  	}
@@ -7500,7 +7695,7 @@ index b374a97..bcfffba 100644
  }
  
  void CMenuServerBrowser::PingResponse( net_response_t *resp )
-@@ -1278,8 +1663,40 @@ void CMenuServerBrowser::PingResponse( net_response_t *resp )
+@@ -1278,8 +1701,40 @@ void CMenuServerBrowser::PingResponse( net_response_t *resp )
  
  		m_PingsInFlight.FastRemove( i );
  
@@ -7542,7 +7737,7 @@ index b374a97..bcfffba 100644
  		return;
  	}
  }
-@@ -1289,15 +1706,29 @@ void CMenuServerBrowser::PingResponseFunc( net_response_t *resp )
+@@ -1289,15 +1744,29 @@ void CMenuServerBrowser::PingResponseFunc( net_response_t *resp )
  	menu_internetgames->PingResponse( resp );
  }
  
@@ -7577,7 +7772,7 @@ index b374a97..bcfffba 100644
  	int tab = tabSwitch.GetState();
  
  	if( !m_bLanOnly && ( tab < 0 || tab >= INTERNET_TAB_COUNT ))
-@@ -1307,15 +1738,76 @@ void CMenuServerBrowser::SetServerPing( const netadr_t &adr, float ping )
+@@ -1307,15 +1776,76 @@ void CMenuServerBrowser::SetServerPing( const netadr_t &adr, float ping )
  
  	FOR_EACH_VEC( buf, i )
  	{
@@ -7656,7 +7851,13 @@ index b374a97..bcfffba 100644
  /*
  =================
  UI_Background_Ownerdraw
-@@ -1327,12 +1819,24 @@ void CMenuServerBrowser::Draw( void )
+@@ -1323,16 +1853,30 @@ UI_Background_Ownerdraw
+ */
+ void CMenuServerBrowser::Draw( void )
+ {
++	SyncWindow();
++
+ 	CMenuFramework::Draw();
  
  	if( uiStatic.realTime > refreshTime )
  	{
@@ -7684,7 +7885,7 @@ index b374a97..bcfffba 100644
  	}
  
  	SendPings();
-@@ -1340,10 +1844,23 @@ void CMenuServerBrowser::Draw( void )
+@@ -1340,16 +1884,235 @@ void CMenuServerBrowser::Draw( void )
  	if( m_bPingsChanged )
  	{
  		gameListModel.ResortPings();
@@ -7709,7 +7910,262 @@ index b374a97..bcfffba 100644
  	if( uiStatic.realTime > refreshTime2 )
  	{
  		refresh->SetGrayed( false );
-@@ -1398,11 +1915,11 @@ void CMenuServerBrowser::_Init( void )
+ 	}
+ }
+ 
++/*
++=================
++CS 1.6 style window
++=================
++*/
++void CMenuServerBrowser::TabCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuServerBrowser *)pExtra )->OnCSTab( ( (cs16::CSTab *)pSelf )->page );
++}
++
++void CMenuServerBrowser::SyncWindow( void )
++{
++	static char title[64];
++	int st = tabSwitch.GetState();
++	int active = m_bLanOnly ? 3 : ( st == 2 ? 1 : ( st == 3 ? 2 : 0 ));
++
++	for( int i = 0; i < 4; i++ )
++		csTabs[i].active = ( i == active );
++
++	// the buttons of the framework keep the state, the visible ones copy it
++	csConnect.SetGrayed( FBitSet( joinGame->iFlags, QMF_GRAYED ));
++	csInfo.SetGrayed( FBitSet( viewGameInfo->iFlags, QMF_GRAYED ));
++	csFav.SetGrayed( FBitSet( favorite->iFlags, QMF_GRAYED ));
++	csRefreshAll.SetGrayed( FBitSet( refresh->iFlags, QMF_GRAYED ) && !m_bLanOnly );
++
++	snprintf( title, sizeof( title ), "Servidores (%d)", gameListModel.GetRows( ));
++	gameList.SetHeaderText( COLUMN_NAME, title );
++}
++
++void CMenuServerBrowser::LayoutWindow( void )
++{
++	const int winH = 704;
++	const int winW = (int)bound( 840.0f, (float)uiStatic.width - 40.0f, 1320.0f );
++	const int ox = ( uiStatic.width - winW ) / 2;
++	const int oy = ( 768 - winH ) / 2;
++	const int paneX = ox + 14, paneY = oy + 76, paneW = winW - 28, paneH = winH - 76 - 14;
++	const int px = paneX + 12, pw = paneW - 24;
++	const int bh = 34, gap = 10;
++	const int rowB = paneY + paneH - 12 - bh;
++	const int rowA = rowB - gap - bh;
++	const int filtH = filterPing.size.h;
++
++	csDim.SetRect( 0, 0, 1024, 768 );
++	csWindow.SetRect( ox, oy, winW, winH );
++	csTitle.SetRect( ox, oy + 10, winW, 28 );
++	csPane.SetRect( paneX, paneY, paneW, paneH );
++	csClose.SetRect( ox + winW - 14 - 26, oy + 9, 26, 26 );
++
++	static const int tabW[4] = { 120, 120, 120, 90 };
++	int tx = paneX;
++	for( int i = 0; i < 4; i++ )
++	{
++		csTabs[i].SetRect( tx, oy + 44, tabW[i], 32 );
++		tx += tabW[i];
++	}
++
++	// bottom rows
++	int x = px;
++	csFilters.SetRect( x, rowB, 180, bh );
++	x += 180 + gap;
++	csQuick.SetRect( x, rowB, 220, bh );
++	x += 220 + gap;
++	csRefreshAll.SetRect( x, rowB, 180, bh );
++	csConnect.SetRect( px + pw - 170, rowB, 170, bh );
++
++	x = px;
++	csAdd.SetRect( x, rowA, 190, bh );
++	x += 190 + gap;
++	csFav.SetRect( x, rowA, 250, bh );
++	x += 250 + gap;
++	csInfo.SetRect( x, rowA, 210, bh );
++
++	// filters are over the buttons
++	int listBottom = rowA - gap;
++	int fy = 0;
++
++	if( m_bShowFilters )
++	{
++		fy = rowA - gap - filtH;
++		listBottom = fy - gap;
++	}
++
++	gameList.SetRect( px, paneY + 12, pw, listBottom - ( paneY + 12 ));
++
++	int fx = px;
++	int tableWidth = pw;
++	int fixedWidth = filterPing.size.w + filterEmpty.size.w + filterFull.size.w + 30;
++	if( !m_bLanOnly )
++		fixedWidth += filterProtocol.size.w + filterBest.size.w + 20;
++	filterMap.size.w = bound( 70, tableWidth - fixedWidth, 200 );
++
++	filterPing.SetCoord( fx, fy );
++	fx += filterPing.size.w + 10;
++	filterEmpty.SetCoord( fx, fy );
++	fx += filterEmpty.size.w + 10;
++	filterFull.SetCoord( fx, fy );
++	fx += filterFull.size.w + 10;
++	filterMap.SetCoord( fx, fy );
++	fx += filterMap.size.w + 10;
++	filterProtocol.SetCoord( fx, fy );
++	fx += filterProtocol.size.w + 10;
++	filterBest.SetCoord( fx, fy );
++
++	filterPing.SetVisibility( m_bShowFilters );
++	filterEmpty.SetVisibility( m_bShowFilters );
++	filterFull.SetVisibility( m_bShowFilters );
++	filterMap.SetVisibility( m_bShowFilters );
++	filterProtocol.SetVisibility( m_bShowFilters && !m_bLanOnly );
++	filterBest.SetVisibility( m_bShowFilters && !m_bLanOnly );
++}
++
++void CMenuServerBrowser::ToggleFilters( void )
++{
++	filterPing.MenuClose( );
++	filterEmpty.MenuClose( );
++	filterFull.MenuClose( );
++	filterMap.MenuClose( );
++	filterProtocol.MenuClose( );
++	filterBest.MenuClose( );
++
++	m_bShowFilters = !m_bShowFilters;
++	LayoutWindow();
++	VidInitItems();
++}
++
++void CMenuServerBrowser::QuickRefresh( void )
++{
++	PingServers();
++}
++
++// what depends on the LAN / Internet mode
++void CMenuServerBrowser::SetupMode( void )
++{
++	if( m_bLanOnly )
++	{
++		csAdd.Hide();
++		csFav.Hide();
++		gameListModel.filterProtocol = 0;
++		gameListModel.SetBest( 0 );
++	}
++	else
++	{
++		csAdd.Show();
++		csFav.Show();
++		gameListModel.filterProtocol = filterProtocol.GetItem( );
++		gameListModel.SetBest( filterBest.GetItem( ));
++
++		favoritesList.RemoveAll();
++		historyList.RemoveAll();
++		if( EngFuncs::FileExists( "favorite_servers.lst", true ) )
++			ParseServerListFromFile( "favorite_servers.lst", favoritesList );
++		if( EngFuncs::FileExists( "history_servers.lst", true ) )
++			ParseServerListFromFile( "history_servers.lst", historyList );
++	}
++
++	LayoutWindow();
++	VidInitItems();
++}
++
++void CMenuServerBrowser::SwitchMode( bool lan )
++{
++	if( m_bLanOnly == lan )
++		return;
++
++	CancelPings();
++
++	// favorites and history are loaded again when the Internet tabs come back
++	if( !m_bLanOnly )
++		SaveLists();
++
++	m_bLanOnly = lan;
++	SetupMode();
++	ClearList();
++	m_iLastRefreshTab = -1;
++
++	if( lan )
++	{
++		for( int i = 0; i < m_LanServers.Count(); ++i )
++			gameListModel.AddServerToList( m_LanServers[i].adr, m_LanServers[i].info, m_LanServers[i].favorite );
++
++		RefreshList();
++	}
++}
++
++void CMenuServerBrowser::OnCSTab( int tab )
++{
++	static const int states[3] = { 0, 2, 3 };
++
++	if( tab == 3 )
++	{
++		SwitchMode( true );
++		return;
++	}
++
++	if( tab < 0 || tab > 2 )
++		return;
++
++	if( m_bLanOnly )
++	{
++		SwitchMode( false );
++		tabSwitch.SetState( states[tab] ); // loads the list
++	}
++	else if( tabSwitch.GetState() != states[tab] )
++		tabSwitch.SetState( states[tab] );
++}
++
+ bool CMenuServerBrowser::KeyUp( int key )
+ {
+ 	if( key == 'i' )
+@@ -1370,7 +2133,31 @@ CMenuServerBrowser::Init
+ */
+ void CMenuServerBrowser::_Init( void )
+ {
+-	AddItem( banner );
++	// window of the CS 1.6 server browser, the pic buttons below are hidden
++	AddItem( csDim );
++	AddItem( csWindow );
++
++	csTitle.szName = "Servidores";
++	csTitle.align = QM_CENTER;
++	AddItem( csTitle );
++	AddItem( csPane );
++
++	{
++		static const char *tabNames[4] = { "Internet", "Favoritos", "Historial", "Lan" };
++
++		for( int i = 0; i < 4; i++ )
++		{
++			csTabs[i].szName = tabNames[i];
++			csTabs[i].page = i;
++			csTabs[i].SetCharSize( QM_SMALLFONT );
++			csTabs[i].onPressed = CEventCallback( TabCb, this );
++			AddItem( csTabs[i] );
++		}
++	}
++
++	csClose.szName = "X";
++	csClose.onReleased = VoidCb( &CMenuServerBrowser::Hide );
++	AddItem( csClose );
+ 
+ 	joinGame = AddButton( L( "Join game" ), nullptr, PC_JOIN_GAME, VoidCb( &CMenuServerBrowser::JoinGame ), QMF_GRAYED );
+ 	joinGame->onReleasedClActive = msgBox.MakeOpenEvent();
+@@ -1392,20 +2179,33 @@ void CMenuServerBrowser::_Init( void )
+ 
+ 	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuServerBrowser::Hide ) );
+ 
++	// they only keep the logic, the buttons of the window do the work
++	for( int i = 0; i < m_iBtnsNum; i++ )
++		m_apBtns[i]->Hide();
++
+ 	msgBox.SetMessage( L( "Join a network game will exit any current game, OK to exit?" ) );
+ 	msgBox.SetPositiveButton( L( "GameUI_OK" ), PC_OK );
+ 	msgBox.HighlightChoice( CMenuYesNoMessageBox::HIGHLIGHT_YES );
  	msgBox.onPositive = VoidCb( &CMenuServerBrowser::JoinGame );
  	msgBox.Link( this );
  
@@ -7719,12 +8175,34 @@ index b374a97..bcfffba 100644
  	gameList.SetupColumn( COLUMN_FAVORITE, NULL, 32.0f, true );
 -	gameList.SetupColumn( COLUMN_NAME, L( "Name" ), 0.40f );
 -	gameList.SetupColumn( COLUMN_MAP, L( "GameUI_Map" ), 0.25f );
-+	gameList.SetupColumn( COLUMN_NAME, L( "Name" ), 0.50f );
-+	gameList.SetupColumn( COLUMN_MAP, L( "GameUI_Map" ), 0.20f );
- 	gameList.SetupColumn( COLUMN_PLAYERS, L( "Players" ), 100.0f, true );
- 	gameList.SetupColumn( COLUMN_PING, L( "Ping" ), 120.0f, true );
+-	gameList.SetupColumn( COLUMN_PLAYERS, L( "Players" ), 100.0f, true );
+-	gameList.SetupColumn( COLUMN_PING, L( "Ping" ), 120.0f, true );
++	gameList.SetupColumn( COLUMN_NAME, "Servidores", 0.42f );
++	gameList.SetupColumn( COLUMN_GAME, "Partida", 0.18f );
++	gameList.SetupColumn( COLUMN_PLAYERS, "Jugadores", 120.0f, true );
++	gameList.SetupColumn( COLUMN_MAP, "Mapa", 0.20f );
++	gameList.SetupColumn( COLUMN_PING, "Latencia", 110.0f, true );
  	gameList.SetupColumn( COLUMN_IP, L( "IP" ), 0, true );
-@@ -1579,6 +2096,26 @@ void CMenuServerBrowser::_Init( void )
++	gameList.iBackgroundColor = cs16::CS_LIST;
++	gameList.iHeaderColor = cs16::CS_TEXT;
++	gameList.colorStroke = cs16::CS_HI;
++	gameList.iStrokeFocusedColor = cs16::CS_HI;
++	gameList.colorBase = cs16::CS_TEXT;
++	gameList.colorFocus = cs16::CS_TEXT;
++	gameList.iSelectedColor = cs16::CS_SEL;
++	gameList.iHighlightColor = 0x40FFFFFF;
+ 	gameList.SetModel( &gameListModel );
+ 	gameList.bFramedHintText = true;
+ 	gameList.bAllowSorting = true;
+@@ -1422,6 +2222,7 @@ void CMenuServerBrowser::_Init( void )
+ 	tabSwitch.iSelectColor = uiInputFgColor;
+ 	tabSwitch.iFgTextColor = uiInputFgColor - 0x00151515; // bit darker
+ 	tabSwitch.onChanged = VoidCb( &CMenuServerBrowser::OnTabSwitch );
++	tabSwitch.Hide(); // the tabs of the window set it
+ 
+ 	// server.dll needs for reading savefiles or startup newgame
+ 	if( !EngFuncs::CheckGameDll( ))
+@@ -1579,14 +2380,62 @@ void CMenuServerBrowser::_Init( void )
  		parent->RefreshList();
  	});
  
@@ -7751,7 +8229,33 @@ index b374a97..bcfffba 100644
  	AddItem( gameList );
  	AddItem( tabSwitch );
  
-@@ -1587,6 +2124,9 @@ void CMenuServerBrowser::_Init( void )
++	csFilters.szName = "Cambiar filtros";
++	csFilters.onReleased = VoidCb( &CMenuServerBrowser::ToggleFilters );
++	csQuick.szName = "Actualización rápida";
++	csQuick.onReleased = VoidCb( &CMenuServerBrowser::QuickRefresh );
++	csRefreshAll.szName = "Actualizar todo";
++	csRefreshAll.onReleased = VoidCb( &CMenuServerBrowser::RefreshList );
++	csConnect.szName = "Conectar";
++	csConnect.onReleased = VoidCb( &CMenuServerBrowser::JoinGame );
++	csConnect.onReleasedClActive = msgBox.MakeOpenEvent();
++	csAdd.szName = "Añadir servidor";
++	csAdd.onReleased = VoidCb( &CMenuServerBrowser::ShowAddServerBox );
++	csFav.szName = "Añadir a favoritos";
++	csFav.onReleased = VoidCb( &CMenuServerBrowser::FavoriteServer );
++	csInfo.szName = "Info del servidor";
++	csInfo.onReleased = VoidCb( &CMenuServerBrowser::ViewGameInfo );
++
++	cs16::CSButton *btns[] = { &csFilters, &csQuick, &csRefreshAll, &csConnect, &csAdd, &csFav, &csInfo };
++	for( size_t i = 0; i < V_ARRAYSIZE( btns ); i++ )
++	{
++		btns[i]->SetCharSize( QM_SMALLFONT );
++		AddItem( btns[i] );
++	}
++	csClose.SetCharSize( QM_SMALLFONT );
++
++	// the filter menus open upwards, so they are added last to be over the buttons
+ 	AddItem( filterPing );
+ 	AddItem( filterEmpty );
  	AddItem( filterFull );
  	AddItem( filterMap );
  	AddItem( filterProtocol );
@@ -7761,29 +8265,46 @@ index b374a97..bcfffba 100644
  }
  
  /*
-@@ -1618,9 +2158,9 @@ void CMenuServerBrowser::_VidInit()
- 	// map filter shrinks when the filters row doesn't fit under the table
- 	int tableWidth = uiStatic.width - 20 - x;
- 	int fixedWidth = filterPing.size.w + filterEmpty.size.w + filterFull.size.w + 30;
+@@ -1600,37 +2449,7 @@ void CMenuServerBrowser::_VidInit()
+ 	refreshTime2 = uiStatic.realTime + 500;
+ 	m_bFullRefresh = true;
+ 
+-	if( m_bLanOnly )
+-	{
+-		gameList.SetRect( 360, 230, -20, 465 );
+-	}
+-	else
+-	{
+-		int top = 230 + tabSwitch.size.h + UI_OUTLINE_WIDTH;
+-
+-		// filters end 20 units above the bottom, same padding as on the right
+-		gameList.SetRect( 360, top, -20, 768 - 20 - filterPing.size.h - UI_OUTLINE_WIDTH - top );
+-	}
+-
+-	int x = gameList.pos.x;
+-	int y = gameList.pos.y + gameList.size.h + UI_OUTLINE_WIDTH;
+-
+-	// map filter shrinks when the filters row doesn't fit under the table
+-	int tableWidth = uiStatic.width - 20 - x;
+-	int fixedWidth = filterPing.size.w + filterEmpty.size.w + filterFull.size.w + 30;
 -	if( !m_bLanOnly ) // protocol filter is hidden in LAN mode
 -		fixedWidth += filterProtocol.size.w + 10;
 -	filterMap.size.w = bound( 100, tableWidth - fixedWidth, 200 );
-+	if( !m_bLanOnly ) // protocol and best filters are hidden in LAN mode
-+		fixedWidth += filterProtocol.size.w + filterBest.size.w + 20;
-+	filterMap.size.w = bound( 70, tableWidth - fixedWidth, 200 );
- 
- 	filterPing.SetCoord( x, y );
- 	x += filterPing.size.w + 10;
-@@ -1631,6 +2171,8 @@ void CMenuServerBrowser::_VidInit()
- 	filterMap.SetCoord( x, y );
- 	x += filterMap.size.w + 10;
- 	filterProtocol.SetCoord( x, y );
-+	x += filterProtocol.size.w + 10;
-+	filterBest.SetCoord( x, y );
+-
+-	filterPing.SetCoord( x, y );
+-	x += filterPing.size.w + 10;
+-	filterEmpty.SetCoord( x, y );
+-	x += filterEmpty.size.w + 10;
+-	filterFull.SetCoord( x, y );
+-	x += filterFull.size.w + 10;
+-	filterMap.SetCoord( x, y );
+-	x += filterMap.size.w + 10;
+-	filterProtocol.SetCoord( x, y );
++	LayoutWindow();
  
  	// force close all menus
  	filterPing.MenuClose( );
-@@ -1638,6 +2180,7 @@ void CMenuServerBrowser::_VidInit()
+@@ -1638,6 +2457,7 @@ void CMenuServerBrowser::_VidInit()
  	filterFull.MenuClose( );
  	filterMap.MenuClose( );
  	filterProtocol.MenuClose( );
@@ -7791,25 +8312,42 @@ index b374a97..bcfffba 100644
  }
  
  bool CMenuServerBrowser::IsAddressInTab( int tab, const netadr_t &adr ) const
-@@ -1679,6 +2222,8 @@ void CMenuServerBrowser::Show()
- 		tabSwitch.Hide();
- 		filterProtocol.Hide();
- 		gameListModel.filterProtocol = 0;
-+		filterBest.Hide();
-+		gameListModel.SetBest( 0 );
- 	}
- 	else
- 	{
-@@ -1688,6 +2233,8 @@ void CMenuServerBrowser::Show()
- 		tabSwitch.Show();
- 		filterProtocol.Show();
- 		gameListModel.filterProtocol = filterProtocol.GetItem( );
-+		filterBest.Show();
-+		gameListModel.SetBest( filterBest.GetItem( ));
+@@ -1671,33 +2491,7 @@ void CMenuServerBrowser::Show()
+ {
+ 	CMenuFramework::Show();
  
- 		favoritesList.RemoveAll();
- 		historyList.RemoveAll();
-@@ -1769,6 +2316,23 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+-	if( m_bLanOnly )
+-	{
+-		banner.SetPicture( ART_BANNER_LAN );
+-		favorite->Hide();
+-		addServer->Hide();
+-		tabSwitch.Hide();
+-		filterProtocol.Hide();
+-		gameListModel.filterProtocol = 0;
+-	}
+-	else
+-	{
+-		banner.SetPicture( ART_BANNER_INET );
+-		favorite->Show();
+-		addServer->Show();
+-		tabSwitch.Show();
+-		filterProtocol.Show();
+-		gameListModel.filterProtocol = filterProtocol.GetItem( );
+-
+-		favoritesList.RemoveAll();
+-		historyList.RemoveAll();
+-		if( EngFuncs::FileExists( "favorite_servers.lst", true ) )
+-			ParseServerListFromFile( "favorite_servers.lst", favoritesList );
+-		if( EngFuncs::FileExists( "history_servers.lst", true ) )
+-			ParseServerListFromFile( "history_servers.lst", historyList );
+-	}
+-
+-	RealignButtons();
++	SetupMode();
+ 
+ 	// clear out server table
+ 	staticWaitingPassword = false;
+@@ -1769,6 +2563,23 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
  	bool is_favorite = IsFavorite( adr );
  	const char *s = EngFuncs::NET_AdrToString( adr );
  
@@ -7833,7 +8371,7 @@ index b374a97..bcfffba 100644
  	// Handle LAN servers separately
  	if( m_bLanOnly )
  	{
-@@ -1776,7 +2340,7 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+@@ -1776,7 +2587,7 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
  		int pos = -1;
  		for( int i = 0; i < buf.Count(); ++i )
  		{
@@ -7842,7 +8380,7 @@ index b374a97..bcfffba 100644
  			{
  				pos = i;
  				break;
-@@ -1787,14 +2351,13 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+@@ -1787,14 +2598,13 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
  		{
  			Q_strncpy( buf[pos].info, info, sizeof( buf[pos].info ));
  			buf[pos].UpdateData();
@@ -7858,7 +8396,7 @@ index b374a97..bcfffba 100644
  			buf.AddToTail( serv );
  		}
  
-@@ -1867,7 +2430,7 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+@@ -1867,7 +2677,7 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
  	int pos = -1;
  	for( int i = 0; i < buf.Count(); ++i )
  	{
@@ -7867,7 +8405,7 @@ index b374a97..bcfffba 100644
  		{
  			pos = i;
  			break;
-@@ -1878,14 +2441,13 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+@@ -1878,14 +2688,13 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
  	{
  		Q_strncpy( buf[pos].info, info, sizeof( buf[pos].info ));
  		buf[pos].UpdateData();
@@ -7883,7 +8421,7 @@ index b374a97..bcfffba 100644
  		buf.AddToTail( serv );
  	}
  
-@@ -1922,3 +2484,44 @@ void UI_MenuResetPing_f( void )
+@@ -1922,3 +2731,44 @@ void UI_MenuResetPing_f( void )
  		menu_internetgames->ResetPing();
  }
  ADD_COMMAND( menu_resetping, UI_MenuResetPing_f );
