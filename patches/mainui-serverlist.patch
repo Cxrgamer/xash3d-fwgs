@@ -5073,10 +5073,10 @@ index 0000000..0aebc3b
 \ No newline at end of file
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..2bd3c85
+index 0000000..63ad6c2
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1476 @@
+@@ -0,0 +1,1484 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -5489,6 +5489,10 @@ index 0000000..2bd3c85
 +	{
 +		if( UI::Key::IsLeftMouse( key ))
 +		{
++			// only a touch/click that really lands on this slider starts a drag
++			if( !FBitSet( iFlags, QMF_HASMOUSEFOCUS ) || !UI_CursorInRect( m_scPos, m_scSize ))
++				return false;
++
 +			if( uiStatic.cursorX < m_scTrackX - m_scThumbW || uiStatic.cursorX > m_scTrackX + m_scTrackW + m_scThumbW )
 +				return true;
 +
@@ -5536,6 +5540,10 @@ index 0000000..2bd3c85
 +	{
 +		const int t = Px();
 +		char value[32];
++
++		// never keep dragging when another item took the cursor
++		if( m_bDrag && !IsFocused() )
++			m_bDrag = false;
 +
 +		if( m_bDrag )
 +			FromCursor();
