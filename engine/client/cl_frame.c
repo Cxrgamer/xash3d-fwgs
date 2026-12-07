@@ -467,7 +467,7 @@ static int CL_InterpolateModel( cl_entity_t *e )
 	if( cl.local.moving && cl.local.onground == e->index )
 		return 1;
 
-	double t = cl.time - cl_interp.value;
+	double t = cl.time - CL_GetInterpolationTime();
 	CL_FindInterpolationUpdates( e, t, &ph0, &ph1 );
 
 	double t1 = ph1->animtime;
@@ -547,7 +547,7 @@ void CL_ComputePlayerOrigin( cl_entity_t *ent )
 		return;
 	}
 
-	double targettime = cl.time - cl_interp.value;
+	double targettime = cl.time - CL_GetInterpolationTime();
 	CL_PureOrigin( ent, targettime, origin, angles );
 
 	VectorCopy( angles, ent->angles );

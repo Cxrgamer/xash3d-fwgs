@@ -125,6 +125,11 @@ typedef struct
 
 	// interp info
 	float		interp_amount;
+	// Observed server snapshot timing, used by adaptive entity interpolation.
+	double		last_snapshot_time;
+	float		snapshot_interval;
+	float		snapshot_jitter;
+	unsigned int	snapshot_samples;
 
 	// misc local info
 	qboolean		repredicting;	// repredicting in progress
@@ -810,6 +815,7 @@ void CL_Init( void );
 void CL_Disconnect_f( void );
 void CL_ProcessFile( qboolean successfully_received, const char *filename );
 void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to );
+float CL_GetInterpolationTime( void );
 void CL_SetupNetchanForProtocol( connprotocol_t proto );
 qboolean CL_PrecacheResources( void );
 void CL_SetupOverviewParams( void );

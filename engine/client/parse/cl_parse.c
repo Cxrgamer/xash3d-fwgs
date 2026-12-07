@@ -1037,6 +1037,48 @@ void CL_ParseClientData( sizebuf_t *msg, connprotocol_t proto )
 	frame->time = cl.mtime[0];				// mark network received time
 	frame->receivedtime = host.realtime;			// time now that we are parsing.
 
+	// Track actual server snapshot spacing. cl_updaterate is only a request;
+	// the server may clamp it or send less often when its frame rate is lower.
+	// Ignore zero-length and very long gaps (loading, focus loss, reconnects).
+	if( !cls.demoplayback )
+	{
+		if( cl.local.last_snapshot_time > 0.0 )
+		{
+			double sample = host.realtime - cl.local.last_snapshot_time;
+
+			if( sample >= 0.001 && sample <= 0.5 )
+			{
+				if( cl.local.snapshot_samples == 0 || cl.local.snapshot_interval <= 0.0f )
+				{
+					cl.local.snapshot_interval = (float)sample;
+					cl.local.snapshot_jitter = 0.0f;
+				}
+				else
+				{
+					const float alpha = 0.10f;
+					float error = fabsf( (float)sample - cl.local.snapshot_interval );
+
+					// Smoothed absolute inter-arrival variation.
+					cl.local.snapshot_jitter += alpha * ( error - cl.local.snapshot_jitter );
+					cl.local.snapshot_interval += alpha * ( (float)sample - cl.local.snapshot_interval );
+				}
+
+				if( cl.local.snapshot_samples < 1000 )
+					cl.local.snapshot_samples++;
+			}
+			else if( sample > 0.5 )
+			{
+				// Start learning again after a long stall instead of poisoning
+				// the estimator with a loading/focus-loss interval.
+				cl.local.snapshot_interval = 0.0f;
+				cl.local.snapshot_jitter = 0.0f;
+				cl.local.snapshot_samples = 0;
+			}
+		}
+
+		cl.local.last_snapshot_time = host.realtime;
+	}
+
 	memset( &frame->graphdata, 0, sizeof( netbandwidthgraph_t ));
 
 	// send time for that frame.
