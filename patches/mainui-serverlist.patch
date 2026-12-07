@@ -5073,10 +5073,10 @@ index 0000000..0aebc3b
 \ No newline at end of file
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..63ad6c2
+index 0000000..ddd4496
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1484 @@
+@@ -0,0 +1,1529 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -5172,7 +5172,7 @@ index 0000000..63ad6c2
 +	CSBox( Style s ) : style( s )
 +	{
 +		SetBits( iFlags, QMF_INACTIVE );
-+		SetCharSize( QM_SMALLFONT );
++		SetCharSize( QM_DEFAULTFONT );
 +	}
 +
 +	void Draw() override
@@ -5222,7 +5222,7 @@ index 0000000..63ad6c2
 +	CSLabel() : col( CS_TEXT ), align( QM_LEFT )
 +	{
 +		SetBits( iFlags, QMF_INACTIVE );
-+		SetCharSize( QM_SMALLFONT );
++		SetCharSize( QM_DEFAULTFONT );
 +	}
 +
 +	void Draw() override
@@ -5246,7 +5246,7 @@ index 0000000..63ad6c2
 +
 +	CSButton()
 +	{
-+		SetCharSize( QM_SMALLFONT );
++		SetCharSize( QM_DEFAULTFONT );
 +	}
 +
 +	void Draw() override
@@ -5314,7 +5314,7 @@ index 0000000..63ad6c2
 +
 +	CSEdit() : bDirty( false ), labelW( 0 ), m_scLabelW( 0 )
 +	{
-+		SetCharSize( QM_SMALLFONT );
++		SetCharSize( QM_DEFAULTFONT );
 +	}
 +
 +	void VidInit() override
@@ -5456,7 +5456,7 @@ index 0000000..63ad6c2
 +
 +		m_scThumbW = 12 * uiStatic.scaleX;
 +		m_scTrackX = m_scPos.x + m_scLabelW;
-+		m_scTrackW = m_scSize.w - m_scLabelW - 78 * uiStatic.scaleX;
++		m_scTrackW = m_scSize.w - m_scLabelW - 104 * uiStatic.scaleX;
 +	}
 +
 +	void Commit( float v )
@@ -5722,7 +5722,7 @@ index 0000000..63ad6c2
 +	CSField() : bDirty( false )
 +	{
 +		eTextAlignment = QM_LEFT;
-+		SetCharSize( QM_SMALLFONT );
++		SetCharSize( QM_DEFAULTFONT );
 +	}
 +
 +	void Char( int key ) override
@@ -5814,6 +5814,8 @@ index 0000000..63ad6c2
 +
 +	// building blocks
 +	template<class T> T *Add( int page, int x, int y, int w, int h );
++	void Place( CMenuBaseItem *item, int x, int y, int w, int h );
++	void SetLabelW( CSEdit *ed, int w );
 +	CSBox    *Group( int page, const char *title, int x, int y, int w, int h );
 +	CSLabel  *Label( int page, const char *text, int x, int y, int w, int h = 30 );
 +	CSButton *Button( int page, const char *text, int x, int y, int w, void (*fn)() );
@@ -5845,6 +5847,20 @@ index 0000000..63ad6c2
 +	{
 +		void (*fn)();
 +	};
++
++	// layout is designed for a WIN_W x WIN_H window and stretched to the real screen in _VidInit
++	struct Placed
++	{
++		CMenuBaseItem *item;
++		int x, y, w, h;
++	};
++	struct LabelW
++	{
++		CSEdit *ed;
++		int w;
++	};
++	CUtlVector<Placed> m_placed;
++	CUtlVector<LabelW> m_labelws;
 +
 +	CUtlVector<CMenuBaseItem *> m_owned;
 +	CUtlVector<CMenuBaseItem *> m_pages[PAGE_COUNT];
@@ -5890,7 +5906,7 @@ index 0000000..63ad6c2
 +{
 +	T *item = new T();
 +
-+	item->SetRect( x, y, w, h );
++	Place( item, x, y, w, h );
 +	AddItem( item );
 +	m_owned.AddToTail( item );
 +
@@ -5900,12 +5916,28 @@ index 0000000..63ad6c2
 +	return item;
 +}
 +
++void CMenuOptionsDialog::Place( CMenuBaseItem *item, int x, int y, int w, int h )
++{
++	Placed p = { item, x, y, w, h };
++
++	m_placed.AddToTail( p );
++	item->SetRect( x, y, w, h );
++}
++
++void CMenuOptionsDialog::SetLabelW( CSEdit *ed, int w )
++{
++	LabelW l = { ed, w };
++
++	m_labelws.AddToTail( l );
++	ed->labelW = w;
++}
++
 +CSBox *CMenuOptionsDialog::Group( int page, const char *title, int x, int y, int w, int h )
 +{
 +	CSBox *box = new CSBox( CSBox::GROUP );
 +
 +	box->szName = title;
-+	box->SetRect( x, y, w, h );
++	Place( box, x, y, w, h );
 +	AddItem( box );
 +	m_owned.AddToTail( box );
 +	m_pages[page].AddToTail( box );
@@ -5959,7 +5991,7 @@ index 0000000..63ad6c2
 +	CSSlider *s = Add<CSSlider>( page, x, y, w, 30 );
 +
 +	s->szName = text;
-+	s->labelW = labelW;
++	SetLabelW( s, labelW );
 +	s->Setup( mn, mx, step, fmt );
 +	s->LinkCvar( cvar );
 +	Track( s );
@@ -5971,7 +6003,7 @@ index 0000000..63ad6c2
 +	CSChoice *c = Add<CSChoice>( page, x, y, w, 30 );
 +
 +	c->szName = text;
-+	c->labelW = labelW;
++	SetLabelW( c, labelW );
 +	return c;
 +}
 +
@@ -6329,7 +6361,7 @@ index 0000000..63ad6c2
 +	m_owned.AddToTail( dim );
 +
 +	CSBox *win = new CSBox( CSBox::WINDOW );
-+	win->SetRect( WIN_X, WIN_Y, WIN_W, WIN_H );
++	Place( win, WIN_X, WIN_Y, WIN_W, WIN_H );
 +	AddItem( win );
 +	m_owned.AddToTail( win );
 +
@@ -6337,7 +6369,7 @@ index 0000000..63ad6c2
 +	title->align = QM_CENTER;
 +
 +	m_pane = new CSBox( CSBox::PANE );
-+	m_pane->SetRect( PANE_X, PANE_Y, PANE_W, PANE_H );
++	Place( m_pane, PANE_X, PANE_Y, PANE_W, PANE_H );
 +	AddItem( m_pane );
 +	m_owned.AddToTail( m_pane );
 +
@@ -6404,9 +6436,9 @@ index 0000000..63ad6c2
 +		Button( P, "Mira avanzada...", L0 + 20, GY + 156, 260, UI_Crosshair_Menu );
 +
 +		Group( P, "Descargas", R0, GY, HALF, 202 );
-+		Check( P, "Permitir descargas del servidor", "cl_allowdownload", R0 + 20, GY + 34, HALF - 40 );
-+		Check( P, "Permitir descargas durante la partida", "cl_download_ingame", R0 + 20, GY + 76, HALF - 40 );
-+		Check( P, "Permitir enviar mi logo (spray)", "cl_allowupload", R0 + 20, GY + 118, HALF - 40 );
++		Check( P, "Descargas del servidor", "cl_allowdownload", R0 + 20, GY + 34, HALF - 40 );
++		Check( P, "Descargas en partida", "cl_download_ingame", R0 + 20, GY + 76, HALF - 40 );
++		Check( P, "Enviar mi logo (spray)", "cl_allowupload", R0 + 20, GY + 118, HALF - 40 );
 +	}
 +
 +	// =====================================================================
@@ -6416,15 +6448,15 @@ index 0000000..63ad6c2
 +		const int P = PAGE_KEYBOARD;
 +
 +		Group( P, "Asignación de teclas", L0, Y0, W0, 100 );
-+		Button( P, "Configurar teclas...", L0 + 20, Y0 + 34, 320, UI_Controls_Menu );
-+		Label( P, "Cambia las teclas de movimiento, armas, voz y chat.", L0 + 360, Y0 + 34, W0 - 380 );
++		Button( P, "Configurar teclas...", L0 + 20, Y0 + 34, 260, UI_Controls_Menu );
++		Label( P, "Movimiento, armas, voz y chat.", L0 + 300, Y0 + 34, W0 - 320 );
 +
 +		Group( P, "Opciones", L0, Y0 + 116, W0, 250 );
 +		Check( P, "Mostrar mira del arma", "crosshair", L0 + 20, Y0 + 150, 400 );
 +		Check( P, "Apuntado automático (si el servidor lo permite)", "sv_aim", L0 + 20, Y0 + 192, 600 );
 +		Check( P, "Mirada con retorno (lookspring)", "lookspring", L0 + 20, Y0 + 234, 600 );
 +		Check( P, "Desplazamiento lateral con la mirada (lookstrafe)", "lookstrafe", L0 + 20, Y0 + 276, 640 );
-+		Button( P, "Opciones avanzadas de control...", L0 + 20, Y0 + 320, 360, UI_AdvControls_Menu );
++		Button( P, "Opciones avanzadas de control...", L0 + 20, Y0 + 320, 400, UI_AdvControls_Menu );
 +	}
 +
 +	// =====================================================================
@@ -6493,11 +6525,7 @@ index 0000000..63ad6c2
 +		Check( P, "Activar voz en este servidor", "voice_modenable", L0 + 20, Y0 + 34, 520 );
 +		Slider( P, "Volumen de transmisión", "voice_transmit_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
 +		Slider( P, "Volumen de recepción", "voice_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
-+		Label( P, "Usa la tecla asignada a «Usar el micrófono» (Teclado > Configurar teclas).", L0 + 20, Y0 + 170, W0 - 40 );
-+
-+		Group( P, "Nota", L0, Y0 + 230, W0, 120 );
-+		Label( P, "El motor usa el códec Opus. Los servidores que envíen voz con el códec", L0 + 20, Y0 + 262, W0 - 40, 26 )->col = CS_DIM;
-+		Label( P, "SILK de Steam necesitan ReVoice para que se escuche.", L0 + 20, Y0 + 290, W0 - 40, 26 )->col = CS_DIM;
++		Label( P, "Tecla de voz: Teclado > Configurar teclas.", L0 + 20, Y0 + 170, W0 - 40 )->col = CS_DIM;
 +	}
 +
 +	// =====================================================================
@@ -6511,7 +6539,7 @@ index 0000000..63ad6c2
 +		Check( P, "Activar controles táctiles", "touch_enable", L0 + 16, Y0 + 30, HALF - 32 );
 +		Slider( P, "Mirar X", "touch_yaw", 50, 500, 5, CSSlider::FMT_INT, L0 + 16, Y0 + 70, HALF - 32, 120 );
 +		Slider( P, "Mirar Y", "touch_pitch", 50, 500, 5, CSSlider::FMT_INT, L0 + 16, Y0 + 106, HALF - 32, 120 );
-+		Check( P, "Evitar la muesca de la pantalla", "touch_safearea", L0 + 16, Y0 + 144, HALF - 32 );
++		Check( P, "Evitar la muesca", "touch_safearea", L0 + 16, Y0 + 144, HALF - 32 );
 +
 +		Group( P, "Editor", R0, Y0, HALF, GH );
 +		Button( P, "Editor de botones táctiles...", R0 + 16, Y0 + 30, HALF - 32, UI_TouchButtons_Menu );
@@ -6542,8 +6570,8 @@ index 0000000..63ad6c2
 +		Group( P, "Rendimiento y red", L0, Y0, W0, 236 );
 +		Slider( P, "Límite de FPS (fps_max)", "fps_max", 20, 500, 10, CSSlider::FMT_INT, L0 + 20, Y0 + 36, W0 - 40, 300 );
 +		Slider( P, "Velocidad de red (rate)", "rate", 2500, 100000, 500, CSSlider::FMT_INT, L0 + 20, Y0 + 84, W0 - 40, 300 );
-+		Slider( P, "Actualizaciones por segundo (cl_updaterate)", "cl_updaterate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 132, W0 - 40, 300 );
-+		Slider( P, "Comandos por segundo (cl_cmdrate)", "cl_cmdrate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 180, W0 - 40, 300 );
++		Slider( P, "Updaterate (actualiz./s)", "cl_updaterate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 132, W0 - 40, 300 );
++		Slider( P, "Cmdrate (comandos/s)", "cl_cmdrate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 180, W0 - 40, 300 );
 +
 +		Group( P, "Xash3D", L0, Y0 + 252, W0, 124 );
 +		ButtonEv( P, "Buscar actualizaciones...", L0 + 20, Y0 + 288, 300, UpdateCb );
@@ -6556,7 +6584,24 @@ index 0000000..63ad6c2
 +
 +void CMenuOptionsDialog::_VidInit()
 +{
-+	// the pane and the tabs are placed in virtual coordinates, nothing to recalculate by hand
++	// use as much of the screen as possible: wide in width, almost full height
++	float winW = bound( (float)WIN_W, (float)uiStatic.width - 40.0f, 1320.0f );
++	float winH = 704.0f;
++	float fx = winW / WIN_W, fy = winH / WIN_H;
++	float ox = ( uiStatic.width - winW ) * 0.5f;
++	float oy = ( 768.0f - winH ) * 0.5f;
++
++	FOR_EACH_VEC( m_placed, i )
++	{
++		Placed &p = m_placed[i];
++
++		p.item->SetRect( ox + ( p.x - WIN_X ) * fx + 0.5f, oy + ( p.y - WIN_Y ) * fy + 0.5f,
++			p.w * fx + 0.5f, p.h * fy + 0.5f );
++	}
++
++	FOR_EACH_VEC( m_labelws, i )
++		m_labelws[i].ed->labelW = m_labelws[i].w * fx;
++
 +	SelectPage( m_iPage );
 +}
 +
