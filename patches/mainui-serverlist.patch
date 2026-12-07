@@ -4405,6 +4405,16 @@ index 8c67f64..e6a46b5 100644
  
  	friend class CFontManager;
  };
+diff --git a/menus/Configuration.cpp b/menus/Configuration.cpp
+index 6e0a981..b0ff255 100644
+--- a/menus/Configuration.cpp
++++ b/menus/Configuration.cpp
+@@ -71,4 +71,4 @@ void CMenuOptions::_Init( void )
+ 		PC_DONE, VoidCb( &CMenuOptions::Hide ), QMF_NOTIFY );
+ }
+ 
+-ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
++// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/Crosshair.cpp b/menus/Crosshair.cpp
 new file mode 100644
 index 0000000..0aebc3b
@@ -5061,6 +5071,1488 @@ index 0000000..0aebc3b
 +
 +ADD_MENU( menu_crosshair, CMenuCrosshair, UI_Crosshair_Menu );
 \ No newline at end of file
+diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
+new file mode 100644
+index 0000000..2bd3c85
+--- /dev/null
++++ b/menus/OptionsDialog.cpp
+@@ -0,0 +1,1476 @@
++/*
++OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
++Copyright (C) 2026
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU General Public License as published by
++the Free Software Foundation, either version 3 of the License, or
++(at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++
++One window with tabs (Multijugador, Teclado, Raton, Audio, Video, Voces,
++Tactil, Misc) and the OK / Cancel / Apply buttons, like the Steam GoldSrc
++options dialog.  Xash3D specific things (touch editor and profiles, gamepad,
++gyroscope...) live in the "Tactil" tab.
++*/
++
++#include "extdll_menu.h"
++#include "BaseMenu.h"
++#include "Utils.h"
++#include "Framework.h"
++#include "Action.h"
++#include "Editable.h"
++#include "Field.h"
++#include "YesNoMessageBox.h"
++#include "utlvector.h"
++
++#include <math.h>
++#include <stdio.h>
++#include <string.h>
++
++namespace
++{
++
++// palette sampled from the real CS 1.6 options dialog
++const unsigned int CS_BG     = 0xFF4C5844; // window and panels
++const unsigned int CS_BG_DK  = 0xFF424B3C; // inactive tabs
++const unsigned int CS_HI     = 0xFF889180; // light frame
++const unsigned int CS_LO     = 0xFF282E24; // dark frame
++const unsigned int CS_LIST   = 0xFF3E4637; // sunken content
++const unsigned int CS_YEL    = 0xFFC4B550; // highlighted text
++const unsigned int CS_TEXT   = 0xFFFFFFFF;
++const unsigned int CS_DIM    = 0xFF98A090; // disabled text
++
++// 1px lines scaled with the screen
++inline int Px()
++{
++	int t = (int)( uiStatic.scaleY + 0.5f );
++	return t < 1 ? 1 : t;
++}
++
++void Outline( int x, int y, int w, int h, unsigned int col, int t )
++{
++	UI_FillRect( x, y, w, t, col );
++	UI_FillRect( x, y + h - t, w, t, col );
++	UI_FillRect( x, y, t, h, col );
++	UI_FillRect( x + w - t, y, t, h, col );
++}
++
++void Bevel( int x, int y, int w, int h, unsigned int fill, bool raised )
++{
++	int t = Px();
++	unsigned int hi = raised ? CS_HI : CS_LO;
++	unsigned int lo = raised ? CS_LO : CS_HI;
++
++	if( fill )
++		UI_FillRect( x, y, w, h, fill );
++
++	UI_FillRect( x, y, w, t, hi );
++	UI_FillRect( x, y, t, h, hi );
++	UI_FillRect( x, y + h - t, w, t, lo );
++	UI_FillRect( x + w - t, y, t, h, lo );
++}
++
++void DrawText( HFont font, int x, int y, int w, int h, const char *str, unsigned int col, int charH, uint align )
++{
++	UI_DrawString( font, x, y, w, h, str, col, charH, align, ETF_NOSIZELIMIT | ETF_FORCECOL );
++}
++
++/*
++=================
++Window decoration: window frame, tab pane, group boxes
++=================
++*/
++class CSBox : public CMenuBaseItem
++{
++public:
++	enum Style { DIM, WINDOW, PANE, GROUP };
++
++	CSBox( Style s ) : style( s )
++	{
++		SetBits( iFlags, QMF_INACTIVE );
++		SetCharSize( QM_SMALLFONT );
++	}
++
++	void Draw() override
++	{
++		const int t = Px();
++		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
++
++		switch( style )
++		{
++		case DIM:
++			UI_FillRect( 0, 0, (int)ScreenWidth, (int)ScreenHeight, 0xA0000000 );
++			break;
++		case WINDOW:
++			Bevel( x, y, w, h, CS_BG, true );
++			Outline( x + t, y + t, w - t * 2, h - t * 2, CS_BG, t );
++			break;
++		case PANE:
++			Bevel( x, y, w, h, CS_BG, true );
++			break;
++		case GROUP:
++		{
++			int top = y + m_scChSize / 2;
++			int gh = h - ( top - y );
++
++			Outline( x + t, top + t, w - t, gh - t, CS_HI, t );
++			Outline( x, top, w - t, gh - t, CS_LO, t );
++
++			if( szName && szName[0] )
++			{
++				int tx = x + 14 * uiStatic.scaleX;
++				int tw = g_FontMgr->GetTextWideScaled( font, szName, m_scChSize );
++
++				UI_FillRect( tx - 5 * uiStatic.scaleX, top - t, tw + 10 * uiStatic.scaleX, t * 3, CS_BG );
++				DrawText( font, tx, y, tw + 8, m_scChSize, szName, CS_TEXT, m_scChSize, QM_LEFT );
++			}
++			break;
++		}
++		}
++	}
++
++	Style style;
++};
++
++class CSLabel : public CMenuBaseItem
++{
++public:
++	CSLabel() : col( CS_TEXT ), align( QM_LEFT )
++	{
++		SetBits( iFlags, QMF_INACTIVE );
++		SetCharSize( QM_SMALLFONT );
++	}
++
++	void Draw() override
++	{
++		DrawText( font, m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, szName, col, m_scChSize, align );
++	}
++
++	unsigned int col;
++	uint align;
++};
++
++/*
++=================
++Push button
++=================
++*/
++class CSButton : public CMenuAction
++{
++public:
++	typedef CMenuAction BaseClass;
++
++	CSButton()
++	{
++		SetCharSize( QM_SMALLFONT );
++	}
++
++	void Draw() override
++	{
++		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
++		const bool down = m_bPressed && focus;
++		unsigned int col = CS_TEXT;
++
++		if( iFlags & QMF_GRAYED ) col = CS_DIM;
++		else if( focus ) col = CS_YEL;
++
++		Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, CS_BG, !down );
++
++		int off = down ? Px() : 0;
++		DrawText( font, m_scPos.x + off, m_scPos.y + off, m_scSize.w, m_scSize.h, szName, col, m_scChSize, QM_CENTER );
++	}
++};
++
++class CSTab : public CSButton
++{
++public:
++	CSTab() : active( false ), page( 0 ) {}
++
++	void Draw() override
++	{
++		const int t = Px();
++		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
++		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
++
++		if( active )
++		{
++			// the selected tab grows into the pane so there is no line below it
++			UI_FillRect( x, y, w, h + t * 2, CS_BG );
++			UI_FillRect( x, y, w, t, CS_HI );
++			UI_FillRect( x, y, t, h + t, CS_HI );
++			UI_FillRect( x + w - t, y, t, h, CS_LO );
++			DrawText( font, x, y, w, h, szName, CS_TEXT, m_scChSize, QM_CENTER );
++		}
++		else
++		{
++			int lower = t * 3;
++
++			UI_FillRect( x, y + lower, w, h - lower, CS_BG_DK );
++			UI_FillRect( x, y + lower, w, t, CS_HI );
++			UI_FillRect( x, y + lower, t, h - lower, CS_HI );
++			UI_FillRect( x + w - t, y + lower, t, h - lower, CS_LO );
++			DrawText( font, x, y + lower, w, h - lower, szName, focus ? CS_YEL : CS_DIM, m_scChSize, QM_CENTER );
++		}
++	}
++
++	bool active;
++	int page;
++};
++
++/*
++=================
++Base for everything that is bound to a cvar.
++bDirty is set only by the user, so we write back only what was changed.
++=================
++*/
++class CSEdit : public CMenuEditable
++{
++public:
++	typedef CMenuEditable BaseClass;
++
++	CSEdit() : bDirty( false ), labelW( 0 ), m_scLabelW( 0 )
++	{
++		SetCharSize( QM_SMALLFONT );
++	}
++
++	void VidInit() override
++	{
++		BaseClass::VidInit();
++		m_scLabelW = labelW * uiStatic.scaleX;
++	}
++
++	void DrawLabel()
++	{
++		if( !szName || !szName[0] )
++			return;
++
++		unsigned int col = ( iFlags & QMF_GRAYED ) ? CS_DIM : CS_TEXT;
++		DrawText( font, m_scPos.x, m_scPos.y, m_scLabelW ? m_scLabelW : m_scSize.w, m_scSize.h, szName, col, m_scChSize, QM_LEFT );
++	}
++
++	bool IsFocused() const
++	{
++		return m_pParent && this == m_pParent->ItemAtCursor();
++	}
++
++	bool bDirty;
++	int  labelW; // virtual units
++protected:
++	int  m_scLabelW;
++};
++
++class CSCheck : public CSEdit
++{
++public:
++	typedef CSEdit BaseClass;
++
++	CSCheck() : bChecked( false )
++	{
++		SetSize( 300, 30 );
++	}
++
++	void LinkCvar( const char *name ) override
++	{
++		CMenuEditable::LinkCvar( name, CMenuEditable::CVAR_VALUE );
++	}
++
++	void UpdateEditable() override
++	{
++		bChecked = !!CvarValue();
++	}
++
++	void Toggle()
++	{
++		bChecked = !bChecked;
++		SetCvarValue( bChecked ? 1.0f : 0.0f );
++		bDirty = true;
++		_Event( QM_CHANGED );
++	}
++
++	bool KeyUp( int key ) override
++	{
++		bool hit = ( UI::Key::IsLeftMouse( key ) && FBitSet( iFlags, QMF_HASMOUSEFOCUS ))
++			|| ( UI::Key::IsEnter( key ) && !FBitSet( iFlags, QMF_MOUSEONLY ));
++
++		if( hit )
++		{
++			_Event( QM_RELEASED );
++			Toggle();
++			PlayLocalSound( uiStatic.sounds[SND_GLOW] );
++		}
++		return hit;
++	}
++
++	bool KeyDown( int key ) override
++	{
++		bool hit = ( UI::Key::IsLeftMouse( key ) && FBitSet( iFlags, QMF_HASMOUSEFOCUS ))
++			|| ( UI::Key::IsEnter( key ) && !FBitSet( iFlags, QMF_MOUSEONLY ));
++
++		if( hit )
++			_Event( QM_PRESSED );
++		return hit;
++	}
++
++	void Draw() override
++	{
++		const bool focus = IsFocused();
++		const int box = m_scSize.h * 0.62f;
++		const int bx = m_scPos.x, by = m_scPos.y + ( m_scSize.h - box ) / 2;
++		const int t = Px();
++
++		Bevel( bx, by, box, box, CS_LIST, false );
++
++		if( bChecked )
++		{
++			int in = t * 3;
++			UI_FillRect( bx + in, by + in, box - in * 2, box - in * 2, ( iFlags & QMF_GRAYED ) ? CS_DIM : CS_YEL );
++		}
++
++		unsigned int col = ( iFlags & QMF_GRAYED ) ? CS_DIM : ( focus ? CS_YEL : CS_TEXT );
++		int tx = bx + box + 10 * uiStatic.scaleX;
++		DrawText( font, tx, m_scPos.y, m_scSize.w - ( tx - bx ), m_scSize.h, szName, col, m_scChSize, QM_LEFT );
++	}
++
++	bool bChecked;
++};
++
++class CSSlider : public CSEdit
++{
++public:
++	typedef CSEdit BaseClass;
++
++	enum Fmt { FMT_INT, FMT_1, FMT_2, FMT_PERCENT };
++
++	CSSlider() : fmt( FMT_INT ), m_flMin( 0 ), m_flMax( 1 ), m_flStep( 0.1f ), m_flCur( 0 ), m_bDrag( false ),
++		m_scTrackX( 0 ), m_scTrackW( 0 ), m_scThumbW( 0 )
++	{
++		SetSize( 560, 30 );
++		labelW = 230;
++	}
++
++	void LinkCvar( const char *name ) override
++	{
++		CMenuEditable::LinkCvar( name, CMenuEditable::CVAR_VALUE );
++	}
++
++	void Setup( float mn, float mx, float step, Fmt f )
++	{
++		m_flMin = mn;
++		m_flMax = mx;
++		m_flStep = step;
++		fmt = f;
++	}
++
++	void UpdateEditable() override
++	{
++		m_flCur = bound( m_flMin, CvarValue(), m_flMax );
++	}
++
++	void VidInit() override
++	{
++		BaseClass::VidInit();
++
++		m_scThumbW = 12 * uiStatic.scaleX;
++		m_scTrackX = m_scPos.x + m_scLabelW;
++		m_scTrackW = m_scSize.w - m_scLabelW - 78 * uiStatic.scaleX;
++	}
++
++	void Commit( float v )
++	{
++		if( v == m_flCur )
++			return;
++
++		m_flCur = v;
++		SetCvarValue( m_flCur );
++		bDirty = true;
++		_Event( QM_CHANGED );
++	}
++
++	void FromCursor()
++	{
++		float span = m_scTrackW - m_scThumbW;
++		float frac = span > 0 ? ( uiStatic.cursorX - m_scTrackX - m_scThumbW * 0.5f ) / span : 0;
++		float v;
++
++		frac = bound( 0.0f, frac, 1.0f );
++		v = m_flMin + frac * ( m_flMax - m_flMin );
++
++		if( m_flStep > 0 )
++			v = m_flMin + floorf( ( v - m_flMin ) / m_flStep + 0.5f ) * m_flStep;
++
++		Commit( bound( m_flMin, v, m_flMax ));
++	}
++
++	bool KeyDown( int key ) override
++	{
++		if( UI::Key::IsLeftMouse( key ))
++		{
++			if( uiStatic.cursorX < m_scTrackX - m_scThumbW || uiStatic.cursorX > m_scTrackX + m_scTrackW + m_scThumbW )
++				return true;
++
++			m_bDrag = true;
++			FromCursor();
++			return true;
++		}
++		else if( UI::Key::IsLeftArrow( key ))
++		{
++			Commit( bound( m_flMin, m_flCur - m_flStep, m_flMax ));
++			PlayLocalSound( uiStatic.sounds[SND_KEY] );
++			return true;
++		}
++		else if( UI::Key::IsRightArrow( key ))
++		{
++			Commit( bound( m_flMin, m_flCur + m_flStep, m_flMax ));
++			PlayLocalSound( uiStatic.sounds[SND_KEY] );
++			return true;
++		}
++		return false;
++	}
++
++	bool KeyUp( int key ) override
++	{
++		if( m_bDrag )
++		{
++			m_bDrag = false;
++			return true;
++		}
++		return false;
++	}
++
++	void FormatValue( char *buf, size_t size ) const
++	{
++		switch( fmt )
++		{
++		case FMT_INT:     snprintf( buf, size, "%d", (int)floorf( m_flCur + 0.5f )); break;
++		case FMT_1:       snprintf( buf, size, "%.1f", m_flCur ); break;
++		case FMT_2:       snprintf( buf, size, "%.2f", m_flCur ); break;
++		case FMT_PERCENT: snprintf( buf, size, "%d%%", (int)floorf( m_flCur * 100.0f + 0.5f )); break;
++		}
++	}
++
++	void Draw() override
++	{
++		const int t = Px();
++		char value[32];
++
++		if( m_bDrag )
++			FromCursor();
++
++		DrawLabel();
++
++		// track
++		int th = m_scSize.h * 0.28f;
++		int ty = m_scPos.y + ( m_scSize.h - th ) / 2;
++		Bevel( m_scTrackX, ty, m_scTrackW, th, CS_LIST, false );
++
++		// thumb
++		float frac = m_flMax > m_flMin ? ( m_flCur - m_flMin ) / ( m_flMax - m_flMin ) : 0;
++		int tx = m_scTrackX + frac * ( m_scTrackW - m_scThumbW );
++		int hh = m_scSize.h * 0.7f;
++		int hy = m_scPos.y + ( m_scSize.h - hh ) / 2;
++		Bevel( tx, hy, m_scThumbW, hh, IsFocused() ? 0xFF5E6C54 : CS_BG, true );
++		UI_FillRect( tx + m_scThumbW / 2, hy + t * 3, t, hh - t * 6, CS_LO );
++
++		FormatValue( value, sizeof( value ));
++		int vx = m_scTrackX + m_scTrackW + 10 * uiStatic.scaleX;
++		DrawText( font, vx, m_scPos.y, m_scPos.x + m_scSize.w - vx, m_scSize.h, value, IsFocused() ? CS_YEL : CS_TEXT, m_scChSize, QM_LEFT );
++	}
++
++private:
++	Fmt   fmt;
++	float m_flMin, m_flMax, m_flStep, m_flCur;
++	bool  m_bDrag;
++	int   m_scTrackX, m_scTrackW, m_scThumbW;
++};
++
++class CSChoice : public CSEdit
++{
++public:
++	typedef CSEdit BaseClass;
++
++	CSChoice() : m_names( NULL ), m_vals( NULL ), m_count( 0 ), m_offset( 0 ), cur( 0 ),
++		m_scBoxX( 0 ), m_scBoxW( 0 )
++	{
++		SetSize( 560, 30 );
++		labelW = 230;
++	}
++
++	using CMenuEditable::LinkCvar;
++	void LinkCvar( const char *name ) override
++	{
++		CMenuEditable::LinkCvar( name, CMenuEditable::CVAR_VALUE );
++	}
++
++	// vals == NULL: cvar holds index + offset
++	// vals != NULL: cvar is a string, link it with LinkCvar( name, CVAR_STRING )
++	void Setup( const char *const *names, const char *const *vals, int count, int offset = 0 )
++	{
++		m_names = names;
++		m_vals = vals;
++		m_count = count;
++		m_offset = offset;
++
++		if( cur >= m_count ) cur = m_count > 0 ? m_count - 1 : 0;
++	}
++
++	void UpdateEditable() override
++	{
++		if( m_count <= 0 )
++			return;
++
++		if( CvarType() == CVAR_STRING && m_vals )
++		{
++			for( int i = 0; i < m_count; i++ )
++			{
++				if( !stricmp( CvarString(), m_vals[i] ))
++				{
++					cur = i;
++					return;
++				}
++			}
++			// unknown value, keep what we have and don't touch the cvar
++		}
++		else
++		{
++			cur = bound( 0, (int)floorf( CvarValue() + 0.5f ) - m_offset, m_count - 1 );
++		}
++	}
++
++	void Step( int dir )
++	{
++		if( m_count <= 0 )
++			return;
++
++		cur += dir;
++		if( cur < 0 ) cur = m_count - 1;
++		if( cur >= m_count ) cur = 0;
++
++		if( m_szCvarName )
++		{
++			if( CvarType() == CVAR_STRING && m_vals )
++				SetCvarString( m_vals[cur] );
++			else
++				SetCvarValue( cur + m_offset );
++			bDirty = true;
++		}
++
++		_Event( QM_CHANGED );
++	}
++
++	void VidInit() override
++	{
++		BaseClass::VidInit();
++		m_scBoxX = m_scPos.x + m_scLabelW;
++		m_scBoxW = m_scSize.w - m_scLabelW;
++	}
++
++	bool KeyDown( int key ) override
++	{
++		if( UI::Key::IsLeftMouse( key ) && FBitSet( iFlags, QMF_HASMOUSEFOCUS ))
++		{
++			if( uiStatic.cursorX < m_scBoxX )
++				return true;
++
++			Step( uiStatic.cursorX < m_scBoxX + m_scBoxW / 4 ? -1 : 1 );
++			PlayLocalSound( uiStatic.sounds[SND_KEY] );
++			return true;
++		}
++		else if( UI::Key::IsLeftArrow( key ))
++		{
++			Step( -1 );
++			PlayLocalSound( uiStatic.sounds[SND_KEY] );
++			return true;
++		}
++		else if( UI::Key::IsRightArrow( key ) || UI::Key::IsEnter( key ))
++		{
++			Step( 1 );
++			PlayLocalSound( uiStatic.sounds[SND_KEY] );
++			return true;
++		}
++		return false;
++	}
++
++	bool KeyUp( int key ) override
++	{
++		return UI::Key::IsLeftMouse( key ) && FBitSet( iFlags, QMF_HASMOUSEFOCUS );
++	}
++
++	void Draw() override
++	{
++		const bool focus = IsFocused();
++		unsigned int arrow = focus ? CS_YEL : CS_DIM;
++
++		DrawLabel();
++
++		Bevel( m_scBoxX, m_scPos.y, m_scBoxW, m_scSize.h, CS_LIST, false );
++
++		if( m_count > 0 && m_names )
++			DrawText( font, m_scBoxX, m_scPos.y, m_scBoxW, m_scSize.h, m_names[cur], focus ? CS_YEL : CS_TEXT, m_scChSize, QM_CENTER );
++
++		int aw = m_scSize.h;
++		DrawText( font, m_scBoxX, m_scPos.y, aw, m_scSize.h, "<", arrow, m_scChSize, QM_CENTER );
++		DrawText( font, m_scBoxX + m_scBoxW - aw, m_scPos.y, aw, m_scSize.h, ">", arrow, m_scChSize, QM_CENTER );
++	}
++
++	int cur;
++
++private:
++	const char *const *m_names;
++	const char *const *m_vals;
++	int m_count, m_offset;
++	int m_scBoxX, m_scBoxW;
++};
++
++// text field (name, new profile name)
++class CSField : public CMenuField
++{
++public:
++	typedef CMenuField BaseClass;
++
++	CSField() : bDirty( false )
++	{
++		eTextAlignment = QM_LEFT;
++		SetCharSize( QM_SMALLFONT );
++	}
++
++	void Char( int key ) override
++	{
++		BaseClass::Char( key );
++		bDirty = true;
++	}
++
++	bool KeyDown( int key ) override
++	{
++		bool r = BaseClass::KeyDown( key );
++		if( r && !UI::Key::IsLeftMouse( key ))
++			bDirty = true;
++		return r;
++	}
++
++	bool bDirty;
++};
++
++// virtual cvar: mouse inversion is stored in the sign of m_pitch
++void InvertMouseGet( CMenuBaseItem *pSelf, void * )
++{
++	CSCheck *c = (CSCheck *)pSelf;
++	c->SetCvarValue( EngFuncs::GetCvarFloat( "m_pitch" ) < 0 ? 1.0f : 0.0f );
++}
++
++void InvertMouseWrite( CMenuBaseItem *pSelf, void * )
++{
++	CSCheck *c = (CSCheck *)pSelf;
++	float pitch = fabsf( EngFuncs::GetCvarFloat( "m_pitch" ));
++
++	if( pitch < 0.0001f )
++		pitch = 0.022f;
++
++	EngFuncs::CvarSetValue( "m_pitch", c->bChecked ? -pitch : pitch );
++}
++
++} // namespace
++
++/*
++=================
++The window
++=================
++*/
++class CMenuOptionsDialog : public CMenuFramework
++{
++public:
++	typedef CMenuFramework BaseClass;
++
++	CMenuOptionsDialog() : CMenuFramework( "CMenuOptionsDialog" ), msgBox( false ),
++		m_iPage( 0 ), m_bReloadOnReturn( false ), m_nProfiles( 0 ), m_iProfileTarget( -1 ) { }
++	~CMenuOptionsDialog() override;
++
++	enum
++	{
++		PAGE_MULTIPLAYER = 0,
++		PAGE_KEYBOARD,
++		PAGE_MOUSE,
++		PAGE_AUDIO,
++		PAGE_VIDEO,
++		PAGE_VOICE,
++		PAGE_TOUCH,
++		PAGE_MISC,
++		PAGE_COUNT
++	};
++
++	void Draw() override;
++	void Reload() override;
++
++	void SelectPage( int page );
++	void ApplyChanges();
++	void AcceptCb();
++	void CancelCb();
++	void ApplyCb();
++
++	// profiles
++	void RefreshProfiles();
++	void ActivateProfile();
++	void DeleteProfileCb();
++	void AskDeleteProfile();
++	void SaveProfile();
++	void CheckForUpdates();
++
++	CMenuYesNoMessageBox msgBox;
++
++private:
++	void _Init() override;
++	void _VidInit() override;
++
++	// building blocks
++	template<class T> T *Add( int page, int x, int y, int w, int h );
++	CSBox    *Group( int page, const char *title, int x, int y, int w, int h );
++	CSLabel  *Label( int page, const char *text, int x, int y, int w, int h = 30 );
++	CSButton *Button( int page, const char *text, int x, int y, int w, void (*fn)() );
++	CSButton *ButtonEv( int page, const char *text, int x, int y, int w, EventCallback ev );
++	CSCheck  *Check( int page, const char *text, const char *cvar, int x, int y, int w = 360 );
++	CSSlider *Slider( int page, const char *text, const char *cvar, float mn, float mx, float step, CSSlider::Fmt fmt,
++		int x, int y, int w = 560, int labelW = 230 );
++	CSChoice *Choice( int page, const char *text, int x, int y, int w, int labelW );
++	template<class T> void Track( T *item )
++	{
++		EdRef r = { item, &item->bDirty };
++		m_editables.AddToTail( r );
++	}
++
++	static void TabCb( CMenuBaseItem *pSelf, void *pExtra );
++	static void OpenSubmenuCb( CMenuBaseItem *pSelf, void *pExtra );
++	static void ActivateProfileCb( CMenuBaseItem *pSelf, void *pExtra );
++	static void AskDeleteProfileCb( CMenuBaseItem *pSelf, void *pExtra );
++	static void SaveProfileCb( CMenuBaseItem *pSelf, void *pExtra );
++	static void UpdateCb( CMenuBaseItem *pSelf, void *pExtra );
++
++	struct EdRef
++	{
++		CMenuEditable *ed;
++		bool *dirty;
++	};
++
++	struct SubMenu
++	{
++		void (*fn)();
++	};
++
++	CUtlVector<CMenuBaseItem *> m_owned;
++	CUtlVector<CMenuBaseItem *> m_pages[PAGE_COUNT];
++	CUtlVector<EdRef> m_editables;
++	CUtlVector<SubMenu *> m_submenus;
++
++	CSTab *m_tabs[PAGE_COUNT];
++	CSBox *m_pane;
++	CSLabel *m_resolution;
++
++	int  m_iPage;
++	bool m_bReloadOnReturn;
++
++	// touch profiles
++	enum { MAX_PROFILES = 96 };
++	struct Profile
++	{
++		char name[128];
++		char display[160];
++		int  kind; // 0 preset, 1 default, 2 own profile
++	};
++	Profile m_profiles[MAX_PROFILES];
++	const char *m_profileNames[MAX_PROFILES];
++	int m_nProfiles;
++	int m_iProfileTarget;
++	CSChoice *m_profileChoice;
++	CSField  *m_newProfile;
++	CSButton *m_btnActivate;
++	CSButton *m_btnDelete;
++};
++
++CMenuOptionsDialog::~CMenuOptionsDialog()
++{
++	FOR_EACH_VEC( m_submenus, i )
++		delete m_submenus[i];
++
++	// items are only referenced by the holder
++	FOR_EACH_VEC( m_owned, i )
++		delete m_owned[i];
++}
++
++template<class T> T *CMenuOptionsDialog::Add( int page, int x, int y, int w, int h )
++{
++	T *item = new T();
++
++	item->SetRect( x, y, w, h );
++	AddItem( item );
++	m_owned.AddToTail( item );
++
++	if( page >= 0 )
++		m_pages[page].AddToTail( item );
++
++	return item;
++}
++
++CSBox *CMenuOptionsDialog::Group( int page, const char *title, int x, int y, int w, int h )
++{
++	CSBox *box = new CSBox( CSBox::GROUP );
++
++	box->szName = title;
++	box->SetRect( x, y, w, h );
++	AddItem( box );
++	m_owned.AddToTail( box );
++	m_pages[page].AddToTail( box );
++
++	return box;
++}
++
++CSLabel *CMenuOptionsDialog::Label( int page, const char *text, int x, int y, int w, int h )
++{
++	CSLabel *l = Add<CSLabel>( page, x, y, w, h );
++	l->szName = text;
++	return l;
++}
++
++CSButton *CMenuOptionsDialog::ButtonEv( int page, const char *text, int x, int y, int w, EventCallback ev )
++{
++	CSButton *b = Add<CSButton>( page, x, y, w, 32 );
++
++	b->szName = text;
++	b->onReleased = CEventCallback( ev, this );
++	return b;
++}
++
++CSButton *CMenuOptionsDialog::Button( int page, const char *text, int x, int y, int w, void (*fn)() )
++{
++	SubMenu *sm = new SubMenu;
++	sm->fn = fn;
++	m_submenus.AddToTail( sm );
++
++	CSButton *b = ButtonEv( page, text, x, y, w, OpenSubmenuCb );
++	b->onReleased.pExtra = sm;
++	return b;
++}
++
++CSCheck *CMenuOptionsDialog::Check( int page, const char *text, const char *cvar, int x, int y, int w )
++{
++	CSCheck *c = Add<CSCheck>( page, x, y, w, 30 );
++
++	c->szName = text;
++	if( cvar )
++	{
++		c->LinkCvar( cvar );
++		Track( c );
++	}
++	return c;
++}
++
++CSSlider *CMenuOptionsDialog::Slider( int page, const char *text, const char *cvar, float mn, float mx, float step,
++	CSSlider::Fmt fmt, int x, int y, int w, int labelW )
++{
++	CSSlider *s = Add<CSSlider>( page, x, y, w, 30 );
++
++	s->szName = text;
++	s->labelW = labelW;
++	s->Setup( mn, mx, step, fmt );
++	s->LinkCvar( cvar );
++	Track( s );
++	return s;
++}
++
++CSChoice *CMenuOptionsDialog::Choice( int page, const char *text, int x, int y, int w, int labelW )
++{
++	CSChoice *c = Add<CSChoice>( page, x, y, w, 30 );
++
++	c->szName = text;
++	c->labelW = labelW;
++	return c;
++}
++
++void CMenuOptionsDialog::OpenSubmenuCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	SubMenu *sm = (SubMenu *)pExtra;
++	CMenuOptionsDialog *dlg = pSelf->_Parent<CMenuOptionsDialog>();
++
++	// sub menus may change cvars behind our back, reload untouched values when we are back
++	dlg->m_bReloadOnReturn = true;
++	sm->fn();
++}
++
++void CMenuOptionsDialog::TabCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	CMenuOptionsDialog *dlg = (CMenuOptionsDialog *)pExtra;
++	dlg->SelectPage( ( (CSTab *)pSelf )->page );
++}
++
++void CMenuOptionsDialog::ActivateProfileCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuOptionsDialog *)pExtra )->ActivateProfile();
++}
++
++void CMenuOptionsDialog::AskDeleteProfileCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuOptionsDialog *)pExtra )->AskDeleteProfile();
++}
++
++void CMenuOptionsDialog::SaveProfileCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuOptionsDialog *)pExtra )->SaveProfile();
++}
++
++void CMenuOptionsDialog::UpdateCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	( (CMenuOptionsDialog *)pExtra )->CheckForUpdates();
++}
++
++void CMenuOptionsDialog::CheckForUpdates()
++{
++	msgBox.SetMessage( L( "Check the Internet for updates?" ) );
++	SET_EVENT( msgBox.onPositive, UI_OpenUpdatePage( false, true ) );
++	msgBox.Show();
++}
++
++void CMenuOptionsDialog::SelectPage( int page )
++{
++	page = bound( 0, page, (int)PAGE_COUNT - 1 );
++	m_iPage = page;
++
++	for( int p = 0; p < PAGE_COUNT; p++ )
++	{
++		m_tabs[p]->active = ( p == page );
++
++		FOR_EACH_VEC( m_pages[p], i )
++			m_pages[p][i]->SetVisibility( p == page );
++	}
++
++	// the cursor must not stay on an item that is hidden now
++	SetCursorToItem( *m_tabs[page], false );
++}
++
++void CMenuOptionsDialog::ApplyChanges()
++{
++	FOR_EACH_VEC( m_editables, i )
++	{
++		EdRef &r = m_editables[i];
++
++		if( !*r.dirty )
++			continue;
++
++		r.ed->WriteCvar();
++		*r.dirty = false;
++		r.ed->UpdateCvar( true );
++	}
++
++	EngFuncs::ClientCmd( false, "host_writeconfig\n" );
++}
++
++void CMenuOptionsDialog::AcceptCb()
++{
++	ApplyChanges();
++	Hide();
++}
++
++void CMenuOptionsDialog::CancelCb()
++{
++	Hide();
++}
++
++void CMenuOptionsDialog::ApplyCb()
++{
++	ApplyChanges();
++}
++
++void CMenuOptionsDialog::Reload()
++{
++	BaseClass::Reload();
++
++	// fresh start: nothing is modified
++	FOR_EACH_VEC( m_editables, i )
++		*m_editables[i].dirty = false;
++
++	RefreshProfiles();
++	m_bReloadOnReturn = false;
++}
++
++void CMenuOptionsDialog::Draw()
++{
++	// came back from a sub menu: take the values it may have changed
++	if( m_bReloadOnReturn && WindowStack() && WindowStack()->Current() == this )
++	{
++		FOR_EACH_VEC( m_editables, i )
++		{
++			EdRef &r = m_editables[i];
++
++			if( !*r.dirty )
++				r.ed->UpdateCvar( true );
++		}
++
++		RefreshProfiles();
++		m_bReloadOnReturn = false;
++	}
++
++	if( m_resolution )
++	{
++		static char text[96];
++		snprintf( text, sizeof( text ), "Resolución actual: %d x %d", (int)ScreenWidth, (int)ScreenHeight );
++		m_resolution->szName = text;
++	}
++
++	BaseClass::Draw();
++}
++
++/*
++=================
++Touch profiles (same files and commands as the "Touch options" menu)
++=================
++*/
++void CMenuOptionsDialog::RefreshProfiles()
++{
++	char **filenames;
++	int numFiles = 0;
++	char curbase[128];
++	int selected = -1;
++
++	if( !m_profileChoice )
++		return;
++
++	m_nProfiles = 0;
++
++	COM_FileBase( EngFuncs::GetCvarString( "touch_config_file" ), curbase, sizeof( curbase ));
++
++	filenames = EngFuncs::GetFilesList( "touch_presets/*.cfg", &numFiles, true );
++	if( filenames )
++	{
++		for( int j = 0; j < numFiles && m_nProfiles < MAX_PROFILES; j++ )
++		{
++			Profile &p = m_profiles[m_nProfiles++];
++
++			COM_FileBase( filenames[j], p.name, sizeof( p.name ));
++			snprintf( p.display, sizeof( p.display ), "Preset: %s", p.name );
++			p.kind = 0;
++		}
++	}
++
++	if( m_nProfiles < MAX_PROFILES )
++	{
++		Profile &p = m_profiles[m_nProfiles++];
++
++		Q_strncpy( p.name, "default", sizeof( p.name ));
++		Q_strncpy( p.display, "Perfil: default", sizeof( p.display ));
++		p.kind = 1;
++		if( !stricmp( curbase, "touch" ) || !stricmp( curbase, "default" ))
++			selected = m_nProfiles - 1;
++	}
++
++	numFiles = 0;
++	filenames = EngFuncs::GetFilesList( "touch_profiles/*.cfg", &numFiles, true );
++	if( filenames )
++	{
++		for( int j = 0; j < numFiles && m_nProfiles < MAX_PROFILES; j++ )
++		{
++			Profile &p = m_profiles[m_nProfiles++];
++
++			COM_FileBase( filenames[j], p.name, sizeof( p.name ));
++			snprintf( p.display, sizeof( p.display ), "Perfil: %s", p.name );
++			p.kind = 2;
++			if( !stricmp( curbase, p.name ))
++				selected = m_nProfiles - 1;
++		}
++	}
++
++	for( int i = 0; i < m_nProfiles; i++ )
++		m_profileNames[i] = m_profiles[i].display;
++
++	m_profileChoice->Setup( m_profileNames, NULL, m_nProfiles );
++	if( selected >= 0 )
++		m_profileChoice->cur = selected;
++	else if( m_profileChoice->cur >= m_nProfiles )
++		m_profileChoice->cur = 0;
++}
++
++void CMenuOptionsDialog::ActivateProfile()
++{
++	int i = m_profileChoice->cur;
++
++	if( i < 0 || i >= m_nProfiles )
++		return;
++
++	Profile &p = m_profiles[i];
++	char command[256];
++
++	if( p.kind == 0 )
++	{
++		const char *curconfig = EngFuncs::GetCvarString( "touch_config_file" );
++
++		snprintf( command, sizeof( command ), "exec \"touch_presets/%s\"\n", p.name );
++		EngFuncs::ClientCmd( 1, command );
++
++		// don't overwrite an existing profile with the preset
++		while( EngFuncs::FileExists( curconfig, true ))
++		{
++			char copystring[256];
++			char filebase[256];
++
++			COM_FileBase( curconfig, filebase, sizeof( filebase ));
++
++			if( snprintf( copystring, sizeof( copystring ), "touch_profiles/%s (new).cfg", filebase ) > (int)sizeof( copystring ) - 1 )
++				break;
++
++			EngFuncs::CvarSetString( "touch_config_file", copystring );
++			curconfig = EngFuncs::GetCvarString( "touch_config_file" );
++		}
++	}
++	else if( p.kind == 1 )
++	{
++		EngFuncs::ClientCmd( 1, "exec touch.cfg\n" );
++	}
++	else
++	{
++		snprintf( command, sizeof( command ), "exec \"touch_profiles/%s\"\n", p.name );
++		EngFuncs::ClientCmd( 1, command );
++	}
++
++	EngFuncs::ClientCmd( 1, "touch_writeconfig\n" );
++
++	if( !EngFuncs::FileExists( EngFuncs::GetCvarString( "touch_config_file" ), true ))
++		EngFuncs::CvarSetString( "touch_config_file", "touch.cfg" );
++
++	// the profile changed all touch cvars
++	FOR_EACH_VEC( m_editables, k )
++	{
++		*m_editables[k].dirty = false;
++		m_editables[k].ed->UpdateCvar( true );
++	}
++
++	RefreshProfiles();
++}
++
++void CMenuOptionsDialog::AskDeleteProfile()
++{
++	int i = m_profileChoice->cur;
++	char curbase[128];
++
++	if( i < 0 || i >= m_nProfiles || m_profiles[i].kind != 2 )
++		return;
++
++	COM_FileBase( EngFuncs::GetCvarString( "touch_config_file" ), curbase, sizeof( curbase ));
++	if( !stricmp( curbase, m_profiles[i].name ))
++		return; // can't delete the active profile
++
++	m_iProfileTarget = i;
++	msgBox.SetMessage( L( "Delete selected profile?" ));
++	msgBox.onPositive = VoidCb( &CMenuOptionsDialog::DeleteProfileCb );
++	msgBox.Show();
++}
++
++void CMenuOptionsDialog::DeleteProfileCb()
++{
++	char command[256];
++
++	if( m_iProfileTarget < 0 || m_iProfileTarget >= m_nProfiles || m_profiles[m_iProfileTarget].kind != 2 )
++		return;
++
++	snprintf( command, sizeof( command ), "touch_deleteprofile \"%s\"\n", m_profiles[m_iProfileTarget].name );
++	EngFuncs::ClientCmd( true, command );
++
++	m_iProfileTarget = -1;
++	RefreshProfiles();
++}
++
++void CMenuOptionsDialog::SaveProfile()
++{
++	if( m_newProfile->GetBuffer()[0] )
++	{
++		char name[512];
++
++		EngFuncs::CvarSetStringF( "touch_config_file", "touch_profiles/%s.cfg", m_newProfile->GetBuffer() );
++
++		Com_EscapeCommand( name, m_newProfile->GetBuffer(), sizeof( name ));
++		EngFuncs::ClientCmdF( 1, "touch_exportconfig \"touch_profiles/%s.cfg\"\n", name );
++
++		m_newProfile->Clear();
++		m_newProfile->bDirty = false;
++	}
++
++	RefreshProfiles();
++}
++
++/*
++=================
++Layout
++=================
++*/
++
++// virtual 1024x768 coordinates
++#define WIN_X   92
++#define WIN_Y   70
++#define WIN_W   840
++#define WIN_H   628
++#define PANE_X  ( WIN_X + 14 )
++#define PANE_Y  ( WIN_Y + 76 )
++#define PANE_W  ( WIN_W - 28 )
++#define PANE_H  490
++
++static const char *const g_sizeNames[] = { "Automático", "Pequeña", "Mediana", "Grande" };
++static const char *const g_sizeVals[]  = { "auto", "small", "medium", "large" };
++static const char *const g_colorNames[] = { "Verde", "Rojo", "Azul", "Amarillo", "Celeste" };
++static const char *const g_colorVals[]  = { "50 250 50", "250 50 50", "50 50 250", "250 250 50", "50 250 250" };
++
++void CMenuOptionsDialog::_Init()
++{
++	static const struct { const char *name; int w; } tabs[PAGE_COUNT] =
++	{
++		{ "Multijugador", 150 }, { "Teclado", 100 }, { "Ratón", 90 }, { "Audio", 90 },
++		{ "Vídeo", 90 }, { "Voces", 90 }, { "Táctil", 90 }, { "Misc", 80 }
++	};
++
++	m_pane = NULL;
++	m_resolution = NULL;
++	m_profileChoice = NULL;
++	m_newProfile = NULL;
++	m_btnActivate = NULL;
++	m_btnDelete = NULL;
++	memset( m_tabs, 0, sizeof( m_tabs ));
++
++	msgBox.Link( this );
++
++	// ---- window chrome
++	CSBox *dim = new CSBox( CSBox::DIM );
++	dim->SetRect( 0, 0, 1024, 768 );
++	AddItem( dim );
++	m_owned.AddToTail( dim );
++
++	CSBox *win = new CSBox( CSBox::WINDOW );
++	win->SetRect( WIN_X, WIN_Y, WIN_W, WIN_H );
++	AddItem( win );
++	m_owned.AddToTail( win );
++
++	CSLabel *title = Label( -1, "Opciones", WIN_X, WIN_Y + 10, WIN_W, 28 );
++	title->align = QM_CENTER;
++
++	m_pane = new CSBox( CSBox::PANE );
++	m_pane->SetRect( PANE_X, PANE_Y, PANE_W, PANE_H );
++	AddItem( m_pane );
++	m_owned.AddToTail( m_pane );
++
++	// ---- tabs
++	int tx = PANE_X;
++	for( int p = 0; p < PAGE_COUNT; p++ )
++	{
++		CSTab *tab = Add<CSTab>( -1, tx, WIN_Y + 44, tabs[p].w, 32 );
++
++		tab->szName = tabs[p].name;
++		tab->page = p;
++		tab->onPressed = CEventCallback( TabCb, this );
++		m_tabs[p] = tab;
++		tx += tabs[p].w;
++	}
++
++	// ---- bottom buttons
++	{
++		const int by = WIN_Y + WIN_H - 52;
++		CSButton *ok = Add<CSButton>( -1, WIN_X + WIN_W - 14 - 3 * 120 - 2 * 10, by, 120, 32 );
++		CSButton *cancel = Add<CSButton>( -1, WIN_X + WIN_W - 14 - 2 * 120 - 10, by, 120, 32 );
++		CSButton *apply = Add<CSButton>( -1, WIN_X + WIN_W - 14 - 120, by, 120, 32 );
++
++		ok->szName = "Aceptar";
++		ok->onReleased = VoidCb( &CMenuOptionsDialog::AcceptCb );
++		cancel->szName = "Cancelar";
++		cancel->onReleased = VoidCb( &CMenuOptionsDialog::CancelCb );
++		apply->szName = "Aplicar";
++		apply->onReleased = VoidCb( &CMenuOptionsDialog::ApplyCb );
++	}
++
++	const int L0 = PANE_X + 16;          // left column of the pane
++	const int W0 = PANE_W - 32;          // full width inside the pane
++	const int Y0 = PANE_Y + 14;
++	const int HALF = ( W0 - 16 ) / 2;
++	const int R0 = L0 + HALF + 16;       // right column
++
++	// =====================================================================
++	// Multijugador
++	// =====================================================================
++	{
++		const int P = PAGE_MULTIPLAYER;
++
++		Group( P, "Jugador", L0, Y0, W0, 138 );
++		Label( P, "Nombre", L0 + 20, Y0 + 30, 150 );
++		CSField *name = Add<CSField>( P, L0 + 180, Y0 + 30, 360, 32 );
++		name->iMaxLength = 32;
++		name->LinkCvar( "name" );
++		Track( name );
++		Button( P, "Modelo, colores y logo...", L0 + 20, Y0 + 80, 320, UI_PlayerSetup_Menu );
++
++		const int GY = Y0 + 150;
++
++		Group( P, "Mira", L0, GY, HALF, 202 );
++		CSChoice *size = Choice( P, "Tamaño", L0 + 20, GY + 34, HALF - 40, 110 );
++		size->Setup( g_sizeNames, g_sizeVals, 4 );
++		size->LinkCvar( "cl_crosshair_size", CMenuEditable::CVAR_STRING );
++		Track( size );
++		CSChoice *color = Choice( P, "Color", L0 + 20, GY + 76, HALF - 40, 110 );
++		color->Setup( g_colorNames, g_colorVals, 5 );
++		color->LinkCvar( "cl_crosshair_color", CMenuEditable::CVAR_STRING );
++		Track( color );
++		Check( P, "Translúcida", "cl_crosshair_translucent", L0 + 20, GY + 120, HALF - 40 );
++		Button( P, "Mira avanzada...", L0 + 20, GY + 156, 260, UI_Crosshair_Menu );
++
++		Group( P, "Descargas", R0, GY, HALF, 202 );
++		Check( P, "Permitir descargas del servidor", "cl_allowdownload", R0 + 20, GY + 34, HALF - 40 );
++		Check( P, "Permitir descargas durante la partida", "cl_download_ingame", R0 + 20, GY + 76, HALF - 40 );
++		Check( P, "Permitir enviar mi logo (spray)", "cl_allowupload", R0 + 20, GY + 118, HALF - 40 );
++	}
++
++	// =====================================================================
++	// Teclado
++	// =====================================================================
++	{
++		const int P = PAGE_KEYBOARD;
++
++		Group( P, "Asignación de teclas", L0, Y0, W0, 100 );
++		Button( P, "Configurar teclas...", L0 + 20, Y0 + 34, 320, UI_Controls_Menu );
++		Label( P, "Cambia las teclas de movimiento, armas, voz y chat.", L0 + 360, Y0 + 34, W0 - 380 );
++
++		Group( P, "Opciones", L0, Y0 + 116, W0, 250 );
++		Check( P, "Mostrar mira del arma", "crosshair", L0 + 20, Y0 + 150, 400 );
++		Check( P, "Apuntado automático (si el servidor lo permite)", "sv_aim", L0 + 20, Y0 + 192, 600 );
++		Check( P, "Mirada con retorno (lookspring)", "lookspring", L0 + 20, Y0 + 234, 600 );
++		Check( P, "Desplazamiento lateral con la mirada (lookstrafe)", "lookstrafe", L0 + 20, Y0 + 276, 640 );
++		Button( P, "Opciones avanzadas de control...", L0 + 20, Y0 + 320, 360, UI_AdvControls_Menu );
++	}
++
++	// =====================================================================
++	// Ratón
++	// =====================================================================
++	{
++		const int P = PAGE_MOUSE;
++
++		Group( P, "Ratón", L0, Y0, W0, 300 );
++		Slider( P, "Sensibilidad", "sensitivity", 0.1f, 20.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 36, W0 - 40, 250 );
++
++		CSCheck *inv = Add<CSCheck>( P, L0 + 20, Y0 + 90, 400, 30 );
++		inv->szName = "Invertir ratón";
++		inv->onCvarGet = InvertMouseGet;
++		inv->onCvarWrite = InvertMouseWrite;
++		inv->LinkCvar( "m_pitch" );
++		Track( inv );
++
++		Check( P, "Filtro de ratón", "look_filter", L0 + 20, Y0 + 132, 400 );
++		Check( P, "Entrada directa (raw input)", "m_rawinput", L0 + 20, Y0 + 174, 500 );
++		Check( P, "Ignorar el ratón (necesario en algunos servidores)", "m_ignore", L0 + 20, Y0 + 216, 640 );
++	}
++
++	// =====================================================================
++	// Audio
++	// =====================================================================
++	{
++		const int P = PAGE_AUDIO;
++
++		Group( P, "Volumen", L0, Y0, W0, 190 );
++		Slider( P, "Volumen de efectos", "volume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 36, W0 - 40, 250 );
++		Slider( P, "Volumen de música (MP3)", "MP3Volume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
++		Slider( P, "Volumen del traje HEV", "suitvolume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
++
++		Group( P, "Efectos", L0, Y0 + 206, W0, 170 );
++		Check( P, "Desactivar efectos DSP (eco de las salas)", "room_off", L0 + 20, Y0 + 240, 640 );
++		Check( P, "Usar efectos DSP alfa", "dsp_coeff_table", L0 + 20, Y0 + 282, 500 );
++		Check( P, "Silenciar el juego al perder el foco", "snd_mute_losefocus", L0 + 20, Y0 + 324, 600 );
++	}
++
++	// =====================================================================
++	// Vídeo
++	// =====================================================================
++	{
++		const int P = PAGE_VIDEO;
++
++		Group( P, "Pantalla", L0, Y0, W0, 138 );
++		m_resolution = Label( P, "", L0 + 20, Y0 + 32, W0 - 40 );
++		Button( P, "Resolución y modo de vídeo...", L0 + 20, Y0 + 84, 340, UI_VidModes_Menu );
++		Button( P, "Opciones avanzadas de vídeo...", L0 + 380, Y0 + 84, 340, UI_VidOptions_Menu );
++
++		Group( P, "Imagen", L0, Y0 + 154, W0, 222 );
++		Slider( P, "Gamma", "gamma", 1.8f, 3.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 190, W0 - 40, 250 );
++		Slider( P, "Brillo", "brightness", 0.0f, 3.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 234, W0 - 40, 250 );
++		Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, Y0 + 284, 520 );
++		Check( P, "Texturas de detalle", "r_detailtextures", L0 + 20, Y0 + 326, 520 );
++	}
++
++	// =====================================================================
++	// Voces
++	// =====================================================================
++	{
++		const int P = PAGE_VOICE;
++
++		Group( P, "Voz", L0, Y0, W0, 214 );
++		Check( P, "Activar voz en este servidor", "voice_modenable", L0 + 20, Y0 + 34, 520 );
++		Slider( P, "Volumen de transmisión", "voice_transmit_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
++		Slider( P, "Volumen de recepción", "voice_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
++		Label( P, "Usa la tecla asignada a «Usar el micrófono» (Teclado > Configurar teclas).", L0 + 20, Y0 + 170, W0 - 40 );
++
++		Group( P, "Nota", L0, Y0 + 230, W0, 120 );
++		Label( P, "El motor usa el códec Opus. Los servidores que envíen voz con el códec", L0 + 20, Y0 + 262, W0 - 40, 26 )->col = CS_DIM;
++		Label( P, "SILK de Steam necesitan ReVoice para que se escuche.", L0 + 20, Y0 + 290, W0 - 40, 26 )->col = CS_DIM;
++	}
++
++	// =====================================================================
++	// Táctil (Xash3D)
++	// =====================================================================
++	{
++		const int P = PAGE_TOUCH;
++		const int GH = 200;
++
++		Group( P, "Controles táctiles", L0, Y0, HALF, GH );
++		Check( P, "Activar controles táctiles", "touch_enable", L0 + 16, Y0 + 30, HALF - 32 );
++		Slider( P, "Mirar X", "touch_yaw", 50, 500, 5, CSSlider::FMT_INT, L0 + 16, Y0 + 70, HALF - 32, 120 );
++		Slider( P, "Mirar Y", "touch_pitch", 50, 500, 5, CSSlider::FMT_INT, L0 + 16, Y0 + 106, HALF - 32, 120 );
++		Check( P, "Evitar la muesca de la pantalla", "touch_safearea", L0 + 16, Y0 + 144, HALF - 32 );
++
++		Group( P, "Editor", R0, Y0, HALF, GH );
++		Button( P, "Editor de botones táctiles...", R0 + 16, Y0 + 30, HALF - 32, UI_TouchButtons_Menu );
++		Button( P, "Sensibilidad y ajustes...", R0 + 16, Y0 + 74, HALF - 32, UI_TouchOptions_Menu );
++		Button( P, "Giroscopio...", R0 + 16, Y0 + 118, ( HALF - 40 ) / 2, UI_MobileGyro_Menu );
++		Button( P, "Mando...", R0 + 24 + ( HALF - 40 ) / 2, Y0 + 118, ( HALF - 40 ) / 2, UI_GamePad_Menu );
++		Button( P, "Dispositivos de entrada...", R0 + 16, Y0 + 158, HALF - 32, UI_InputDevices_Menu );
++
++		const int PY = Y0 + GH + 12;
++
++		Group( P, "Perfiles táctiles", L0, PY, W0, 250 );
++		m_profileChoice = Choice( P, "Perfil", L0 + 16, PY + 34, W0 - 32, 140 );
++		m_btnActivate = ButtonEv( P, "Activar perfil", L0 + 16, PY + 82, 200, ActivateProfileCb );
++		m_btnDelete = ButtonEv( P, "Eliminar", L0 + 232, PY + 82, 160, AskDeleteProfileCb );
++
++		Label( P, "Guardar la configuración actual como nuevo perfil:", L0 + 16, PY + 134, W0 - 32 );
++		m_newProfile = Add<CSField>( P, L0 + 16, PY + 172, 420, 32 );
++		m_newProfile->iMaxLength = 48;
++		ButtonEv( P, "Guardar perfil", L0 + 452, PY + 172, 200, SaveProfileCb );
++	}
++
++	// =====================================================================
++	// Misc
++	// =====================================================================
++	{
++		const int P = PAGE_MISC;
++
++		Group( P, "Rendimiento y red", L0, Y0, W0, 236 );
++		Slider( P, "Límite de FPS (fps_max)", "fps_max", 20, 500, 10, CSSlider::FMT_INT, L0 + 20, Y0 + 36, W0 - 40, 300 );
++		Slider( P, "Velocidad de red (rate)", "rate", 2500, 100000, 500, CSSlider::FMT_INT, L0 + 20, Y0 + 84, W0 - 40, 300 );
++		Slider( P, "Actualizaciones por segundo (cl_updaterate)", "cl_updaterate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 132, W0 - 40, 300 );
++		Slider( P, "Comandos por segundo (cl_cmdrate)", "cl_cmdrate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 180, W0 - 40, 300 );
++
++		Group( P, "Xash3D", L0, Y0 + 252, W0, 124 );
++		ButtonEv( P, "Buscar actualizaciones...", L0 + 20, Y0 + 288, 300, UpdateCb );
++		Button( P, "Opciones de red avanzadas...", L0 + 340, Y0 + 288, 340, UI_GameOptions_Menu );
++	}
++
++	// every control is created and linked, show the first page
++	SelectPage( PAGE_MULTIPLAYER );
++}
++
++void CMenuOptionsDialog::_VidInit()
++{
++	// the pane and the tabs are placed in virtual coordinates, nothing to recalculate by hand
++	SelectPage( m_iPage );
++}
++
++ADD_MENU( menu_options, CMenuOptionsDialog, UI_Options_Menu );
 diff --git a/menus/PlayerSetup.cpp b/menus/PlayerSetup.cpp
 index edcbe50..616065d 100644
 --- a/menus/PlayerSetup.cpp
