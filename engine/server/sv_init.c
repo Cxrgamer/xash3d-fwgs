@@ -747,18 +747,39 @@ qboolean SV_InitGame( qboolean silent )
 
 	COM_GetCommonLibraryPath( LIBRARY_SERVER, dllpath, sizeof( dllpath ));
 
-	if( !SV_LoadProgs( dllpath ))
+	if( SV_LoadProgs( dllpath ))
 	{
+		// client frames will be allocated in SV_ClientConnect
+		return true;
+	}
+
+	// the AMX Mod X chain (metamod) failed to load. Fall back to the
+	// original server library for this session so the game still runs
+	// (without scripting) instead of aborting the map start with an error.
+	{
+		const char *tried = getenv( "XASH3D_AMXX_TRIED" );
+
+		if( tried && tried[0] != '\0' )
+		{
+			string fallback;
+
+			setenv( "XASH3D_DISABLE_AMXX", "1", 1 );
+			COM_GetCommonLibraryPath( LIBRARY_SERVER, fallback, sizeof( fallback ));
+
+			Con_Printf( S_WARN "SV_InitGame: AMX Mod X chain failed (%s), falling back to %s\n",
+				COM_GetLibraryError(), fallback );
+
+			if( SV_LoadProgs( fallback ))
+				return true;
+		}
+	}
+
 		if( !silent )
 			Sys_Warn( "can't initialize %s: %s\n", dllpath, COM_GetLibraryError( ));
 		else
 			Con_Printf( S_ERROR "can't initialize %s: %s\n", dllpath, COM_GetLibraryError( ));
 		return false; // failed to loading server.dll
 	}
-
-	// client frames will be allocated in SV_ClientConnect
-	return true;
-}
 
 /*
 ==============

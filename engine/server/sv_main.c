@@ -875,6 +875,10 @@ void SV_Init( void )
 	Cvar_Get( "sv_precache_meshes", "1", FCVAR_ARCHIVE, "cache SOLID_CUSTOM meshes before level loading" );	// Paranoia 2 cvar
 	Cvar_Get( "servercfgfile", "server.cfg", 0, "name of dedicated server configuration file" );
 	Cvar_Get( "lservercfgfile", "listenserver.cfg", 0, "name of listen server configuration file" );
+	// opt-in full gamedll connect chain for fake
+	// clients (ClientConnect + ClientPutInServer) so bots created through
+	// pfnCreateFakeClient become real ingame players for metamod/AMXX
+	Cvar_Get( "sv_fakeclient_connect", "0", 0, "run the full game DLL connect chain for fake clients" );
 
 	Cvar_RegisterVariable( &sv_zmax );
 	Cvar_RegisterVariable( &sv_wateramp );

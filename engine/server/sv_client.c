@@ -32,6 +32,7 @@ static int	g_userid = 1;
 
 static void SV_UserinfoChanged( sv_client_t *cl );
 static void SV_ExecuteClientCommand( sv_client_t *cl, const char *s );
+static void SV_PutClientInServer( sv_client_t *cl ); // SV_FakeConnect opt-in connect chain
 
 /*
 =================
@@ -604,6 +605,36 @@ edict_t *GAME_EXPORT SV_FakeConnect( const char *netname )
 	cl->connection_started = host.realtime;
 
 	SV_MaybeNotifyPlayerCountChange( cl, "local" );
+
+	// optionally run the FULL game DLL connect chain
+	// (ClientConnect -> ClientPutInServer) for fake clients, exactly like the
+	// engine does for a real client. Without this the game DLL never creates
+	// the CBasePlayer private data for the fake client and metamod/AMX Mod X
+	// never see the player as ingame, so any bot created through
+	// pfnCreateFakeClient had to drive the gamedll manually (YaPB does).
+	// Opt-in through sv_fakeclient_connect to keep the classic behaviour
+	// (module-driven connect) untouched.
+	qboolean fullchain = !COM_StringEmptyOrNULL( getenv( "XASH3D_FAKECLIENT_CONNECT" ));
+	Con_Printf( S_WARN "SV_FakeConnect: full chain=%d\n", fullchain );
+
+	if( fullchain )
+	{
+		char reject[128];
+		Q_strncpy( reject, "", sizeof( reject ));
+
+		if( svgame.dllFuncs.pfnClientConnect )
+			svgame.dllFuncs.pfnClientConnect( cl->edict, netname, "127.0.0.1", reject );
+
+		if( COM_StringEmpty( reject ))
+		{
+			SV_PutClientInServer( cl );
+			cl->state = cs_spawned;
+		}
+		else
+		{
+			Con_Printf( S_WARN "SV_FakeConnect: game DLL rejected %s: %s\n", netname, reject );
+		}
+	}
 
 	return cl->edict;
 }

@@ -201,13 +201,22 @@ static void FS_InitGameInfo( gameinfo_t *GameInfo, const char *gamedir, qboolean
 	}
 	else
 	{
+		const char *dll_basename = "hl";
+
+		// v14: pick the expected server library name for the games this
+		// port ships, so a gameinfo.txt without any gamedll keys (or
+		// with keys dropped by the metamod guard in
+		// FS_ParseGenericGameInfo) still resolves to the bundled lib
+		if( !Q_stricmp( gamedir, "cstrike" ))
+			dll_basename = "cs";
+
 		Q_strncpy( GameInfo->basedir, fs_basedir, sizeof( GameInfo->basedir ));
 		Q_strncpy( GameInfo->title, gamedir, sizeof( GameInfo->title ));
 		Q_strncpy( GameInfo->startmap, "c0a0", sizeof( GameInfo->startmap ));
 		Q_strncpy( GameInfo->dll_path, "cl_dlls", sizeof( GameInfo->dll_path ));
-		Q_strncpy( GameInfo->game_dll, "dlls/hl.dll", sizeof( GameInfo->game_dll ));
-		Q_strncpy( GameInfo->game_dll_linux, "dlls/hl.so", sizeof( GameInfo->game_dll_linux ));
-		Q_strncpy( GameInfo->game_dll_osx, "dlls/hl.dylib", sizeof( GameInfo->game_dll_osx ));
+		Q_snprintf( GameInfo->game_dll, sizeof( GameInfo->game_dll ), "dlls/%s.dll", dll_basename );
+		Q_snprintf( GameInfo->game_dll_linux, sizeof( GameInfo->game_dll_linux ), "dlls/%s.so", dll_basename );
+		Q_snprintf( GameInfo->game_dll_osx, sizeof( GameInfo->game_dll_osx ), "dlls/%s.dylib", dll_basename );
 	}
 
 	GameInfo->max_edicts     = DEFAULT_MAX_EDICTS; // default value if not specified
@@ -266,18 +275,43 @@ static void FS_ParseGenericGameInfo( gameinfo_t *GameInfo, const char *buf, cons
 		{
 			pfile = COM_ParseFile( pfile, GameInfo->game_dll, sizeof( GameInfo->game_dll ));
 			COM_FixSlashes( GameInfo->game_dll );
+
+			// v14: metamod must never be the gamedll. The engine loads
+			// metamod itself through COM_AMXX_Setup, so entries left by
+			// the old manual install instructions would make metamod
+			// chain into itself (stack overflow) or lose the entity API.
+			if( Q_stristr( GameInfo->game_dll, "metamod" ))
+			{
+				Con_Printf( S_WARN "%s: ignoring metamod entry in gamedll (%s)\n", __func__, GameInfo->game_dll );
+				GameInfo->game_dll[0] = 0;
+			}
 		}
 		// valid for both
 		else if( !Q_stricmp( token, "gamedll_linux" ))
 		{
 			pfile = COM_ParseFile( pfile, GameInfo->game_dll_linux, sizeof( GameInfo->game_dll_linux ));
-			found_linux = true;
+
+			// v14: same guard as above -- the old AMX Mod X install
+			// instructions pointed gamedll_linux at metamod
+			if( Q_stristr( GameInfo->game_dll_linux, "metamod" ))
+			{
+				Con_Printf( S_WARN "%s: ignoring metamod entry in gamedll_linux (%s)\n", __func__, GameInfo->game_dll_linux );
+				GameInfo->game_dll_linux[0] = 0;
+			}
+			else found_linux = true;
 		}
 		// valid for both
 		else if( !Q_stricmp( token, "gamedll_osx" ))
 		{
 			pfile = COM_ParseFile( pfile, GameInfo->game_dll_osx, sizeof( GameInfo->game_dll_osx ));
-			found_osx = true;
+
+			// v14: same guard as above
+			if( Q_stristr( GameInfo->game_dll_osx, "metamod" ))
+			{
+				Con_Printf( S_WARN "%s: ignoring metamod entry in gamedll_osx (%s)\n", __func__, GameInfo->game_dll_osx );
+				GameInfo->game_dll_osx[0] = 0;
+			}
+			else found_osx = true;
 		}
 		// valid for both
 		else if( !Q_stricmp( token, "icon" ))
@@ -484,11 +518,17 @@ static void FS_ParseGenericGameInfo( gameinfo_t *GameInfo, const char *buf, cons
 
 		COM_StripExtension( gamedll );
 
+		// v14: both entries could have been dropped by the metamod
+		// guard above; keep the per-game defaults from FS_InitGameInfo
+		// instead of producing a meaningless ".so" name
+		if( !COM_StringEmpty( gamedll ))
+		{
 		if( !found_linux )
 			Q_snprintf( GameInfo->game_dll_linux, sizeof( GameInfo->game_dll_linux ), "%s.so", gamedll );
 
 		if( !found_osx )
 			Q_snprintf( GameInfo->game_dll_osx, sizeof( GameInfo->game_dll_osx ), "%s.dylib", gamedll );
+	}
 	}
 
 	// make sure what gamedir is really exist

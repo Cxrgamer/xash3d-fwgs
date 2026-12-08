@@ -23,8 +23,31 @@ GNU General Public License for more details.
 void *ANDROID_LoadLibrary( const char *path )
 {
 	const char *name = COM_FileWithoutPath( path );
+	void *handle;
 
 	Con_Reportf( "%s: loading \"%s\" (name: \"%s\")\n", __func__, path, name );
+
+	// try the path verbatim first. Callers may hand us an absolute
+	// path outside every search rule below (e.g. the app-private amxx dir
+	// that COM_AMXX_Setup populates). Without this, the final dlopen( name )
+	// only searches LD_LIBRARY_PATH and misleadingly reports
+	// "library <basename> not found" even though the file exists and is
+	// loadable (dlopen from app-private data is allowed by AOSP sepolicy;
+	// only execve() is restricted on targetSdk >= 29).
+	handle = dlopen( path, RTLD_NOW );
+
+	if( handle )
+	{
+		Con_Reportf( "%s: loaded from verbatim path\n", __func__ );
+		return handle;
+	}
+
+	{
+		const char *err = dlerror();
+
+		Con_Reportf( "%s: verbatim path failed: %s\n", __func__, err ? err : "unknown error" );
+		COM_PushLibraryError( err ? err : "unknown dlopen error" );
+	}
 
 	// TODO: remove this once distributing games from APKs will be deprecated
 	const char *gamelibdir = getenv( "XASH3D_GAMELIBDIR" );
@@ -35,15 +58,19 @@ void *ANDROID_LoadLibrary( const char *path )
 
 		Con_Reportf( "%s: trying APK path \"%s\"\n", __func__, fullpath );
 
-		void *handle = dlopen( fullpath, RTLD_NOW );
+		handle = dlopen( fullpath, RTLD_NOW );
 		if( handle )
 		{
 			Con_Reportf( "%s: loaded from APK path\n", __func__ );
 			return handle;
 		}
 
-		Con_Reportf( "%s: APK path failed: %s\n", __func__, dlerror() );
-		COM_PushLibraryError( dlerror() );
+		{
+			const char *err = dlerror();
+
+			Con_Reportf( "%s: APK path failed: %s\n", __func__, err ? err : "unknown error" );
+			COM_PushLibraryError( err ? err : "unknown dlopen error" );
+		}
 	}
 
 	// try VFS
@@ -57,14 +84,18 @@ void *ANDROID_LoadLibrary( const char *path )
 			Q_strncpy( libpath, hInst->fullPath, sizeof( libpath ));
 			Mem_Free( hInst );
 
-			void *handle = dlopen( libpath, RTLD_NOW );
+			handle = dlopen( libpath, RTLD_NOW );
 			if( handle )
 			{
 				Con_Reportf( "%s: loaded from VFS path\n", __func__ );
 				return handle;
 			}
-			Con_Reportf( "%s: VFS dlopen failed: %s\n", __func__, dlerror() );
-			COM_PushLibraryError( dlerror() );
+			{
+				const char *err = dlerror();
+
+				Con_Reportf( "%s: VFS dlopen failed: %s\n", __func__, err ? err : "unknown error" );
+				COM_PushLibraryError( err ? err : "unknown dlopen error" );
+			}
 		}
 		else
 		{
@@ -76,15 +107,19 @@ void *ANDROID_LoadLibrary( const char *path )
 
 	// find in system search path (APK's LD_LIBRARY_PATH)
 	Con_Reportf( "%s: trying LD_LIBRARY_PATH for \"%s\"\n", __func__, name );
-	void *handle = dlopen( name, RTLD_NOW );
+	handle = dlopen( name, RTLD_NOW );
 	if( handle )
 	{
 		Con_Reportf( "%s: loaded from LD_LIBRARY_PATH\n", __func__ );
 		return handle;
 	}
 
-	Con_Reportf( "%s: all paths failed for \"%s\"\n", __func__, path );
-	COM_PushLibraryError( dlerror() );
+	{
+		const char *err = dlerror();
+
+		Con_Reportf( "%s: all paths failed for \"%s\": %s\n", __func__, path, err ? err : "unknown error" );
+		COM_PushLibraryError( err ? err : "unknown dlopen error" );
+	}
 
 	return NULL;
 }
