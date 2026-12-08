@@ -214,9 +214,9 @@ static void COM_GenerateServerLibraryPath( const char *alt_dllname, char *out, s
 	addon library is first copied into the application private directory,
 	then loaded from there. The private layout mirrors addons/:
 
-	  <privdir>/addons/metamod/dlls/*.so
-	  <privdir>/addons/amxmodx/dlls/*.so
-	  <privdir>/addons/amxmodx/modules/*.so
+	  <privdir>/addons/metamod/dlls/<name>.so
+	  <privdir>/addons/amxmodx/dlls/<name>.so
+	  <privdir>/addons/amxmodx/modules/<name>.so
 
 	Path configuration is passed to Metamod and AMX Mod X via environment:
 
@@ -580,7 +580,6 @@ void COM_GetCommonLibraryPath( ECommonLibraryType eLibType, char *out, size_t si
 #endif
 		break;
 	default:
-		ASSERT( 0 );
 		out[0] = 0;
 		break;
 	}
@@ -722,7 +721,6 @@ char **COM_ConvertToLocalPlatform( EFunctionMangleType to, const char *from, siz
 		postfix[2] = "EP11CBaseEntityS1_8USE_TYPEf";
 		break;
 	default:
-		ASSERT( 0 );
 		return NULL;
 	}
 
