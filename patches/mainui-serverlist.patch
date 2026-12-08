@@ -158,10 +158,10 @@ index db3ec6c..80c10b2 100644
  		break;
 diff --git a/controls/CS16Style.h b/controls/CS16Style.h
 new file mode 100644
-index 0000000..dad2d2e
+index 0000000..3bb0bf5
 --- /dev/null
 +++ b/controls/CS16Style.h
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,500 @@
 +/*
 +CS16Style.h -- flat widgets in the style of the Counter-Strike 1.6 (GoldSrc VGUI) windows
 +Copyright (C) 2026
@@ -418,7 +418,7 @@ index 0000000..dad2d2e
 +class CSValueSlider : public CMenuBaseItem
 +{
 +public:
-+	CSValueSlider() : labelW( 70 ), m_flMin( 0 ), m_flMax( 255 ), m_flStep( 1 ), m_flCur( 0 ), m_bDrag( false ),
++	CSValueSlider() : labelW( 70 ), decimals( 0 ), m_flMin( 0 ), m_flMax( 255 ), m_flStep( 1 ), m_flCur( 0 ), m_bDrag( false ),
 +		m_scTrackX( 0 ), m_scTrackW( 0 ), m_scThumbW( 0 ), m_scLabelW( 0 ), m_scValueW( 0 )
 +	{
 +		SetCharSize( QM_DEFAULTFONT );
@@ -535,12 +535,16 @@ index 0000000..dad2d2e
 +		Bevel( tx, hy, m_scThumbW, hh, IsFocused() ? 0xFF5E6C54 : CS_BG, true );
 +		UI_FillRect( tx + m_scThumbW / 2, hy + t * 3, t, hh - t * 6, CS_LO );
 +
-+		snprintf( value, sizeof( value ), "%d", (int)floorf( m_flCur + 0.5f ));
++		if( decimals > 0 )
++			snprintf( value, sizeof( value ), "%.1f", m_flCur );
++		else
++			snprintf( value, sizeof( value ), "%d", (int)floorf( m_flCur + 0.5f ));
 +		int vx = m_scTrackX + m_scTrackW + 8 * uiStatic.scaleX;
 +		DrawText( font, vx, m_scPos.y, m_scPos.x + m_scSize.w - vx, m_scSize.h, value, IsFocused() ? CS_YEL : CS_TEXT, m_scChSize, QM_LEFT );
 +	}
 +
 +	int labelW; // virtual units
++	int decimals; // 0 or 1
 +private:
 +	float m_flMin, m_flMax, m_flStep, m_flCur;
 +	bool  m_bDrag;
@@ -573,7 +577,14 @@ index 0000000..dad2d2e
 +		uiInputFgColor = CS_HI;
 +		uiColorHelp = CS_TEXT;
 +
++		// the label is drawn here: the one of the field is too near and runs over the previous item
++		const char *label = szName;
++		szName = "";
 +		BaseClass::Draw();
++		szName = label;
++
++		if( label && label[0] )
++			DrawText( font, m_scPos.x, m_scPos.y - m_scChSize * 1.6f, m_scSize.w + 200 * uiStatic.scaleX, m_scChSize * 1.4f, label, CS_TEXT, m_scChSize, QM_LEFT );
 +
 +		uiInputBgColor = bg;
 +		uiInputFgColor = fg;
@@ -4961,7 +4972,7 @@ index 6e0a981..b0ff255 100644
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
-index 00deec5..2911f75 100644
+index 00deec5..d4d6d86 100644
 --- a/menus/CreateGame.cpp
 +++ b/menus/CreateGame.cpp
 @@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5104,7 +5115,7 @@ index 00deec5..2911f75 100644
 -	maxClients.SetRect( 350, 360, 205, 32 );
 -	password.SetRect( 350, 460, 205, 32 );
 +	// fields with their label above
-+	const int labelH = (int)( font * 1.5f );
++	const int labelH = (int)( font * 1.7f );
 +	int y = py + labelH;
 +	hostName.SetCharSize( font );
 +	hostName.SetRect( px, y, lw, fh );
@@ -5782,6 +5793,290 @@ index 0000000..0aebc3b
 +
 +ADD_MENU( menu_crosshair, CMenuCrosshair, UI_Crosshair_Menu );
 \ No newline at end of file
+diff --git a/menus/Gyro.cpp b/menus/Gyro.cpp
+index 1ed8bbd..ef17ba2 100644
+--- a/menus/Gyro.cpp
++++ b/menus/Gyro.cpp
+@@ -22,12 +22,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "Framework.h"
+ #include "Bitmap.h"
+ #include "PicButton.h"
+-#include "Slider.h"
+ #include "CheckBox.h"
+ #include "Action.h"
++#include "CS16Style.h"
+ 
+-#define ART_BANNER			"gfx/shell/head_gyro"
+-
++// small window in the style of the CS 1.6 dialogs
+ class CMenuGyro : public CMenuFramework
+ {
+ public:
+@@ -43,12 +42,14 @@ private:
+ 
+ 	bool m_bGamepadMode;
+ 
+-	CMenuCheckBox enable;
+-	CMenuSlider pitch, yaw, roll;
+-	CMenuCheckBox invPitch, invYaw, invRoll;
+-	CMenuSlider dPitch, dYaw, dRoll;
+-	CMenuAction sensitivity_label;
+-	CMenuAction deadzone_label;
++	cs16::CSWindow frame;
++	cs16::CSButton csDone, csCancel;
++	cs16::CSLabel sensitivity_label, deadzone_label;
++
++	cs16::CSCheckBox enable;
++	cs16::CSValueSlider pitch, yaw, roll;
++	cs16::CSCheckBox invPitch, invYaw, invRoll;
++	cs16::CSValueSlider dPitch, dYaw, dRoll;
+ };
+ 
+ /*
+@@ -62,31 +63,35 @@ void CMenuGyro::GetConfig( void )
+ 
+ 	if( m_bGamepadMode )
+ 	{
+-		enable.SetNameAndStatus( L( "Enable Gamepad Gyroscope" ), L( "Use gamepad motion sensors for aiming" ) );
++		enable.szName = "Activar giroscopio del mando";
+ 		enable.LinkCvar( "joy_gyro_enable" );
+ 
+ 		_pitch = EngFuncs::GetCvarFloat( "joy_gyro_pitch" );
+ 		_yaw = EngFuncs::GetCvarFloat( "joy_gyro_yaw" );
+ 		_roll = EngFuncs::GetCvarFloat( "joy_gyro_roll" );
+ 
+-		dPitch.LinkCvar( "joy_gyro_pitch_deadzone" );
+-		dYaw.LinkCvar( "joy_gyro_yaw_deadzone" );
+-		dRoll.LinkCvar( "joy_gyro_roll_deadzone" );
++		dPitch.SetCurrentValue( EngFuncs::GetCvarFloat( "joy_gyro_pitch_deadzone" ));
++		dYaw.SetCurrentValue( EngFuncs::GetCvarFloat( "joy_gyro_yaw_deadzone" ));
++		dRoll.SetCurrentValue( EngFuncs::GetCvarFloat( "joy_gyro_roll_deadzone" ));
++		frame.title.szName = "Giroscopio del mando";
+ 	}
+ 	else
+ 	{
+-		enable.SetNameAndStatus( L( "Enable Built-in Gyroscope" ), L( "Use device motion sensors for aiming" ) );
++		enable.szName = "Activar giroscopio integrado";
+ 		enable.LinkCvar( "gyro_enable" );
+ 
+ 		_pitch = EngFuncs::GetCvarFloat( "gyro_pitch" );
+ 		_yaw = EngFuncs::GetCvarFloat( "gyro_yaw" );
+ 		_roll = EngFuncs::GetCvarFloat( "gyro_roll" );
+ 
+-		dPitch.LinkCvar( "gyro_pitch_deadzone" );
+-		dYaw.LinkCvar( "gyro_yaw_deadzone" );
+-		dRoll.LinkCvar( "gyro_roll_deadzone" );
++		dPitch.SetCurrentValue( EngFuncs::GetCvarFloat( "gyro_pitch_deadzone" ));
++		dYaw.SetCurrentValue( EngFuncs::GetCvarFloat( "gyro_yaw_deadzone" ));
++		dRoll.SetCurrentValue( EngFuncs::GetCvarFloat( "gyro_roll_deadzone" ));
++		frame.title.szName = "Giroscopio";
+ 	}
+ 
++	enable.UpdateCvar( true );
++
+ 	pitch.SetCurrentValue( fabs( _pitch ) );
+ 	yaw.SetCurrentValue( fabs( _yaw ) );
+ 	roll.SetCurrentValue( fabs( _roll ) );
+@@ -121,18 +126,20 @@ void CMenuGyro::SaveAndPopMenu()
+ 		EngFuncs::CvarSetValue( "joy_gyro_pitch", _pitch );
+ 		EngFuncs::CvarSetValue( "joy_gyro_yaw", _yaw );
+ 		EngFuncs::CvarSetValue( "joy_gyro_roll", _roll );
++		EngFuncs::CvarSetValue( "joy_gyro_pitch_deadzone", dPitch.GetCurrentValue() );
++		EngFuncs::CvarSetValue( "joy_gyro_yaw_deadzone", dYaw.GetCurrentValue() );
++		EngFuncs::CvarSetValue( "joy_gyro_roll_deadzone", dRoll.GetCurrentValue() );
+ 	}
+ 	else
+ 	{
+ 		EngFuncs::CvarSetValue( "gyro_pitch", _pitch );
+ 		EngFuncs::CvarSetValue( "gyro_yaw", _yaw );
+ 		EngFuncs::CvarSetValue( "gyro_roll", _roll );
++		EngFuncs::CvarSetValue( "gyro_pitch_deadzone", dPitch.GetCurrentValue() );
++		EngFuncs::CvarSetValue( "gyro_yaw_deadzone", dYaw.GetCurrentValue() );
++		EngFuncs::CvarSetValue( "gyro_roll_deadzone", dRoll.GetCurrentValue() );
+ 	}
+ 
+-	dPitch.WriteCvar();
+-	dYaw.WriteCvar();
+-	dRoll.WriteCvar();
+-
+ 	CMenuFramework::SaveAndPopMenu();
+ }
+ 
+@@ -143,52 +150,43 @@ CMenuGyro::_Init
+ */
+ void CMenuGyro::_Init( void )
+ {
+-	banner.SetPicture( ART_BANNER );
+-
+-	sensitivity_label.eTextAlignment = QM_CENTER;
+-	sensitivity_label.iFlags = QMF_INACTIVE | QMF_DROPSHADOW;
+-	sensitivity_label.colorBase = uiColorHelp;
+-	sensitivity_label.szName = L( "Sensitivity" );
+-
+-	pitch.Setup( 0.0f, 20.0f, 0.1f );
+-	pitch.SetNameAndStatus( L( "Pitch" ), L( "Vertical gyro sensitivity" ) );
+-	invPitch.SetNameAndStatus( L( "Invert" ), L( "Invert vertical gyro axis" ) );
+-
+-	yaw.Setup( 0.0f, 20.0f, 0.1f );
+-	yaw.SetNameAndStatus( L( "Yaw" ), L( "Horizontal gyro sensitivity" ) );
+-	invYaw.SetNameAndStatus( L( "Invert" ), L( "Invert horizontal gyro axis" ) );
+-
+-	roll.Setup( 0.0f, 20.0f, 0.1f );
+-	roll.SetNameAndStatus( L( "Roll" ), L( "Sideways tilt gyro sensitivity" ) );
+-	invRoll.SetNameAndStatus( L( "Invert" ), L( "Invert roll gyro axis" ) );
++	frame.AddTo( this, "Giroscopio" );
+ 
+-	deadzone_label.eTextAlignment = QM_CENTER;
+-	deadzone_label.iFlags = QMF_INACTIVE | QMF_DROPSHADOW;
+-	deadzone_label.colorBase = uiColorHelp;
+-	deadzone_label.szName = L( "Deadzones" );
++	sensitivity_label.szName = "Sensibilidad";
++	sensitivity_label.col = cs16::CS_YEL;
++	deadzone_label.szName = "Zonas muertas";
++	deadzone_label.col = cs16::CS_YEL;
+ 
+-	dPitch.Setup( 0.0f, 10.0f, 0.1f );
+-	dPitch.SetNameAndStatus( L( "Pitch" ), L( "Gyro pitch deadzone" ) );
++	cs16::CSValueSlider *sliders[] = { &pitch, &yaw, &roll, &dPitch, &dYaw, &dRoll };
++	const char *names[] = { "Pitch", "Yaw", "Roll", "Pitch", "Yaw", "Roll" };
+ 
+-	dYaw.Setup( 0.0f, 10.0f, 0.1f );
+-	dYaw.SetNameAndStatus( L( "Yaw" ), L( "Gyro yaw deadzone" ) );
++	for( int i = 0; i < 6; i++ )
++	{
++		sliders[i]->szName = names[i];
++		sliders[i]->decimals = 1;
++		sliders[i]->Setup( 0.0f, i < 3 ? 20.0f : 10.0f, 0.1f );
++	}
+ 
+-	dRoll.Setup( 0.0f, 10.0f, 0.1f );
+-	dRoll.SetNameAndStatus( L( "Roll" ), L( "Gyro roll deadzone" ) );
++	invPitch.szName = "Invertir";
++	invYaw.szName = "Invertir";
++	invRoll.szName = "Invertir";
+ 
+-	AddItem( banner );
+-	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuGyro::SaveAndPopMenu ) );
+-	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuFramework::Hide ) );
++	csDone.szName = "Aceptar";
++	csDone.onReleased = VoidCb( &CMenuGyro::SaveAndPopMenu );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
+ 
++	AddItem( csDone );
++	AddItem( csCancel );
+ 	AddItem( enable );
+ 	AddItem( sensitivity_label );
++	AddItem( deadzone_label );
+ 	AddItem( pitch );
+-	AddItem( invPitch );
+ 	AddItem( yaw );
+-	AddItem( invYaw );
+ 	AddItem( roll );
++	AddItem( invPitch );
++	AddItem( invYaw );
+ 	AddItem( invRoll );
+-	AddItem( deadzone_label );
+ 	AddItem( dPitch );
+ 	AddItem( dYaw );
+ 	AddItem( dRoll );
+@@ -201,45 +199,57 @@ CMenuGyro::_VidInit
+ */
+ void CMenuGyro::_VidInit()
+ {
+-	// Left column: Buttons and Sensitivity
+-	int lx = 72;
+-	int ly = 350;
+-
+-	enable.SetCoord( lx, ly );
+-	ly += 70;
+-
+-	sensitivity_label.SetCoord( lx, ly );
+-	
+-	// Right column: Deadzones
+-	int rx = 550;
+-	int ry = ly; // Align Deadzone header with Sensitivity header
+-
+-	deadzone_label.SetCoord( rx, ry );
+-
+-	// Increments for sliders
+-	ly += 70;
+-	ry += 70;
+-
+-	int sliderAlign = invPitch.size.h - pitch.size.h;
+-
+-	// Pitch row
+-	pitch.SetCoord( lx, ly + sliderAlign );
+-	invPitch.SetCoord( lx + 220, ly );
+-	dPitch.SetCoord( rx, ry + sliderAlign );
+-
+-	// Yaw row
+-	ly += 55;
+-	ry += 55;
+-	yaw.SetCoord( lx, ly + sliderAlign );
+-	invYaw.SetCoord( lx + 220, ly );
+-	dYaw.SetCoord( rx, ry + sliderAlign );
+-
+-	// Roll row
+-	ly += 55;
+-	ry += 55;
+-	roll.SetCoord( lx, ly + sliderAlign );
+-	invRoll.SetCoord( lx + 220, ly );
+-	dRoll.SetCoord( rx, ry + sliderAlign );
++	// half of the screen is enough
++	const int winW = (int)bound( 620.0f, uiStatic.width * 0.5f, 900.0f );
++	const int winH = 520;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 700;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 14, rowH = 44, rowStep = 56;
++	const int bottomY = py + ph - bh;
++	const int leftW = (int)( pw * 0.54f ), rightW = pw - leftW - 24;
++	const int invW = big ? 150 : 120;
++	const int rx = px + leftW + 24;
++
++	enable.SetCharSize( font );
++	enable.SetRect( px, py, pw, rowH );
++
++	int y = py + rowH + gap + 4;
++	sensitivity_label.SetCharSize( font );
++	sensitivity_label.SetRect( px, y, leftW, rowH );
++	deadzone_label.SetCharSize( font );
++	deadzone_label.SetRect( rx, y, rightW, rowH );
++
++	y += rowH + 4;
++
++	cs16::CSValueSlider *left[] = { &pitch, &yaw, &roll };
++	cs16::CSCheckBox *inv[] = { &invPitch, &invYaw, &invRoll };
++	cs16::CSValueSlider *right[] = { &dPitch, &dYaw, &dRoll };
++
++	for( int i = 0; i < 3; i++ )
++	{
++		left[i]->SetCharSize( font );
++		left[i]->labelW = big ? 78 : 60;
++		left[i]->SetRect( px, y, leftW - invW - 8, rowH );
++
++		inv[i]->SetCharSize( font );
++		inv[i]->SetRect( px + leftW - invW, y, invW, rowH );
++
++		right[i]->SetCharSize( font );
++		right[i]->labelW = big ? 78 : 60;
++		right[i]->SetRect( rx, y, rightW, rowH );
++
++		y += rowStep;
++	}
++
++	const int bw = (int)( pw * 0.3f );
++	csDone.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csDone.SetRect( px + pw - bw * 2 - gap, bottomY, bw, bh );
+ 
+ 	GetConfig();
+ }
 diff --git a/menus/Main.cpp b/menus/Main.cpp
 index 843aa9f..253d2ca 100644
 --- a/menus/Main.cpp
@@ -9037,7 +9332,7 @@ index b374a97..1437d8a 100644
 +}
 +ADD_COMMAND( menu_serverrefresh, UI_MenuServerRefresh_f );
 diff --git a/menus/TouchButtons.cpp b/menus/TouchButtons.cpp
-index eb3b3cc..75ba34c 100644
+index eb3b3cc..4666b26 100644
 --- a/menus/TouchButtons.cpp
 +++ b/menus/TouchButtons.cpp
 @@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -9345,7 +9640,7 @@ index eb3b3cc..75ba34c 100644
 +	const bool big = pw >= 1000;
 +	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
 +	const int bh = 50, gap = 12, fh = 44, rowH = 36;
-+	const int labelH = (int)( font * 1.5f );
++	const int labelH = (int)( font * 1.7f );
 +	const int bottomY = py + ph - bh;
 +
 +	// columns: list of buttons | texture and command | colors
