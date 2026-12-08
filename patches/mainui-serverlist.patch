@@ -158,10 +158,10 @@ index db3ec6c..80c10b2 100644
  		break;
 diff --git a/controls/CS16Style.h b/controls/CS16Style.h
 new file mode 100644
-index 0000000..0032595
+index 0000000..dad2d2e
 --- /dev/null
 +++ b/controls/CS16Style.h
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,489 @@
 +/*
 +CS16Style.h -- flat widgets in the style of the Counter-Strike 1.6 (GoldSrc VGUI) windows
 +Copyright (C) 2026
@@ -184,6 +184,10 @@ index 0000000..0032595
 +#include "BaseMenu.h"
 +#include "Utils.h"
 +#include "Action.h"
++#include "CheckBox.h"
++#include "Field.h"
++#include "Table.h"
++#include "ItemsHolder.h"
 +
 +namespace cs16
 +{
@@ -374,6 +378,274 @@ index 0000000..0032595
 +
 +	bool active;
 +	int page;
++};
++
++/*
++=================
++Check box that keeps the logic of CMenuCheckBox (bChecked, iMask, onChanged)
++=================
++*/
++class CSCheckBox : public CMenuCheckBox
++{
++public:
++	void Draw() override
++	{
++		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
++		const int box = m_scSize.h * 0.62f;
++		const int bx = m_scPos.x, by = m_scPos.y + ( m_scSize.h - box ) / 2;
++		const int t = Px();
++
++		Bevel( bx, by, box, box, CS_LIST, false );
++
++		if( bChecked )
++		{
++			int in = t * 3;
++			UI_FillRect( bx + in, by + in, box - in * 2, box - in * 2, ( iFlags & QMF_GRAYED ) ? CS_DIM : CS_YEL );
++		}
++
++		unsigned int col = ( iFlags & QMF_GRAYED ) ? CS_DIM : ( focus ? CS_YEL : CS_TEXT );
++		int tx = bx + box + 10 * uiStatic.scaleX;
++		DrawText( font, tx, m_scPos.y, m_scSize.w - ( tx - bx ), m_scSize.h, szName, col, m_scChSize, QM_LEFT );
++	}
++};
++
++/*
++=================
++Slider with a label on the left and the value on the right. Not bound to a cvar:
++read it with GetCurrentValue(), onChanged is called when the user moves it.
++=================
++*/
++class CSValueSlider : public CMenuBaseItem
++{
++public:
++	CSValueSlider() : labelW( 70 ), m_flMin( 0 ), m_flMax( 255 ), m_flStep( 1 ), m_flCur( 0 ), m_bDrag( false ),
++		m_scTrackX( 0 ), m_scTrackW( 0 ), m_scThumbW( 0 ), m_scLabelW( 0 ), m_scValueW( 0 )
++	{
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Setup( float mn, float mx, float step )
++	{
++		m_flMin = mn;
++		m_flMax = mx;
++		m_flStep = step;
++		m_flCur = bound( m_flMin, m_flCur, m_flMax );
++	}
++
++	void SetCurrentValue( float v ) { m_flCur = bound( m_flMin, v, m_flMax ); }
++	float GetCurrentValue() const { return m_flCur; }
++
++	void VidInit() override
++	{
++		CMenuBaseItem::VidInit();
++
++		m_scThumbW = 12 * uiStatic.scaleX;
++		m_scLabelW = labelW * uiStatic.scaleX;
++		m_scValueW = 56 * uiStatic.scaleX;
++		m_scTrackX = m_scPos.x + m_scLabelW;
++		m_scTrackW = m_scSize.w - m_scLabelW - m_scValueW;
++	}
++
++	bool IsFocused() const
++	{
++		return m_pParent && this == m_pParent->ItemAtCursor();
++	}
++
++	void Commit( float v )
++	{
++		if( v == m_flCur )
++			return;
++
++		m_flCur = v;
++		_Event( QM_CHANGED );
++	}
++
++	void FromCursor()
++	{
++		float span = m_scTrackW - m_scThumbW;
++		float frac = span > 0 ? ( uiStatic.cursorX - m_scTrackX - m_scThumbW * 0.5f ) / span : 0;
++		float v;
++
++		frac = bound( 0.0f, frac, 1.0f );
++		v = m_flMin + frac * ( m_flMax - m_flMin );
++
++		if( m_flStep > 0 )
++			v = m_flMin + floorf(( v - m_flMin ) / m_flStep + 0.5f ) * m_flStep;
++
++		Commit( bound( m_flMin, v, m_flMax ));
++	}
++
++	bool KeyDown( int key ) override
++	{
++		if( UI::Key::IsLeftMouse( key ))
++		{
++			if( !FBitSet( iFlags, QMF_HASMOUSEFOCUS ) || !UI_CursorInRect( m_scPos, m_scSize ))
++				return false;
++
++			if( uiStatic.cursorX < m_scTrackX - m_scThumbW || uiStatic.cursorX > m_scTrackX + m_scTrackW + m_scThumbW )
++				return true;
++
++			m_bDrag = true;
++			FromCursor();
++			return true;
++		}
++		else if( UI::Key::IsLeftArrow( key ))
++		{
++			Commit( bound( m_flMin, m_flCur - m_flStep, m_flMax ));
++			return true;
++		}
++		else if( UI::Key::IsRightArrow( key ))
++		{
++			Commit( bound( m_flMin, m_flCur + m_flStep, m_flMax ));
++			return true;
++		}
++		return false;
++	}
++
++	bool KeyUp( int key ) override
++	{
++		if( m_bDrag )
++		{
++			m_bDrag = false;
++			return true;
++		}
++		return false;
++	}
++
++	void Draw() override
++	{
++		const int t = Px();
++		char value[32];
++
++		if( m_bDrag && !IsFocused() )
++			m_bDrag = false;
++		if( m_bDrag )
++			FromCursor();
++
++		DrawText( font, m_scPos.x, m_scPos.y, m_scLabelW, m_scSize.h, szName, CS_TEXT, m_scChSize, QM_LEFT );
++
++		int th = m_scSize.h * 0.28f;
++		int ty = m_scPos.y + ( m_scSize.h - th ) / 2;
++		Bevel( m_scTrackX, ty, m_scTrackW, th, CS_LIST, false );
++
++		float frac = m_flMax > m_flMin ? ( m_flCur - m_flMin ) / ( m_flMax - m_flMin ) : 0;
++		int tx = m_scTrackX + frac * ( m_scTrackW - m_scThumbW );
++		int hh = m_scSize.h * 0.7f;
++		int hy = m_scPos.y + ( m_scSize.h - hh ) / 2;
++		Bevel( tx, hy, m_scThumbW, hh, IsFocused() ? 0xFF5E6C54 : CS_BG, true );
++		UI_FillRect( tx + m_scThumbW / 2, hy + t * 3, t, hh - t * 6, CS_LO );
++
++		snprintf( value, sizeof( value ), "%d", (int)floorf( m_flCur + 0.5f ));
++		int vx = m_scTrackX + m_scTrackW + 8 * uiStatic.scaleX;
++		DrawText( font, vx, m_scPos.y, m_scPos.x + m_scSize.w - vx, m_scSize.h, value, IsFocused() ? CS_YEL : CS_TEXT, m_scChSize, QM_LEFT );
++	}
++
++	int labelW; // virtual units
++private:
++	float m_flMin, m_flMax, m_flStep, m_flCur;
++	bool  m_bDrag;
++	int   m_scTrackX, m_scTrackW, m_scThumbW, m_scLabelW, m_scValueW;
++};
++
++/*
++=================
++Text field, the label is drawn over it in white
++=================
++*/
++class CSTextField : public CMenuField
++{
++public:
++	typedef CMenuField BaseClass;
++
++	CSTextField()
++	{
++		eTextAlignment = QM_LEFT;
++		colorBase = CS_TEXT;
++		colorFocus = CS_YEL;
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Draw() override
++	{
++		unsigned int bg = uiInputBgColor, fg = uiInputFgColor, help = uiColorHelp;
++
++		uiInputBgColor = CS_LIST;
++		uiInputFgColor = CS_HI;
++		uiColorHelp = CS_TEXT;
++
++		BaseClass::Draw();
++
++		uiInputBgColor = bg;
++		uiInputFgColor = fg;
++		uiColorHelp = help;
++	}
++};
++
++// list with the colors of the CS 1.6 lists
++inline void StyleTable( CMenuTable &t )
++{
++	t.iBackgroundColor = CS_LIST;
++	t.iHeaderColor = CS_TEXT;
++	t.colorStroke = CS_HI;
++	t.iStrokeFocusedColor = CS_HI;
++	t.colorBase = CS_TEXT;
++	t.colorFocus = CS_TEXT;
++	t.iSelectedColor = CS_SEL;
++	t.iHighlightColor = 0x40FFFFFF;
++}
++
++/*
++=================
++Frame of a window: dim background, window with title, X button and a pane.
++AddTo() adds the items first, so everything else is drawn over them.
++=================
++*/
++class CSWindow
++{
++public:
++	CSWindow() : dim( CSBox::DIM ), win( CSBox::WINDOW ), pane( CSBox::PANE ) { }
++
++	static void CloseCb( CMenuBaseItem *pSelf, void * )
++	{
++		pSelf->Parent()->Hide();
++	}
++
++	void AddTo( CMenuItemsHolder *holder, const char *name )
++	{
++		title.szName = name;
++		title.align = QM_CENTER;
++		close.szName = "X";
++		close.onReleased = CEventCallback( CloseCb, NULL );
++
++		holder->AddItem( dim );
++		holder->AddItem( win );
++		holder->AddItem( title );
++		holder->AddItem( pane );
++		holder->AddItem( close );
++	}
++
++	// places the window in the middle, returns the usable area inside of the pane (virtual units)
++	void Layout( int winW, int winH, int &px, int &py, int &pw, int &ph )
++	{
++		const int ox = ( uiStatic.width - winW ) / 2;
++		const int oy = ( 768 - winH ) / 2;
++		const int top = 46;
++
++		dim.SetRect( 0, 0, 1024, 768 );
++		win.SetRect( ox, oy, winW, winH );
++		title.SetRect( ox, oy + 8, winW, 30 );
++		pane.SetRect( ox + 14, oy + top, winW - 28, winH - top - 14 );
++		close.SetRect( ox + winW - 14 - 36, oy + 4, 36, 36 );
++
++		px = ox + 14 + 12;
++		py = oy + top + 12;
++		pw = winW - 28 - 24;
++		ph = winH - top - 14 - 24;
++	}
++
++	CSBox dim, win, pane;
++	CSLabel title;
++	CSButton close;
 +};
 +
 +} // namespace cs16
@@ -4688,6 +4960,172 @@ index 6e0a981..b0ff255 100644
  
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
+diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
+index 00deec5..2911f75 100644
+--- a/menus/CreateGame.cpp
++++ b/menus/CreateGame.cpp
+@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "Action.h"
+ #include "YesNoMessageBox.h"
+ #include "Table.h"
++#include "CS16Style.h"
+ 
+ #define ART_BANNER		"gfx/shell/head_creategame"
+ 
+@@ -75,11 +76,16 @@ public:
+ 
+ 	void Show() override;
+ 	void Reload( void ) override;
++	void Draw( void ) override;
+ 	void SaveCvars( void );
+ 
+-	CMenuField	maxClients;
+-	CMenuField	hostName;
+-	CMenuField	password;
++	// CS 1.6 style window, the buttons of the framework only keep the logic
++	cs16::CSWindow frame;
++	cs16::CSButton csAdv, csOk, csCancel;
++
++	cs16::CSTextField maxClients;
++	cs16::CSTextField hostName;
++	cs16::CSTextField password;
+ 	CMenuCheckBox   nat;
+ 
+ 	// newgame prompt dialog
+@@ -222,20 +228,22 @@ void CMenuCreateGame::_Init( void )
+ 	nat.bChecked = false;
+ 	nat.LinkCvar( "sv_nat" );
+ 
++	frame.AddTo( this, "Crear partida" );
++
+ 	// add them here, so "done" button can be used by mapsListModel::Update
+-	AddItem( banner );
+ 	CMenuPicButton *advOpt = AddButton( L( "Adv. Options" ), nullptr, PC_ADV_OPT, UI_AdvServerOptions_Menu );
+ 	advOpt->SetGrayed( !UI_AdvServerOptions_IsAvailable() );
+ 
+ 	done = AddButton( L( "GameUI_OK" ), nullptr, PC_OK, Begin );
+ 	done->onReleasedClActive = msgBox.MakeOpenEvent();
+ 
+-	mapsList.SetCharSize( QM_SMALLFONT );
+-	mapsList.SetupColumn( 0, L( "GameUI_Map" ), 0.5f );
+-	mapsList.SetupColumn( 1, L( "Title" ), 0.5f );
++	mapsList.SetCharSize( QM_LISTFONT );
++	mapsList.SetupColumn( 0, "Mapa", 0.5f );
++	mapsList.SetupColumn( 1, "Título", 0.5f );
+ 	mapsList.SetModel( &mapsListModel );
++	cs16::StyleTable( mapsList );
+ 
+-	hostName.szName = L( "GameUI_ServerName" );
++	hostName.szName = "Nombre del servidor";
+ 	hostName.iMaxLength = 28;
+ 	SET_EVENT_MULTI( hostName.onCvarGet,
+ 	{
+@@ -246,7 +254,7 @@ void CMenuCreateGame::_Init( void )
+ 
+ 	maxClients.iMaxLength = 3;
+ 	maxClients.bNumbersOnly = true;
+-	maxClients.szName = L( "GameUI_MaxPlayers" );
++	maxClients.szName = "Máx. jugadores";
+ 	SET_EVENT_MULTI( maxClients.onChanged,
+ 	{
+ 		CMenuField *self = (CMenuField*)pSelf;
+@@ -273,9 +281,8 @@ void CMenuCreateGame::_Init( void )
+ 	});
+ 	maxClients.LinkCvar( "maxplayers" );
+ 
+-	password.szName = L( "GameUI_Password" );
++	password.szName = "Contraseña";
+ 	password.iMaxLength = 16;
+-	password.eTextAlignment = QM_CENTER;
+ 	password.bHideInput = true;
+ 	SET_EVENT_MULTI( password.onCvarGet,
+ 	{
+@@ -289,26 +296,74 @@ void CMenuCreateGame::_Init( void )
+ 	msgBox.Link( this );
+ 
+ 	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuCreateGame::Hide ) );
++
++	for( int i = 0; i < m_iBtnsNum; i++ )
++		m_apBtns[i]->Hide();
++
++	csAdv.szName = "Opciones avanzadas";
++	csAdv.onReleased = UI_AdvServerOptions_Menu;
++	csAdv.SetGrayed( !UI_AdvServerOptions_IsAvailable() );
++	csOk.szName = "Aceptar";
++	csOk.onReleased = Begin;
++	csOk.onReleasedClActive = msgBox.MakeOpenEvent();
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuCreateGame::Hide );
++
++	AddItem( mapsList );
++	AddItem( nat );
++	AddItem( csAdv );
++	AddItem( csOk );
++	AddItem( csCancel );
+ 	AddItem( hostName );
+ 	AddItem( maxClients );
+ 	AddItem( password );
+-	AddItem( nat );
+-	AddItem( mapsList );
++}
++
++void CMenuCreateGame::Draw( void )
++{
++	csOk.SetGrayed( FBitSet( done->iFlags, QMF_GRAYED ));
++
++	CMenuFramework::Draw();
+ }
+ 
+ void CMenuCreateGame::_VidInit()
+ {
+-	nat.SetCoord( 72, 685 );
+-	nat.Hide();
+-	// if( !EngFuncs::GetCvarFloat("public") )
+-	// 	nat.Hide();
+-	// else nat.Show();
++	const int winW = (int)bound( 840.0f, (float)uiStatic.width - 40.0f, 1320.0f );
++	const int winH = 640;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
+ 
+-	mapsList.SetRect( 590, 230, -20, 465 );
++	const bool big = pw >= 1000;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 10;
++	const int rowY = py + ph - bh;
++	const int lw = (int)( pw * 0.36f );
++	const int fh = 44;
++
++	nat.SetCoord( px, rowY );
++	nat.Hide();
+ 
+-	hostName.SetRect( 350, 260, 205, 32 );
+-	maxClients.SetRect( 350, 360, 205, 32 );
+-	password.SetRect( 350, 460, 205, 32 );
++	// fields with their label above
++	const int labelH = (int)( font * 1.5f );
++	int y = py + labelH;
++	hostName.SetCharSize( font );
++	hostName.SetRect( px, y, lw, fh );
++	y += fh + 22 + labelH;
++	maxClients.SetCharSize( font );
++	maxClients.SetRect( px, y, lw, fh );
++	y += fh + 22 + labelH;
++	password.SetCharSize( font );
++	password.SetRect( px, y, lw, fh );
++
++	mapsList.SetRect( px + lw + 20, py, pw - lw - 20, ph - bh - gap );
++
++	csAdv.SetCharSize( font );
++	csOk.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csAdv.SetRect( px, rowY, (int)( pw * 0.28f ), bh );
++	csCancel.SetRect( px + pw - (int)( pw * 0.2f ), rowY, (int)( pw * 0.2f ), bh );
++	csOk.SetRect( px + pw - (int)( pw * 0.4f ) - gap, rowY, (int)( pw * 0.2f ), bh );
+ }
+ 
+ void CMenuCreateGame::Show()
 diff --git a/menus/Crosshair.cpp b/menus/Crosshair.cpp
 new file mode 100644
 index 0000000..0aebc3b
@@ -8598,3 +9036,464 @@ index b374a97..1437d8a 100644
 +		menu_internetgames->refreshTime = uiStatic.realTime + 500; // apply right away
 +}
 +ADD_COMMAND( menu_serverrefresh, UI_MenuServerRefresh_f );
+diff --git a/menus/TouchButtons.cpp b/menus/TouchButtons.cpp
+index eb3b3cc..75ba34c 100644
+--- a/menus/TouchButtons.cpp
++++ b/menus/TouchButtons.cpp
+@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "YesNoMessageBox.h"
+ #include "StringArrayModel.h"
+ #include "KbActListModel.h"
++#include "CS16Style.h"
+ #define ART_BANNER	  	"gfx/shell/head_touch_buttons"
+ 
+ class CMenuTouchButtons;
+@@ -68,10 +69,10 @@ public:
+ 	void Confirm();
+ 
+ 	CMenuTouchButtons *pCaller;
+-	CMenuAction title;
++	cs16::CSLabel title;
+ 	CMenuTable list;
+-	CMenuPicButton ok;
+-	CMenuPicButton cancel;
++	cs16::CSButton ok;
++	cs16::CSButton cancel;
+ };
+ 
+ class CMenuTouchButtons : public CMenuFramework
+@@ -105,30 +106,32 @@ public:
+ 	int curflags;
+ 
+ 	
+-	CMenuPicButton	done;
+-	CMenuPicButton	cancel;
+-
+-	CMenuSlider	red;
+-	CMenuSlider	green;
+-	CMenuSlider	blue;
+-	CMenuSlider	alpha;
+-	CMenuCheckBox	hide;
+-	CMenuCheckBox	sp;
+-	CMenuCheckBox	mp;
+-	CMenuCheckBox	lock;
+-	CMenuCheckBox	additive;
+-	CMenuCheckBox	precision;
+-	CMenuCheckBox	stick;
+-	CMenuCheckBox	latch;
+-	CMenuPicButton	reset;
+-	CMenuPicButton	remove;
+-	CMenuPicButton	save;
+-	CMenuPicButton	select;
+-	CMenuPicButton	selectCmd;
+-	CMenuPicButton	editor;
+-	CMenuField	command;
+-	CMenuField	texture;
+-	CMenuField	name;
++	// window in the style of the CS 1.6 dialogs
++	cs16::CSWindow	frame;
++	cs16::CSButton	done;
++	cs16::CSButton	cancel;
++
++	cs16::CSValueSlider	red;
++	cs16::CSValueSlider	green;
++	cs16::CSValueSlider	blue;
++	cs16::CSValueSlider	alpha;
++	cs16::CSCheckBox	hide;
++	cs16::CSCheckBox	sp;
++	cs16::CSCheckBox	mp;
++	cs16::CSCheckBox	lock;
++	cs16::CSCheckBox	additive;
++	cs16::CSCheckBox	precision;
++	cs16::CSCheckBox	stick;
++	cs16::CSCheckBox	latch;
++	cs16::CSButton	reset;
++	cs16::CSButton	remove;
++	cs16::CSButton	save;
++	cs16::CSButton	select;
++	cs16::CSButton	selectCmd;
++	cs16::CSButton	editor;
++	cs16::CSTextField	command;
++	cs16::CSTextField	texture;
++	cs16::CSTextField	name;
+ 	class CMenuColor : public CMenuBaseItem
+ 	{
+ 	public:
+@@ -228,6 +231,7 @@ void CMenuTouchButtons::CMenuColor::Draw()
+ 				(((uint)parent->red.GetCurrentValue()) << 16) |
+ 				(((uint)parent->alpha.GetCurrentValue()) << 24);
+ 
++	cs16::Bevel( m_scPos.x - 2, m_scPos.y - 2, m_scSize.w + 4, m_scSize.h + 4, 0xFF000000, false );
+ 	UI_FillRect( m_scPos, m_scSize, color );
+ }
+ 
+@@ -235,8 +239,7 @@ void CMenuTouchButtons::CMenuButtonPreview::Draw()
+ {
+ 	CMenuTouchButtons *parent = (CMenuTouchButtons *)Parent();
+ 
+-	UI_FillRect( m_scPos.x - 2, m_scPos.y - 2, m_scSize.w + 4, m_scSize.h + 4, 0xFFC0C0C0 );
+-	UI_FillRect( m_scPos, m_scSize, 0xFF808080 );
++	cs16::Bevel( m_scPos.x - 2, m_scPos.y - 2, m_scSize.w + 4, m_scSize.h + 4, 0xFF808080, false );
+ 
+ 	EngFuncs::PIC_Set( textureId,
+ 		(int)parent->red.GetCurrentValue(),
+@@ -440,117 +443,113 @@ void CMenuTouchButtons::_Init( void )
+ {
+ 	model.initialized = true;
+ 
+-	banner.SetPicture(ART_BANNER);
++	frame.AddTo( this, "Editor de botones" );
+ 
+-	done.szName = L( "Done" );
+-	done.SetPicture( PC_DONE );
++	done.szName = "Aceptar";
+ 	done.onReleased = ExitMenuCb;
+ 	done.onReleased.pExtra = (void*)"touch_writeconfig\n";
+ 
+-	cancel.szName = L( "GameUI_Cancel" );
+-	cancel.SetPicture( PC_CANCEL );
++	cancel.szName = "Cancelar";
+ 	cancel.onReleased = ExitMenuCb;
+ 	cancel.onReleased.pExtra = (void*)"touch_reloadconfig\n";
+ 
+-	red.eFocusAnimation = QM_PULSEIFFOCUS;
+-	red.SetNameAndStatus( L( "Red:" ), L( "Texture red channel" ) );
++	red.szName = "Rojo";
+ 	red.Setup( 0, 255, 1 );
+-
+-	green.eFocusAnimation = QM_PULSEIFFOCUS;
+-	green.SetNameAndStatus( L( "Green:" ), L( "Texture green channel" ) );
++	green.szName = "Verde";
+ 	green.Setup( 0, 255, 1 );
+-
+-	blue.eFocusAnimation = QM_PULSEIFFOCUS;
+-	blue.SetNameAndStatus( L( "Blue:" ), L( "Texture blue channel" ) );
++	blue.szName = "Azul";
+ 	blue.Setup( 0, 255, 1 );
+-
+-	alpha.eFocusAnimation = QM_PULSEIFFOCUS;
+-	alpha.SetNameAndStatus( L( "Alpha:" ), L( "Texture alpha channel" ) );
++	alpha.szName = "Alfa";
+ 	alpha.Setup( 0, 255, 1 );
+ 
+-	hide.SetNameAndStatus( L( "Hide" ), L( "Show/hide button" ) );
++	hide.szName = "Ocultar";
+ 	hide.iMask = TOUCH_FL_HIDE;
+ 	hide.onChanged.pExtra = &curflags;
+ 	hide.onChanged = CMenuCheckBox::BitMaskCb;
+ 
+-	additive.SetNameAndStatus( L( "Additive" ), L( "Set button additive draw mode" ) );
++	additive.szName = "Aditivo";
+ 	additive.iMask = TOUCH_FL_DRAW_ADDITIVE;
+ 	additive.onChanged.pExtra = &curflags;
+ 	additive.onChanged = CMenuCheckBox::BitMaskCb;
+ 
+-	mp.SetNameAndStatus( L( "MP" ), L( "Show button only in multiplayer" ) );
++	mp.szName = "Solo multijugador";
+ 	mp.onChanged = VoidCb( &CMenuTouchButtons::UpdateMP );
+ 
+-	sp.SetNameAndStatus( L( "SP" ), L( "Show button only in singleplayer" ) );
++	sp.szName = "Solo un jugador";
+ 	sp.onChanged = VoidCb( &CMenuTouchButtons::UpdateSP );
+ 
+-	lock.SetNameAndStatus( L( "Lock" ), L( "Lock button editing" ) );
++	lock.szName = "Bloquear";
+ 	lock.iMask = TOUCH_FL_NOEDIT;
+ 	lock.onChanged.pExtra = &curflags;
+ 	lock.onChanged = CMenuCheckBox::BitMaskCb;
+ 
+-	precision.SetNameAndStatus( L( "Look precision" ), L( "Increase look precision" ) );
++	precision.szName = "Precisión de mira";
+ 	precision.iMask = TOUCH_FL_PRECISION;
+ 	precision.onChanged.pExtra = &curflags;
+ 	precision.onChanged = CMenuCheckBox::BitMaskCb;
+ 
+-	stick.SetNameAndStatus( L( "Analog stick" ), L( "Move with an analog stick, for _joy buttons" ) );
++	stick.szName = "Stick analógico";
+ 	stick.iMask = TOUCH_FL_STICK;
+ 	stick.onChanged.pExtra = &curflags;
+ 	stick.onChanged = CMenuCheckBox::BitMaskCb;
+ 
+-	latch.SetNameAndStatus( L( "Toggle" ), L( "Press once to hold, press again to release, for + commands" ) );
++	latch.szName = "Mantener (toggle)";
+ 	latch.iMask = TOUCH_FL_COMMAND_LATCH;
+ 	latch.onChanged.pExtra = &curflags;
+ 	latch.onChanged = CMenuCheckBox::BitMaskCb;
+ 
+-	save.SetNameAndStatus( L( "GameUI_Save" ), L( "Save as new button" ) );
+-	save.SetPicture( PC_TOUCH_SAVE );
++	save.szName = "Guardar";
+ 	save.onReleased = VoidCb( &CMenuTouchButtons::SaveButton );
+ 
+-	editor.SetNameAndStatus( L( "Editor" ), L( "Open interactive editor" ) );
+-	editor.SetPicture( PC_TOUCH_EDITOR );
++	editor.szName = "Editor";
+ 	editor.onReleased = UI_TouchEdit_Menu;
+ 
+-	select.SetNameAndStatus( L( "Select" ), L( "Select texture from list" ) );
+-	select.SetPicture( PC_TOUCH_SELECT );
++	select.szName = "Elegir";
+ 	select.onReleased = VoidCb( &CMenuTouchButtons::OpenFileDialog );
+ 
+-	selectCmd.SetNameAndStatus( L( "Pick" ), L( "Pick command from key bindings list" ) );
+-	selectCmd.SetPicture( PC_TOUCH_SELECT );
++	selectCmd.szName = "Elegir";
+ 	selectCmd.onReleased = VoidCb( &CMenuTouchButtons::OpenCommandPicker );
+ 	cmdPicker.pCaller = this;
+ 	cmdPicker.Link( this );
+ 
+-	name.szName = L( "New Button:" );
++	name.szName = "Nuevo botón:";
+ 	name.iMaxLength = 255;
+ 
+-	command.szName = L( "Command:" );
++	command.szName = "Comando:";
+ 	command.iMaxLength = 255;
+ 	command.onChanged = VoidCb( &CMenuTouchButtons::UpdateCommandFlags );
+ 
+-	texture.szName = L( "Texture:" );
++	texture.szName = "Textura:";
+ 	texture.iMaxLength = 255;
+ 	texture.onChanged = VoidCb( &CMenuTouchButtons::UpdateTexture );
+-	texture.eTextAlignment = QM_RIGHT;
+ 
+-	reset.SetNameAndStatus( L( "Reset" ), L( "Reset touch to default state" ) );
+-	reset.SetPicture( PC_TOUCH_RESET );
++	reset.szName = "Restablecer";
+ 	reset.onReleased = VoidCb( &CMenuTouchButtons::ResetMsgBox );
+ 
+-	remove.SetNameAndStatus( L( "Delete" ), L( "Delete selected button" ) );		// Delete - уже было раньше
+-	remove.SetPicture( PC_DELETE );
++	remove.szName = "Borrar";
+ 	remove.onReleased = VoidCb( &CMenuTouchButtons::RemoveMsgBox );
+ 
++	buttonList.SetCharSize( QM_LISTFONT );
+ 	buttonList.SetModel( &model );
++	cs16::StyleTable( buttonList );
+ 	buttonList.onChanged = VoidCb( &CMenuTouchButtons::UpdateFields );
+ 	UpdateFields();
+ 	msgBox.Link( this );
+ 
++	AddItem( buttonList );
++
++	AddItem( color );
++	AddItem( preview );
++
+ 	AddItem( remove );
+ 	AddItem( reset );
++	AddItem( editor );
+ 	AddItem( done );
+ 	AddItem( cancel );
++	AddItem( save );
++	AddItem( select );
++	AddItem( selectCmd );
++
+ 	AddItem( red );
+ 	AddItem( green );
+ 	AddItem( blue );
+@@ -564,16 +563,6 @@ void CMenuTouchButtons::_Init( void )
+ 	AddItem( mp );
+ 	AddItem( lock );
+ 
+-	AddItem( buttonList );
+-
+-	AddItem( save );
+-	AddItem( select );
+-	AddItem( selectCmd );
+-	AddItem( editor );
+-
+-	AddItem( banner );
+-	AddItem( color );
+-	AddItem( preview );
+ 	AddItem( command );
+ 	AddItem( texture );
+ 	AddItem( name );
+@@ -581,44 +570,84 @@ void CMenuTouchButtons::_Init( void )
+ 
+ void CMenuTouchButtons::_VidInit()
+ {
+-	int sliders_x = uiStatic.width - 344;
+-	int field_w = sliders_x - 400 - 100; // leave room for 95-wide select button + 5px gap
+-	if( field_w < 175 ) field_w = 175;
+-
+-	banner.SetCoord( 72, 0 );
+-	done.SetCoord( 72, 550 );
+-	cancel.SetCoord( 72, 600 );
+-
+-	red.SetCoord( sliders_x, 150 );
+-	green.SetCoord( sliders_x, 210 );
+-	blue.SetCoord( sliders_x, 270 );
+-	alpha.SetCoord( sliders_x, 330 );
+-
+-	additive.SetCoord( 650, 430 );
+-
+-	mp.SetCoord( 400, 390 );
+-	sp.SetCoord( 160 - 72 + 400, 390 );
+-	lock.SetCoord( 256 - 72 + 400, 390 );
+-	hide.SetCoord( 384 - 72 + 400, 390 );
+-
+-	precision.SetCoord( 400, 430 );
+-	stick.SetCoord( 400, 470 );
+-	latch.SetCoord( 650, 470 );
+-	buttonList.SetRect( 72, 135, 300, 395 );
++	const int winW = (int)bound( 840.0f, (float)uiStatic.width - 20.0f, 1400.0f );
++	const int winH = 704;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 1000;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 12, fh = 44, rowH = 36;
++	const int labelH = (int)( font * 1.5f );
++	const int bottomY = py + ph - bh;
++
++	// columns: list of buttons | texture and command | colors
++	const int aw = (int)( pw * 0.25f );
++	const int bx = px + aw + 16;
++	const int bw = (int)( pw * 0.46f );
++	const int cx = bx + bw + 16;
++	const int cw = px + pw - cx;
++
++	buttonList.SetRect( px, py, aw, bottomY - gap - py );
++
++	// command and texture
++	const int smallW = big ? 120 : 100;
++	int y = py + labelH;
++	command.SetCharSize( font );
++	command.SetRect( bx, y, bw - smallW - 8, fh );
++	selectCmd.SetCharSize( font );
++	selectCmd.SetRect( bx + bw - smallW, y, smallW, fh );
++
++	y += fh + 14 + labelH;
++	texture.SetCharSize( font );
++	texture.SetRect( bx, y, bw - smallW - 8, fh );
++	select.SetCharSize( font );
++	select.SetRect( bx + bw - smallW, y, smallW, fh );
++
++	// preview and color
++	y += fh + 14;
++	preview.SetRect( bx + 2, y + 2, 66, 66 );
++	color.SetRect( bx + 96, y + 2, 66, 66 );
++
++	// flags in two columns
++	y += 80;
++	const int colW = bw / 2;
++	CMenuBaseItem *flags[] = { &mp, &sp, &lock, &hide, &precision, &additive, &stick, &latch };
++	for( int i = 0; i < 8; i++ )
++	{
++		flags[i]->SetCharSize( font );
++		flags[i]->SetRect( bx + ( i & 1 ) * colW, y + ( i >> 1 ) * rowH, colW, rowH );
++	}
++	y += 4 * rowH + 8 + labelH;
+ 
+-	save.SetRect( 384 - 42 + 320, 550, 170, 50 );
+-	editor.SetRect( 384 - 42 + 320, 600, 170, 50 );
++	// new button
++	name.SetCharSize( font );
++	name.SetRect( bx, y, bw - smallW - 8 - 20, fh );
++	save.SetCharSize( font );
++	save.SetRect( bx + bw - smallW - 28, y, smallW + 28, fh );
+ 
+-	name.SetRect( 400, 550, 205, 32 );
+-	command.SetRect( 400, 150, field_w, 32 );
+-	selectCmd.SetRect( 400 + field_w + 5, 150, 95, 32 );
+-	texture.SetRect( 400, 250, field_w, 32 );
+-	select.SetRect( 400 + field_w + 5, 250, 95, 32 );
+-	color.SetRect( sliders_x + 120, 360, 70, 50 );
+-	preview.SetRect( 400, 300, 70, 70 );
++	// colors
++	CMenuBaseItem *sliders[] = { &red, &green, &blue, &alpha };
++	for( int i = 0; i < 4; i++ )
++	{
++		sliders[i]->SetCharSize( font );
++		sliders[i]->SetRect( cx, py + 8 + i * 56, cw, 44 );
++	}
++	red.labelW = green.labelW = blue.labelW = alpha.labelW = big ? 84 : 64;
+ 
+-	reset.SetRect( 384 - 72 + 520, 600, 170, 50 );
+-	remove.SetRect( 384 - 72 + 520, 550, 170, 50 );
++	// bottom row
++	const int bwid = (int)( pw * 0.19f );
++	CMenuBaseItem *left[] = { &editor, &reset, &remove };
++	for( int i = 0; i < 3; i++ )
++	{
++		left[i]->SetCharSize( font );
++		left[i]->SetRect( px + i * ( bwid + gap ), bottomY, bwid, bh );
++	}
++	done.SetCharSize( font );
++	cancel.SetCharSize( font );
++	cancel.SetRect( px + pw - bwid, bottomY, bwid, bh );
++	done.SetRect( px + pw - bwid * 2 - gap, bottomY, bwid, bh );
+ }
+ 
+ ADD_MENU3( menu_touchbuttons, CMenuTouchButtons, UI_TouchButtons_Menu );
+@@ -657,28 +686,26 @@ void CMenuCommandPickerDialog::Confirm()
+ 
+ void CMenuCommandPickerDialog::_Init()
+ {
+-	title.szName = L( "Pick command" );
+-	title.iFlags = QMF_INACTIVE | QMF_DROPSHADOW;
+-	title.eTextAlignment = QM_TOP;
+-	title.SetCharSize( QM_DEFAULTFONT );
+-	title.SetRect( 0, 16, 720, 32 );
++	title.szName = "Elegir comando";
++	title.align = QM_CENTER;
++	title.SetRect( 0, 10, 860, 30 );
+ 
+-	list.SetRect( 16, 56, 720 - 32, 480 - 56 - 64 );
++	list.SetCharSize( QM_LISTFONT );
++	list.SetRect( 16, 52, 860 - 32, 560 - 52 - 16 - 50 - 12 );
+ 	list.SetModel( &model );
+-	list.SetupColumn( 0, L( "GameUI_Action" ), 0.6f );
+-	list.SetupColumn( 1, L( "Command" ), 0.4f );
++	list.SetupColumn( 0, "Acción", 0.6f );
++	list.SetupColumn( 1, "Comando", 0.4f );
++	cs16::StyleTable( list );
+ 
+-	ok.szName = L( "GameUI_OK" );
+-	ok.SetPicture( PC_OK );
+-	ok.SetRect( 720 / 2 - UI_BUTTONS_WIDTH / 2 - 8, 480 - 56, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
++	ok.szName = "Aceptar";
++	ok.SetRect( 860 / 2 - 190 - 8, 560 - 50 - 16, 190, 50 );
+ 	SET_EVENT_MULTI( ok.onReleased,
+ 	{
+ 		((CMenuCommandPickerDialog *)pSelf->Parent())->Confirm();
+ 	});
+ 
+-	cancel.szName = L( "GameUI_Cancel" );
+-	cancel.SetPicture( PC_CANCEL );
+-	cancel.SetRect( 720 / 2 + 8, 480 - 56, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
++	cancel.szName = "Cancelar";
++	cancel.SetRect( 860 / 2 + 8, 560 - 50 - 16, 190, 50 );
+ 	SET_EVENT_MULTI( cancel.onReleased,
+ 	{
+ 		((CMenuCommandPickerDialog *)pSelf->Parent())->Hide();
+@@ -692,7 +719,7 @@ void CMenuCommandPickerDialog::_Init()
+ 
+ void CMenuCommandPickerDialog::_VidInit()
+ {
+-	SetRect(( uiStatic.width - 720 ) / 2, ( 768 - 480 ) / 2, 720, 480 );
++	SetRect(( uiStatic.width - 860 ) / 2, ( 768 - 560 ) / 2, 860, 560 );
+ 	pos.x += uiStatic.xOffset;
+ 	pos.y += uiStatic.yOffset;
+ 	CalcPosition();
+@@ -701,16 +728,8 @@ void CMenuCommandPickerDialog::_VidInit()
+ 
+ void CMenuCommandPickerDialog::Draw()
+ {
+-	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0x40000000 );
+-
+-	EngFuncs::FillRGBA( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, 20, 20, 20, 235 );
+-	UI_DrawRectangle( m_scPos, m_scSize, uiInputFgColor );
+-
+-	EngFuncs::FillRGBA(
+-		m_scPos.x + 16 * uiStatic.scaleX,
+-		m_scPos.y + ( 16 + 32 ) * uiStatic.scaleY,
+-		m_scSize.w - 32 * uiStatic.scaleX,
+-		1, 255, 255, 255, 40 );
++	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0xA0000000 );
++	cs16::Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, cs16::CS_BG, true );
+ 
+ 	BaseClass::Draw();
+ }

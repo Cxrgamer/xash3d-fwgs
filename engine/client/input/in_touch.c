@@ -1166,8 +1166,10 @@ static void Touch_DeleteProfile_f( void )
 
 static void Touch_InitEditor( void )
 {
-	float x = 0.1f * (Touch_AspectRatio());
-	float y = 0.05f;
+	// big flat buttons in the style of the CS 1.6 windows. They have no texture,
+	// Touch_DrawEditorButtons() draws them with their text
+	const float x = 0.02f, w = 0.27f, h = 0.13f;
+	float y = 0.04f;
 	touch_button_t *temp;
 	rgba_t color;
 
@@ -1175,23 +1177,17 @@ static void Touch_InitEditor( void )
 
 	Touch_ClearList( &touch.list_edit );
 
-	temp = Touch_AddButton( &touch.list_edit, "close", "touch_default/edit_close", "touch_disableedit", 0, y, x, y + 0.1f, color, true );
+	temp = Touch_AddButton( &touch.list_edit, "close", "", "touch_disableedit", x, y, x + w, y + h, color, true );
 	SetBits( temp->flags, TOUCH_FL_NOEDIT );
 
-	temp = Touch_AddButton( &touch.list_edit, "close_label", "#Close and save", "", x, y, x + 0.2f, y + 0.1f, color, true );
+	y += h + 0.03f;
+
+	temp = Touch_AddButton( &touch.list_edit, "cancel", "", "touch_reloadconfig", x, y, x + w, y + h, color, true );
 	SetBits( temp->flags, TOUCH_FL_NOEDIT );
 
-	y += 0.2f;
+	y += h + 0.03f;
 
-	temp = Touch_AddButton( &touch.list_edit, "cancel", "touch_default/edit_reset", "touch_reloadconfig", 0, y, x, y + 0.1f, color, true );
-	SetBits( temp->flags, TOUCH_FL_NOEDIT );
-
-	temp = Touch_AddButton( &touch.list_edit, "cancel_label", "#Cancel and reset", "", x, y, x + 0.2f, y + 0.1f, color, true );
-	SetBits( temp->flags, TOUCH_FL_NOEDIT );
-
-	y += 0.2f;
-
-	touch.hidebutton = Touch_AddButton( &touch.list_edit, "showhide", "touch_default/edit_hide", "touch_toggleselection", 0, y, x, y + 0.1f, color, true );
+	touch.hidebutton = Touch_AddButton( &touch.list_edit, "showhide", "", "touch_toggleselection", x, y, x + w, y + h, color, true );
 	SetBits( touch.hidebutton->flags, TOUCH_FL_HIDE | TOUCH_FL_NOEDIT );
 }
 
@@ -1557,6 +1553,157 @@ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
 		cx + width * 0.18f, cy + height * 0.18f, touch.sticktexture, color );
 }
 
+/*
+==========================
+Editor drawing, in the colors of the CS 1.6 windows
+==========================
+*/
+static int Touch_EditLineWidth( void )
+{
+	return Q_max( 1, (int)( refState.height / 540.0f + 0.5f ));
+}
+
+static void Touch_DrawFrame( float x, float y, float w, float h, const rgba_t color )
+{
+	float t = Touch_EditLineWidth();
+
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, w, t, color[0], color[1], color[2], color[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y + h - t, w, t, color[0], color[1], color[2], color[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, t, h, color[0], color[1], color[2], color[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x + w - t, y, t, h, color[0], color[1], color[2], color[3] );
+}
+
+// window button / panel with a light top-left edge and a dark bottom-right one
+static void Touch_DrawBevel( float x, float y, float w, float h, const rgba_t fill, qboolean raised )
+{
+	rgba_t hi = { 136, 145, 128, 255 }, lo = { 40, 46, 36, 255 };
+	float t = Touch_EditLineWidth();
+	const byte *c1 = raised ? hi : lo;
+	const byte *c2 = raised ? lo : hi;
+
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, w, h, fill[0], fill[1], fill[2], fill[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, w, t, c1[0], c1[1], c1[2], c1[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, t, h, c1[0], c1[1], c1[2], c1[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y + h - t, w, t, c2[0], c2[1], c2[2], c2[3] );
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x + w - t, y, t, h, c2[0], c2[1], c2[2], c2[3] );
+}
+
+static void Touch_DrawCenteredText( float x, float y, float w, float h, const char *text, const rgba_t color )
+{
+	int tw = 0, th = 0;
+
+	Con_DrawStringLen( text, &tw, &th );
+	Con_DrawString( x + ( w - tw ) * 0.5f, y + ( h - th ) * 0.5f, text, color );
+}
+
+// frame of a button of the user while the editor is open
+static void Touch_DrawEditBox( const touch_button_t *b )
+{
+	const float x = TO_SCRN_X( b->x1 ), y = TO_SCRN_Y( b->y1 );
+	const float w = SCRN_WIDTH( b->x2 - b->x1 ), h = SCRN_HEIGHT( b->y2 - b->y1 );
+	const qboolean active = ( b == touch.edit || b == touch.selection );
+	const qboolean hidden = FBitSet( b->flags, TOUCH_FL_HIDE );
+	rgba_t fill, frame, text;
+
+	if( b == touch.edit )
+		MakeRGBA( fill, 142, 137, 35, 110 );
+	else if( b == touch.selection )
+		MakeRGBA( fill, 142, 137, 35, 80 );
+	else if( hidden )
+		MakeRGBA( fill, 40, 46, 36, 150 );
+	else
+		MakeRGBA( fill, 136, 145, 128, 56 );
+
+	if( active )
+		MakeRGBA( frame, 196, 181, 80, 255 );
+	else
+		MakeRGBA( frame, 136, 145, 128, hidden ? 120 : 255 );
+
+	if( hidden )
+		MakeRGBA( text, 152, 160, 144, 255 );
+	else if( active )
+		MakeRGBA( text, 196, 181, 80, 255 );
+	else
+		MakeRGBA( text, 255, 255, 255, 255 );
+
+	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, w, h, fill[0], fill[1], fill[2], fill[3] );
+	Touch_DrawFrame( x, y, w, h, frame );
+	Con_DrawString( x + Touch_EditLineWidth() * 3, y + Touch_EditLineWidth() * 2, b->name, text );
+}
+
+static void Touch_DrawEditorButtons( void )
+{
+	for( touch_button_t *b = touch.list_edit.first; b; b = b->next )
+	{
+		const float x = TO_SCRN_X( b->x1 ), y = TO_SCRN_Y( b->y1 );
+		const float w = SCRN_WIDTH( b->x2 - b->x1 ), h = SCRN_HEIGHT( b->y2 - b->y1 );
+		const qboolean pressed = ( b->finger != -1 );
+		rgba_t fill = { 76, 88, 68, 255 }, text = { 255, 255, 255, 255 };
+		const char *label = b->name;
+
+		if( !Q_strcmp( b->name, "close" ))
+			label = "Guardar y cerrar";
+		else if( !Q_strcmp( b->name, "cancel" ))
+			label = "Cancelar y restablecer";
+		else if( !Q_strcmp( b->name, "showhide" ))
+		{
+			if( !touch.selection )
+			{
+				label = "Ocultar botón";
+				MakeRGBA( text, 152, 160, 144, 255 ); // nothing selected
+			}
+			else
+				label = FBitSet( touch.selection->flags, TOUCH_FL_HIDE ) ? "Mostrar botón" : "Ocultar botón";
+		}
+
+		if( pressed )
+			MakeRGBA( text, 196, 181, 80, 255 );
+
+		Touch_DrawBevel( x, y, w, h, fill, !pressed );
+		Touch_DrawCenteredText( x, y, w, h, label, text );
+	}
+}
+
+// help and data of the selected button, at the bottom
+static void Touch_DrawEditorPanel( void )
+{
+	const char *lines[5];
+	char name[MAX_VA_STRING], texture[MAX_VA_STRING], command[MAX_VA_STRING];
+	rgba_t fill = { 62, 70, 55, 235 }, white = { 255, 255, 255, 255 }, yellow = { 196, 181, 80, 255 };
+	int count = 0, i, tw, th = 0, maxw = 0, pad;
+	float x, y, w, h;
+
+	lines[count++] = "Editor de botones";
+	lines[count++] = "Arrastra un botón para moverlo; con un segundo dedo cambias su tamaño.";
+
+	if( touch.selection )
+	{
+		Q_snprintf( name, sizeof( name ), "Botón: %s", touch.selection->name );
+		Q_snprintf( texture, sizeof( texture ), "Textura: %s", touch.selection->texture );
+		Q_snprintf( command, sizeof( command ), "Comando: %s", touch.selection->command );
+		lines[count++] = name;
+		lines[count++] = texture;
+		lines[count++] = command;
+	}
+
+	for( i = 0; i < count; i++ )
+	{
+		Con_DrawStringLen( lines[i], &tw, &th );
+		maxw = Q_max( maxw, tw );
+	}
+
+	pad = Touch_EditLineWidth() * 8;
+	w = maxw + pad * 2;
+	h = th * count + pad * 2;
+	x = ( refState.width - w ) * 0.5f;
+	y = refState.height - h - pad;
+
+	Touch_DrawBevel( x, y, w, h, fill, true );
+
+	for( i = 0; i < count; i++ )
+		Con_DrawString( x + pad, y + pad + th * i, lines[i], i == 0 ? yellow : white );
+}
+
 static void Touch_DrawButtons( touchbuttonlist_t *list )
 {
 	for( touch_button_t *b = list->first; b; b = b->next )
@@ -1648,21 +1795,7 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
 		}
 
 		if( touch.state >= state_edit && !FBitSet( b->flags, TOUCH_FL_NOEDIT ))
-		{
-			rgba_t color;
-
-			if( !FBitSet( b->flags, TOUCH_FL_HIDE ))
-				MakeRGBA( color, 255, 255, 0, 32 );
-			else
-				MakeRGBA( color, 128, 128, 128, 128 );
-
-			ref.dllFuncs.FillRGBA( kRenderTransTexture,
-				TO_SCRN_X( b->x1 ), TO_SCRN_Y( b->y1 ),
-				SCRN_WIDTH( b->x2 - b->x1 ), SCRN_HEIGHT( b->y2 - b->y1 ), color[0], color[1], color[2], color[3] );
-
-			MakeRGBA( color, 255, 255, 127, 255 );
-			Con_DrawString( TO_SCRN_X( b->x1 ), TO_SCRN_Y( b->y1 ), b->name, color );
-		}
+			Touch_DrawEditBox( b );
 	}
 
 }
@@ -1683,18 +1816,22 @@ void Touch_Draw( void )
 
 	ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
 
-	if( touch.state >= state_edit && touch_grid_enable.value )
+	if( touch.state >= state_edit )
 	{
+		// in the menu the editor has its own window color, in game the world is only dimmed
 		if( touch_in_menu.value )
-			ref.dllFuncs.FillRGBA( kRenderTransTexture, 0, 0, 1, 1, 32, 32, 32, 255 );
-		else
-			ref.dllFuncs.FillRGBA( kRenderTransTexture, 0, 0, 1, 1, 0, 0, 0, 112 );
+			ref.dllFuncs.FillRGBA( kRenderTransTexture, 0, 0, refState.width, refState.height, 62, 70, 55, 245 );
+		else if( touch_grid_enable.value )
+			ref.dllFuncs.FillRGBA( kRenderTransTexture, 0, 0, refState.width, refState.height, 0, 0, 0, 112 );
 
-		for( float x = 0.0f; x < 1.0f; x += GRID_X )
-			ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( x ), TO_SCRN_Y( 0 ), 1, SCRN_HEIGHT( 1 ), 0, 224, 224, 112 );
+		if( touch_grid_enable.value )
+		{
+			for( float x = 0.0f; x < 1.0f; x += GRID_X )
+				ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( x ), TO_SCRN_Y( 0 ), 1, SCRN_HEIGHT( 1 ), 136, 145, 128, 90 );
 
-		for( float x = 0.0f; x < 1.0f; x += GRID_Y )
-			ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( 0 ), TO_SCRN_Y( x ), SCRN_WIDTH( 1 ), 1, 0, 224, 224, 112 );
+			for( float x = 0.0f; x < 1.0f; x += GRID_Y )
+				ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( 0 ), TO_SCRN_Y( x ), SCRN_WIDTH( 1 ), 1, 136, 145, 128, 90 );
+		}
 	}
 
 	Touch_DrawButtons( &touch.list_user );
@@ -1705,28 +1842,18 @@ void Touch_Draw( void )
 		{
 			float x1 = touch.edit->x1, y1 = touch.edit->y1, x2 = touch.edit->x2, y2 = touch.edit->y2;
 			IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
-			ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( x1 ), TO_SCRN_Y( y1 ),
-				SCRN_WIDTH( x2 - x1 ), SCRN_HEIGHT( y2 - y1 ), 0, 255, 0, 32 );
+			rgba_t snap = { 196, 181, 80, 255 };
+
+			// where the button will stay when it is released
+			Touch_DrawFrame( TO_SCRN_X( x1 ), TO_SCRN_Y( y1 ), SCRN_WIDTH( x2 - x1 ), SCRN_HEIGHT( y2 - y1 ), snap );
 		}
 
 		ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( 0 ), TO_SCRN_Y( 0 ), SCRN_WIDTH( GRID_X ), SCRN_HEIGHT( GRID_Y ), 255, 255, 255, 64 );
 
 		if( touch.showeditbuttons )
-			Touch_DrawButtons( &touch.list_edit );
-
-		/// TODO: move to mainui
-		if( touch.selection )
 		{
-			char text[MAX_VA_STRING];
-			rgba_t color = { 255, 255, 255, 255 };
-			const touch_button_t *b = touch.selection;
-
-			ref.dllFuncs.FillRGBA( kRenderTransTexture, TO_SCRN_X( b->x1 ), TO_SCRN_Y( b->y1 ),
-				SCRN_WIDTH( b->x2 - b->x1 ), SCRN_HEIGHT( b->y2 - b->y1 ), 255, 0, 0, 64 );
-
-			Q_snprintf( text, sizeof( text ), "Selection:\nName: %s\nTexture: %s\nCommand: %s", b->name, b->texture, b->command );
-
-			Con_DrawString( TO_SCRN_X( 0 ), TO_SCRN_Y( GRID_Y * 11 ), text, color );
+			Touch_DrawEditorButtons();
+			Touch_DrawEditorPanel();
 		}
 	}
 
