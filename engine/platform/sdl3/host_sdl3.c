@@ -25,6 +25,7 @@ static void SDLash_ActiveEvent( qboolean focus )
 	if( focus )
 	{
 		host.status = HOST_FRAME;
+		GL_RequestSwapIntervalRefresh();
 		if( cls.key_dest == key_game )
 			IN_ActivateMouse();
 
@@ -286,6 +287,7 @@ static void SDLash_EventHandler( const SDL_Event *ev )
 		break;
 	case SDL_EVENT_WINDOW_RESTORED:
 		host.status = HOST_FRAME;
+		GL_RequestSwapIntervalRefresh();
 		host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
 		Cvar_DirectSet( &vid_maximized, "0" );
 		break;

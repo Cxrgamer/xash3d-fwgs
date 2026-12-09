@@ -361,8 +361,28 @@ void *GL_GetProcAddress( const char *name )
 GL_UpdateSwapInterval
 ===============
 */
+// Frames during which the swap interval is applied again. When the app comes
+// back from the background Android has recreated the EGL surface, and a new
+// surface starts with the driver default (vsync on), while gl_vsync itself has
+// not changed, so the FCVAR_CHANGED check below would never fire.
+static int swap_interval_refresh;
+
+void GL_RequestSwapIntervalRefresh( void )
+{
+	// a few frames, not just one: the surface may be recreated slightly
+	// after the resume event is delivered
+	swap_interval_refresh = 8;
+	SetBits( gl_vsync.flags, FCVAR_CHANGED );
+}
+
 void GL_UpdateSwapInterval( void )
 {
+	if( swap_interval_refresh > 0 )
+	{
+		swap_interval_refresh--;
+		SetBits( gl_vsync.flags, FCVAR_CHANGED );
+	}
+
 	if( FBitSet( gl_vsync.flags, FCVAR_CHANGED ))
 	{
 		ClearBits( gl_vsync.flags, FCVAR_CHANGED );

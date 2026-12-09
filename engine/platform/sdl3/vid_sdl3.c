@@ -431,8 +431,24 @@ platform_orientation_t Platform_GetDisplayOrientation( void )
 	return ORIENTATION_UNKNOWN;
 }
 
+// see vid_sdl2.c: a surface recreated after returning from the background
+// starts with the driver default swap interval, so apply gl_vsync again
+static int swap_interval_refresh;
+
+void GL_RequestSwapIntervalRefresh( void )
+{
+	swap_interval_refresh = 8;
+	SetBits( gl_vsync.flags, FCVAR_CHANGED );
+}
+
 void GL_UpdateSwapInterval( void )
 {
+	if( swap_interval_refresh > 0 )
+	{
+		swap_interval_refresh--;
+		SetBits( gl_vsync.flags, FCVAR_CHANGED );
+	}
+
 	if( FBitSet( gl_vsync.flags, FCVAR_CHANGED ))
 	{
 		ClearBits( gl_vsync.flags, FCVAR_CHANGED );

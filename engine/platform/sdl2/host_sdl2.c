@@ -246,6 +246,7 @@ static void SDLash_ActiveEvent( int gain )
 	if( gain )
 	{
 		host.status = HOST_FRAME;
+		GL_RequestSwapIntervalRefresh();
 		if( cls.key_dest == key_game )
 			IN_ActivateMouse( );
 
@@ -405,6 +406,7 @@ static void SDLash_EventHandler( SDL_Event *event )
 			break;
 		case SDL_WINDOWEVENT_RESTORED:
 			host.status = HOST_FRAME;
+			GL_RequestSwapIntervalRefresh();
 			host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
 			Cvar_DirectSet( &vid_maximized, "0" );
 			if( vid_fullscreen.value == WINDOW_MODE_FULLSCREEN )

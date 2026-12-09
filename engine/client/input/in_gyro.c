@@ -27,8 +27,19 @@ static CVAR_DEFINE_AUTO( gyro_yaw_deadzone, "0.5", FCVAR_ARCHIVE | FCVAR_FILTERA
 static CVAR_DEFINE_AUTO( gyro_roll_deadzone, "0.5", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "built-in gyroscope roll axis deadzone (deg/s)" );
 static CVAR_DEFINE_AUTO( gyro_debug, "0", 0, "visualize built-in device gyroscope" );
 
-// stores the latest instantaneous rotation rates from built-in gyroscope
-static vec3_t gyro_speed;
+// The sensor delivers rotation rates (rad/s) at its own rate, which has nothing
+// to do with the frame rate. Rates that arrive between two frames are averaged,
+// and the last known rate is kept for frames that get no new sample. Using only
+// the last sample (and zero when there is none) made the turn per second depend
+// on the fps: fps above the sensor rate lost rotation, and below it every
+// jittery sample was multiplied by the whole frame time.
+#define GYRO_HOLD_TIMEOUT 0.1	// seconds without samples before the rate is considered zero
+#define GYRO_MAX_FRAMETIME 0.1f	// a long hitch (map load) must not turn into one huge jump
+
+static vec3_t gyro_sum;			// rates received since the previous frame
+static int    gyro_samples;		// how many of them
+static vec3_t gyro_speed;		// rate used for the current frame
+static double gyro_last_sample_time;
 static vec3_t gyro_speed_display;
 
 /*
@@ -79,7 +90,9 @@ System gyroscope events from platform
 */
 void IN_GyroEvent( vec3_t data )
 {
-	VectorCopy( data, gyro_speed );
+	VectorAdd( gyro_sum, data, gyro_sum );
+	gyro_samples++;
+	gyro_last_sample_time = host.realtime;
 }
 
 static void IN_GyroMap( const vec3_t src, vec3_t dst )
@@ -114,9 +127,29 @@ Apply gyro movement to view angles
 void IN_GyroFinalizeMove( float *fw, float *side, float *dpitch, float *dyaw )
 {
 	vec3_t mapped_speed;
+	float frametime;
 
 	if( !gyro_enable.value || !gyro_available.value )
+	{
+		// don't let old samples pile up while the gyroscope is off
+		VectorClear( gyro_sum );
+		VectorClear( gyro_speed );
+		gyro_samples = 0;
 		return;
+	}
+
+	if( gyro_samples > 0 )
+	{
+		VectorScale( gyro_sum, 1.0f / gyro_samples, gyro_speed );
+		VectorClear( gyro_sum );
+		gyro_samples = 0;
+	}
+	else if( host.realtime - gyro_last_sample_time > GYRO_HOLD_TIMEOUT )
+	{
+		VectorClear( gyro_speed );
+	}
+
+	frametime = Q_min( host.realframetime, GYRO_MAX_FRAMETIME );
 
 	IN_GyroMap( gyro_speed, mapped_speed );
 	VectorCopy( mapped_speed, gyro_speed_display );
@@ -128,11 +161,9 @@ void IN_GyroFinalizeMove( float *fw, float *side, float *dpitch, float *dyaw )
 	if( fabs( mapped_speed[2] ) < gyro_roll_deadzone.value )
 		mapped_speed[2] = 0.0f;
 
-	*dpitch -= gyro_pitch.value * mapped_speed[0] * host.realframetime;
-	*dyaw   += gyro_yaw.value   * mapped_speed[1] * host.realframetime;
-	*dyaw   += gyro_roll.value  * mapped_speed[2] * host.realframetime;
-
-	VectorClear( gyro_speed );
+	*dpitch -= gyro_pitch.value * mapped_speed[0] * frametime;
+	*dyaw   += gyro_yaw.value   * mapped_speed[1] * frametime;
+	*dyaw   += gyro_roll.value  * mapped_speed[2] * frametime;
 }
 
 void IN_GyroDrawDebug( void )
