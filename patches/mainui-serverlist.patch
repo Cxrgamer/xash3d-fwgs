@@ -158,10 +158,10 @@ index db3ec6c..80c10b2 100644
  		break;
 diff --git a/controls/CS16Style.h b/controls/CS16Style.h
 new file mode 100644
-index 0000000..3bb0bf5
+index 0000000..f2b5caf
 --- /dev/null
 +++ b/controls/CS16Style.h
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,512 @@
 +/*
 +CS16Style.h -- flat widgets in the style of the Counter-Strike 1.6 (GoldSrc VGUI) windows
 +Copyright (C) 2026
@@ -231,6 +231,18 @@ index 0000000..3bb0bf5
 +	UI_FillRect( x, y, t, h, hi );
 +	UI_FillRect( x, y + h - t, w, t, lo );
 +	UI_FillRect( x + w - t, y, t, h, lo );
++}
++
++// height in virtual units of a font size (EFontSizes is only an index)
++inline int FontH( EFontSizes fs )
++{
++	switch( fs )
++	{
++	case QM_SMALLFONT: return UI_SMALL_CHAR_HEIGHT;
++	case QM_BIGFONT: return UI_BIG_CHAR_HEIGHT;
++	case QM_LISTFONT: return UI_LIST_CHAR_HEIGHT;
++	default: return UI_MED_CHAR_HEIGHT;
++	}
 +}
 +
 +inline void DrawText( HFont font, int x, int y, int w, int h, const char *str, unsigned int col, int charH, uint align )
@@ -4972,7 +4984,7 @@ index 6e0a981..b0ff255 100644
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
-index 00deec5..d4d6d86 100644
+index 00deec5..42c4f26 100644
 --- a/menus/CreateGame.cpp
 +++ b/menus/CreateGame.cpp
 @@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5115,7 +5127,7 @@ index 00deec5..d4d6d86 100644
 -	maxClients.SetRect( 350, 360, 205, 32 );
 -	password.SetRect( 350, 460, 205, 32 );
 +	// fields with their label above
-+	const int labelH = (int)( font * 1.7f );
++	const int labelH = (int)( cs16::FontH( font ) * 1.7f );
 +	int y = py + labelH;
 +	hostName.SetCharSize( font );
 +	hostName.SetRect( px, y, lw, fh );
@@ -5794,7 +5806,7 @@ index 0000000..0aebc3b
 +ADD_MENU( menu_crosshair, CMenuCrosshair, UI_Crosshair_Menu );
 \ No newline at end of file
 diff --git a/menus/Gyro.cpp b/menus/Gyro.cpp
-index 1ed8bbd..ef17ba2 100644
+index 1ed8bbd..6ba3c31 100644
 --- a/menus/Gyro.cpp
 +++ b/menus/Gyro.cpp
 @@ -22,12 +22,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5980,7 +5992,7 @@ index 1ed8bbd..ef17ba2 100644
  	AddItem( dPitch );
  	AddItem( dYaw );
  	AddItem( dRoll );
-@@ -201,45 +199,57 @@ CMenuGyro::_VidInit
+@@ -201,45 +199,59 @@ CMenuGyro::_VidInit
  */
  void CMenuGyro::_VidInit()
  {
@@ -6023,31 +6035,27 @@ index 1ed8bbd..ef17ba2 100644
 -	roll.SetCoord( lx, ly + sliderAlign );
 -	invRoll.SetCoord( lx + 220, ly );
 -	dRoll.SetCoord( rx, ry + sliderAlign );
-+	// half of the screen is enough
-+	const int winW = (int)bound( 620.0f, uiStatic.width * 0.5f, 900.0f );
-+	const int winH = 520;
++	// half of the screen wide, the sections are one over the other so the bars are long
++	const int winW = (int)bound( 640.0f, uiStatic.width * 0.5f, 900.0f );
++	const int winH = 650;
 +	int px, py, pw, ph;
 +
 +	frame.Layout( winW, winH, px, py, pw, ph );
 +
 +	const bool big = pw >= 700;
 +	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
-+	const int bh = 50, gap = 14, rowH = 44, rowStep = 56;
++	const int bh = 50, gap = 14, rowH = 44, rowStep = 54;
 +	const int bottomY = py + ph - bh;
-+	const int leftW = (int)( pw * 0.54f ), rightW = pw - leftW - 24;
-+	const int invW = big ? 150 : 120;
-+	const int rx = px + leftW + 24;
++	const int invW = big ? 150 : 124;
++	const int labelW = big ? 76 : 60;
 +
 +	enable.SetCharSize( font );
 +	enable.SetRect( px, py, pw, rowH );
 +
-+	int y = py + rowH + gap + 4;
++	int y = py + rowH + gap;
 +	sensitivity_label.SetCharSize( font );
-+	sensitivity_label.SetRect( px, y, leftW, rowH );
-+	deadzone_label.SetCharSize( font );
-+	deadzone_label.SetRect( rx, y, rightW, rowH );
-+
-+	y += rowH + 4;
++	sensitivity_label.SetRect( px, y, pw, rowH );
++	y += rowH;
 +
 +	cs16::CSValueSlider *left[] = { &pitch, &yaw, &roll };
 +	cs16::CSCheckBox *inv[] = { &invPitch, &invYaw, &invRoll };
@@ -6056,17 +6064,23 @@ index 1ed8bbd..ef17ba2 100644
 +	for( int i = 0; i < 3; i++ )
 +	{
 +		left[i]->SetCharSize( font );
-+		left[i]->labelW = big ? 78 : 60;
-+		left[i]->SetRect( px, y, leftW - invW - 8, rowH );
++		left[i]->labelW = labelW;
++		left[i]->SetRect( px, y + i * rowStep, pw - invW - 12, rowH );
 +
 +		inv[i]->SetCharSize( font );
-+		inv[i]->SetRect( px + leftW - invW, y, invW, rowH );
++		inv[i]->SetRect( px + pw - invW, y + i * rowStep, invW, rowH );
++	}
++	y += 3 * rowStep + gap;
 +
++	deadzone_label.SetCharSize( font );
++	deadzone_label.SetRect( px, y, pw, rowH );
++	y += rowH;
++
++	for( int i = 0; i < 3; i++ )
++	{
 +		right[i]->SetCharSize( font );
-+		right[i]->labelW = big ? 78 : 60;
-+		right[i]->SetRect( rx, y, rightW, rowH );
-+
-+		y += rowStep;
++		right[i]->labelW = labelW;
++		right[i]->SetRect( px, y + i * rowStep, pw - invW - 12, rowH );
 +	}
 +
 +	const int bw = (int)( pw * 0.3f );
@@ -9332,7 +9346,7 @@ index b374a97..1437d8a 100644
 +}
 +ADD_COMMAND( menu_serverrefresh, UI_MenuServerRefresh_f );
 diff --git a/menus/TouchButtons.cpp b/menus/TouchButtons.cpp
-index eb3b3cc..4666b26 100644
+index eb3b3cc..1764c79 100644
 --- a/menus/TouchButtons.cpp
 +++ b/menus/TouchButtons.cpp
 @@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -9640,7 +9654,7 @@ index eb3b3cc..4666b26 100644
 +	const bool big = pw >= 1000;
 +	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
 +	const int bh = 50, gap = 12, fh = 44, rowH = 36;
-+	const int labelH = (int)( font * 1.7f );
++	const int labelH = (int)( cs16::FontH( font ) * 1.7f );
 +	const int bottomY = py + ph - bh;
 +
 +	// columns: list of buttons | texture and command | colors
