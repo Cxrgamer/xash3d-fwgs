@@ -41,6 +41,9 @@ public class XashActivity extends SDLActivity {
 	private volatile int mRenderWidth;
 	private volatile int mRenderHeight;
 
+	// -notouchhistory turns off the extra touch samples, see dispatchTouchHistory
+	private boolean mNoTouchHistory;
+
 	private static int parseIntArg(String argv, String name) {
 		String[] tokens = argv.trim().split("\\s+");
 		for (int i = 0; i + 1 < tokens.length; i++) {
@@ -97,14 +100,56 @@ public class XashActivity extends SDLActivity {
 		return copy;
 	}
 
+	// Android reads the finger several times between two frames and hands all of it over in one
+	// event, but SDL only looks at the newest position. The older ones are sent first, as moves of
+	// their own, so the game gets every sample the screen produced (like a mouse with a higher
+	// polling rate). The total movement is the same, it arrives in smaller and more exact steps.
+	private void dispatchTouchHistory(MotionEvent ev) {
+		if (mNoTouchHistory) return;
+		if (ev.getActionMasked() != MotionEvent.ACTION_MOVE) return;
+		if (!ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return;
+
+		int history = ev.getHistorySize();
+		if (history <= 0) return;
+
+		int pointers = ev.getPointerCount();
+		MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[pointers];
+		MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[pointers];
+
+		for (int i = 0; i < pointers; i++) {
+			props[i] = new MotionEvent.PointerProperties();
+			ev.getPointerProperties(i, props[i]);
+			coords[i] = new MotionEvent.PointerCoords();
+		}
+
+		// if the game stalled for long, the oldest samples are not worth sending
+		for (int h = Math.max(0, history - 64); h < history; h++) {
+			for (int i = 0; i < pointers; i++)
+				ev.getHistoricalPointerCoords(i, h, coords[i]);
+
+			MotionEvent sample = MotionEvent.obtain(ev.getDownTime(), ev.getHistoricalEventTime(h),
+				MotionEvent.ACTION_MOVE, pointers, props, coords, ev.getMetaState(), ev.getButtonState(),
+				ev.getXPrecision(), ev.getYPrecision(), ev.getDeviceId(), ev.getEdgeFlags(),
+				ev.getSource(), ev.getFlags());
+
+			try {
+				super.dispatchTouchEvent(sample);
+			} finally {
+				sample.recycle();
+			}
+		}
+	}
+
 	@Override
 	public boolean dispatchTouchEvent(MotionEvent ev) {
 		MotionEvent scaled = scaleToRenderSize(ev);
-		if (scaled == null) return super.dispatchTouchEvent(ev);
+		MotionEvent event = scaled != null ? scaled : ev;
+
 		try {
-			return super.dispatchTouchEvent(scaled);
+			dispatchTouchHistory(event);
+			return super.dispatchTouchEvent(event);
 		} finally {
-			scaled.recycle();
+			if (scaled != null) scaled.recycle();
 		}
 	}
 
@@ -124,6 +169,9 @@ public class XashActivity extends SDLActivity {
 		super.onCreate(savedInstanceState);
 
 		applyFixedRenderSize();
+
+		String launchArgs = getIntent().getStringExtra("argv");
+		mNoTouchHistory = launchArgs != null && launchArgs.contains("-notouchhistory");
 
 		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
