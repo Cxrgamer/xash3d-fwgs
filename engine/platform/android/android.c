@@ -51,6 +51,8 @@ void Android_Init( void )
 	jni.saveAndroidID = (*jni.env)->GetMethodID( jni.env, jni.actcls, "saveAndroidID", "(Ljava/lang/String;)V" );
 	jni.getWindowInsets = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getWindowInsets", "()[F" );
 	jni.setRenderSize = (*jni.env)->GetMethodID( jni.env, jni.actcls, "setRenderSize", "(II)V" );
+	if( !jni.setRenderSize )
+		(*jni.env)->ExceptionClear( jni.env ); // a missing method must not break the next JNI calls
 #endif // !XASH_SDL
 }
 
