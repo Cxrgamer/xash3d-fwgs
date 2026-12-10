@@ -158,10 +158,10 @@ index db3ec6c..80c10b2 100644
  		break;
 diff --git a/controls/CS16Style.h b/controls/CS16Style.h
 new file mode 100644
-index 0000000..f2b5caf
+index 0000000..b96739d
 --- /dev/null
 +++ b/controls/CS16Style.h
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,557 @@
 +/*
 +CS16Style.h -- flat widgets in the style of the Counter-Strike 1.6 (GoldSrc VGUI) windows
 +Copyright (C) 2026
@@ -186,6 +186,7 @@ index 0000000..f2b5caf
 +#include "Action.h"
 +#include "CheckBox.h"
 +#include "Field.h"
++#include "SpinControl.h"
 +#include "Table.h"
 +#include "ItemsHolder.h"
 +
@@ -430,7 +431,7 @@ index 0000000..f2b5caf
 +class CSValueSlider : public CMenuBaseItem
 +{
 +public:
-+	CSValueSlider() : labelW( 70 ), decimals( 0 ), m_flMin( 0 ), m_flMax( 255 ), m_flStep( 1 ), m_flCur( 0 ), m_bDrag( false ),
++	CSValueSlider() : labelW( 70 ), valueW( 56 ), decimals( 0 ), m_flMin( 0 ), m_flMax( 255 ), m_flStep( 1 ), m_flCur( 0 ), m_bDrag( false ),
 +		m_scTrackX( 0 ), m_scTrackW( 0 ), m_scThumbW( 0 ), m_scLabelW( 0 ), m_scValueW( 0 )
 +	{
 +		SetCharSize( QM_DEFAULTFONT );
@@ -453,7 +454,7 @@ index 0000000..f2b5caf
 +
 +		m_scThumbW = 12 * uiStatic.scaleX;
 +		m_scLabelW = labelW * uiStatic.scaleX;
-+		m_scValueW = 56 * uiStatic.scaleX;
++		m_scValueW = valueW * uiStatic.scaleX;
 +		m_scTrackX = m_scPos.x + m_scLabelW;
 +		m_scTrackW = m_scSize.w - m_scLabelW - m_scValueW;
 +	}
@@ -548,7 +549,7 @@ index 0000000..f2b5caf
 +		UI_FillRect( tx + m_scThumbW / 2, hy + t * 3, t, hh - t * 6, CS_LO );
 +
 +		if( decimals > 0 )
-+			snprintf( value, sizeof( value ), "%.1f", m_flCur );
++			snprintf( value, sizeof( value ), "%.*f", decimals, m_flCur );
 +		else
 +			snprintf( value, sizeof( value ), "%d", (int)floorf( m_flCur + 0.5f ));
 +		int vx = m_scTrackX + m_scTrackW + 8 * uiStatic.scaleX;
@@ -556,11 +557,55 @@ index 0000000..f2b5caf
 +	}
 +
 +	int labelW; // virtual units
-+	int decimals; // 0 or 1
++	int valueW; // virtual units
++	int decimals; // digits after the point
 +private:
 +	float m_flMin, m_flMax, m_flStep, m_flCur;
 +	bool  m_bDrag;
 +	int   m_scTrackX, m_scTrackW, m_scThumbW, m_scLabelW, m_scValueW;
++};
++
++/*
++=================
++Spin control with "<" and ">" buttons. The label is drawn at the left of the control
++(labelW virtual units wide), the control itself is the buttons and the value.
++=================
++*/
++class CSSpin : public CMenuSpinControl
++{
++public:
++	CSSpin() : labelW( 0 )
++	{
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Draw() override
++	{
++		const bool focus = m_pParent && this == m_pParent->ItemAtCursor();
++		const bool gray = ( iFlags & QMF_GRAYED ) != 0;
++		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
++		const int bw = h;
++
++		if( labelW > 0 && szName && szName[0] )
++		{
++			int lw = labelW * uiStatic.scaleX;
++			DrawText( font, x - lw, y, lw - 10 * uiStatic.scaleX, h, szName, gray ? CS_DIM : CS_TEXT, m_scChSize, QM_LEFT );
++		}
++
++		unsigned int col = gray ? CS_DIM : ( focus ? CS_YEL : CS_TEXT );
++
++		Bevel( x, y, bw, h, CS_BG, true );
++		DrawText( font, x, y, bw, h, "<", col, m_scChSize, QM_CENTER );
++		Bevel( x + w - bw, y, bw, h, CS_BG, true );
++		DrawText( font, x + w - bw, y, bw, h, ">", col, m_scChSize, QM_CENTER );
++
++		const int cx = x + bw + Px() * 2;
++		const int cw = w - bw * 2 - Px() * 4;
++		Bevel( cx, y, cw, h, CS_LIST, false );
++		DrawText( font, cx, y, cw, h, GetDisplay(), col, m_scChSize, QM_CENTER );
++	}
++
++	int labelW; // virtual units, space at the left of the control for the label
 +};
 +
 +/*
@@ -725,6 +770,19 @@ index 7a7f822..93c5d42 100644
  		}
  	}
  
+diff --git a/controls/SpinControl.h b/controls/SpinControl.h
+index 7e9b130..5b57185 100644
+--- a/controls/SpinControl.h
++++ b/controls/SpinControl.h
+@@ -52,6 +52,8 @@ public:
+ 
+ 	void ForceDisplayString( const char *display );
+ 
++	const char *GetDisplay() const { return m_szDisplay; }
++
+ 	bool bWrapAround;
+ 
+ private:
 diff --git a/controls/Table.cpp b/controls/Table.cpp
 index 391b363..f23296f 100644
 --- a/controls/Table.cpp
@@ -5151,7 +5209,7 @@ index 00deec5..42c4f26 100644
  void CMenuCreateGame::Show()
 diff --git a/menus/Crosshair.cpp b/menus/Crosshair.cpp
 new file mode 100644
-index 0000000..03d20a3
+index 0000000..2153f19
 --- /dev/null
 +++ b/menus/Crosshair.cpp
 @@ -0,0 +1,663 @@
@@ -5553,7 +5611,7 @@ index 0000000..03d20a3
 +
 +void CMenuCrosshair::_VidInit()
 +{
-+	const int winW = Q_min( (int)bound( 760.0f, uiStatic.width * 0.7f, 1000.0f ), (int)uiStatic.width - 16 );
++	const int winW = Q_min( (int)bound( 760.0f, uiStatic.width * 0.85f, 1400.0f ), (int)uiStatic.width - 16 );
 +	const int winH = 640;
 +	int px, py, pw, ph;
 +
@@ -5567,7 +5625,7 @@ index 0000000..03d20a3
 +	useXhair.SetCharSize( fnt );
 +	useXhair.SetRect( px, py, pw, rowH );
 +
-+	int prevW = (int)( pw * 0.28f );
++	int prevW = (int)( pw * 0.22f );
 +	if ( prevW < 190 )
 +		prevW = 190;
 +	const int prevX = px + pw - prevW;
@@ -5585,7 +5643,7 @@ index 0000000..03d20a3
 +		if ( w > labelW )
 +			labelW = w;
 +	}
-+	labelW = Q_min( labelW + 14, colW / 2 );
++	labelW = Q_min( labelW + 16, colW * 2 / 5 );
 +
 +	cs16::CSLabel *heads[] = { &colorHead, &shapeHead, &classicHead };
 +	for ( int i = 0; i < 4; i++ )
@@ -5818,6 +5876,330 @@ index 0000000..03d20a3
 +}
 +
 +ADD_MENU( menu_crosshair, CMenuCrosshair, UI_Crosshair_Menu );
+diff --git a/menus/GameOptions.cpp b/menus/GameOptions.cpp
+index 202e98b..89d5841 100644
+--- a/menus/GameOptions.cpp
++++ b/menus/GameOptions.cpp
+@@ -18,51 +18,42 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ */
+ 
++#include "build.h"
+ #include "Framework.h"
+ #include "keydefs.h"
+ #include "Bitmap.h"
+ #include "PicButton.h"
+-#include "SpinControl.h"
+-#include "Action.h"
+ #include "CheckBox.h"
+-
+-#define ART_BANNER			"gfx/shell/head_advoptions"
++#include "Action.h"
++#include "CS16Style.h"
++#include "FontManager.h"
+ 
+ class CMenuGameOptions : public CMenuFramework
+ {
+ public:
+-	CMenuGameOptions() : CMenuFramework("CMenuGameOptions") { }
++	CMenuGameOptions() : CMenuFramework( "CMenuGameOptions" ) { }
+ 
+-	bool KeyDown( int key ) override;
+ 	void SetNetworkMode( int maxpacket, int maxpayload, int cmdrate, int updaterate, int rate );
++
+ private:
+ 	void _Init() override;
+-	void SaveCb( );
+-	void RestoreCb( );
+-	void Restore();
+-	void GetConfig();
+-
+-	CMenuSpinControl	maxFPS;
+-	//CMenuCheckBox	hand;
+-	CMenuCheckBox	allowDownload;
+-	CMenuPicButton	allowConsole;
+-
+-	CMenuSpinControl	cmdrate, updaterate, rate;
+-	CMenuAction networkMode;
+-	CMenuCheckBox normal, dsl, slowest;
+-};
++	void _VidInit() override;
++	void Reload() override;
++	void SaveCb();
+ 
+-/*
+-=================
+-UI_GameOptions_KeyFunc
+-=================
+-*/
+-bool CMenuGameOptions::KeyDown( int key )
+-{
+-	if( UI::Key::IsEscape( key ) )
+-		Restore();
+-	return CMenuFramework::KeyDown( key );
+-}
++	static void NetModeCb( CMenuBaseItem *pSelf, void *pExtra );
++
++	cs16::CSWindow frame;
++	cs16::CSButton csDone, csCancel;
++
++	cs16::CSValueSlider maxFPS;
++	cs16::CSCheckBox allowDownload;
++	cs16::CSButton allowConsole;
++
++	cs16::CSValueSlider cmdrate, updaterate, rate;
++	cs16::CSLabel networkMode;
++	cs16::CSCheckBox normal, dsl, slowest;
++};
+ 
+ void CMenuGameOptions::SetNetworkMode( int maxpacket1, int maxpayload1, int cmdrate1, int updaterate1, int rate1 )
+ {
+@@ -72,112 +63,85 @@ void CMenuGameOptions::SetNetworkMode( int maxpacket1, int maxpayload1, int cmdr
+ 	rate.SetCurrentValue( rate1 );
+ }
+ 
++void CMenuGameOptions::NetModeCb( CMenuBaseItem *pSelf, void *pExtra )
++{
++	CMenuGameOptions *menu = (CMenuGameOptions *)pSelf->Parent();
++
++	switch ( (int)(intptr_t)pExtra )
++	{
++	case 0:
++		menu->SetNetworkMode( 1400, 0, 30, 60, 25000 );
++		break;
++	case 1:
++		menu->SetNetworkMode( 1200, 1000, 30, 60, 25000 );
++		break;
++	default:
++		menu->SetNetworkMode( 900, 700, 25, 30, 7500 );
++		break;
++	}
++	( (CMenuCheckBox *)pSelf )->bChecked = true;
++}
++
+ void CMenuGameOptions::SaveCb()
+ {
+-	maxFPS.WriteCvar();
+-	//hand.WriteCvar();
++	EngFuncs::CvarSetValue( "fps_max", maxFPS.GetCurrentValue() );
+ 	allowDownload.WriteCvar();
+-	cmdrate.WriteCvar();
+-	updaterate.WriteCvar();
+-	rate.WriteCvar();
++	EngFuncs::CvarSetValue( "cl_cmdrate", cmdrate.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "cl_updaterate", updaterate.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "rate", rate.GetCurrentValue() );
+ 
+ 	SaveAndPopMenu();
+ }
+ 
+-void CMenuGameOptions::Restore()
++void CMenuGameOptions::Reload()
+ {
+-	maxFPS.DiscardChanges();
+-	//hand.DiscardChanges();
+-	allowDownload.DiscardChanges();
+-	cmdrate.DiscardChanges();
+-	updaterate.DiscardChanges();
+-	rate.DiscardChanges();
+-}
++	CMenuFramework::Reload();
+ 
+-void CMenuGameOptions::RestoreCb()
+-{
+-	Restore();
+-	Hide();
++	maxFPS.SetCurrentValue( EngFuncs::GetCvarFloat( "fps_max" ) );
++	cmdrate.SetCurrentValue( EngFuncs::GetCvarFloat( "cl_cmdrate" ) );
++	updaterate.SetCurrentValue( EngFuncs::GetCvarFloat( "cl_updaterate" ) );
++	rate.SetCurrentValue( EngFuncs::GetCvarFloat( "rate" ) );
+ }
+ 
+-/*
+-=================
+-UI_GameOptions_Init
+-=================
+-*/
+ void CMenuGameOptions::_Init( void )
+ {
+-	banner.SetPicture( ART_BANNER );
+-	maxFPS.SetNameAndStatus( L( "FPS limit" ), L( "Cap your game frame rate" ));
+-	maxFPS.Setup( 20, 500, 20 );
+-	maxFPS.LinkCvar( "fps_max", CMenuEditable::CVAR_VALUE );
+-	maxFPS.SetRect( 360, 260, 220, 32 );
++	frame.AddTo( this, "Opciones del juego" );
+ 
+-	//hand.SetNameAndStatus( "Use left hand", "Draw gun at left side" );
+-	//hand.LinkCvar( "cl_righthand" );
+-	//hand.SetCoord( 240, 330 );
++	maxFPS.szName = "L\xC3\xADmite de FPS";
++	maxFPS.Setup( 20, 500, 20 );
+ 
+-	allowDownload.SetNameAndStatus( L( "Allow download" ), L( "Allow download of files from servers" ) );
++	allowDownload.szName = "Permitir descargas de archivos desde servidores";
+ 	allowDownload.LinkCvar( "cl_allowdownload" );
+-	allowDownload.SetCoord( 360, 315 );
+ 
+-	allowConsole.SetNameAndStatus( L( "Enable developer console" ), L( "Turns on console when engine was run without -console or -dev parameter" ));
+-	allowConsole.SetCoord( 360, 365 );
++	allowConsole.szName = "Activar la consola de desarrollador";
+ 	allowConsole.onReleased.SetCommand( false, "ui_allowconsole\n" );
+ 
+-	cmdrate.SetRect( 600, 470, 200, 32 );
++	cmdrate.szName = "cl_cmdrate";
+ 	cmdrate.Setup( 20, 60, 5 );
+-	cmdrate.LinkCvar( "cl_cmdrate", CMenuEditable::CVAR_VALUE );
+-	cmdrate.SetNameAndStatus( L( "Command rate (cl_cmdrate)" ), L( "How many commands sent to server per second" ) );
+-
+-	updaterate.SetRect( 600, 570, 200, 32 );
++	updaterate.szName = "cl_updaterate";
+ 	updaterate.Setup( 20, 100, 5 );
+-	updaterate.LinkCvar( "cl_updaterate", CMenuEditable::CVAR_VALUE );
+-	updaterate.SetNameAndStatus( L( "Update rate (cl_updaterate)" ), L( "How many updates sent from server per second" ) );
+-
+-	rate.SetRect( 600, 670, 200, 32 );
++	rate.szName = "Velocidad (rate)";
+ 	rate.Setup( 2500, 90000, 500 );
+-	rate.LinkCvar( "rate", CMenuEditable::CVAR_VALUE );
+-	rate.SetNameAndStatus( L( "Network speed (rate)" ), L( "Limit traffic (bytes per second)" ) );
+-
+-	networkMode.iFlags = QMF_INACTIVE|QMF_DROPSHADOW;
+-	networkMode.szName = L( "Select network mode:" );
+-	networkMode.colorBase = uiColorHelp;
+-	networkMode.SetCharSize( QM_BIGFONT );
+-	networkMode.SetRect( 77, 430, 400, 32 );
+-
+-	normal.SetRect( 77, 480, 32, 32 );
+-	normal.szName = L( "Normal internet connection" ); 	// Такая строка где-то уже была, поэтому в отдельный файл НЕ ВЫНОШУ !
+-	SET_EVENT_MULTI( normal.onChanged,
+-	{
+-		pSelf->GetParent(CMenuGameOptions)->SetNetworkMode( 1400, 0, 30, 60, 25000 );
+-		((CMenuCheckBox*)pSelf)->bChecked = true;
+-	});
++	rate.valueW = 84;
+ 
+-	dsl.SetRect( 77, 530, 32, 32 );
+-	dsl.szName = L( "DSL or PPTP with limited packet size" );	// И такое тоже уже было !
+-	SET_EVENT_MULTI( dsl.onChanged,
+-	{
+-		pSelf->GetParent(CMenuGameOptions)->SetNetworkMode( 1200, 1000, 30, 60, 25000 );
+-		((CMenuCheckBox*)pSelf)->bChecked = true;
+-	});
++	networkMode.szName = "Modo de red:";
++	networkMode.col = cs16::CS_YEL;
+ 
++	normal.szName = "Conexi\xC3\xB3n normal a internet";
++	normal.onChanged = CEventCallback( NetModeCb, (void *)(intptr_t)0 );
++	dsl.szName = "DSL o PPTP con tama\xC3\xB1o de paquete limitado";
++	dsl.onChanged = CEventCallback( NetModeCb, (void *)(intptr_t)1 );
++	slowest.szName = "Conexi\xC3\xB3n lenta (64 kbps)";
++	slowest.onChanged = CEventCallback( NetModeCb, (void *)(intptr_t)2 );
+ 
+-	slowest.SetRect( 77, 580, 32, 32 );
+-	slowest.szName = L( "Slow connection mode (64kbps)" );	// Было, повтор !
+-	SET_EVENT_MULTI( slowest.onChanged,
+-	{
+-		pSelf->GetParent(CMenuGameOptions)->SetNetworkMode( 900, 700, 25, 30, 7500 );
+-		((CMenuCheckBox*)pSelf)->bChecked = true;
+-	});
+-
+-	AddItem( banner );
+-	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuGameOptions::SaveCb ) );
+-	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuGameOptions::RestoreCb ) );
++	csDone.szName = "Aceptar";
++	csDone.onReleased = VoidCb( &CMenuGameOptions::SaveCb );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
+ 
++	AddItem( csDone );
++	AddItem( csCancel );
+ 	AddItem( maxFPS );
+-	//AddItem( hand );
+-
+ 	AddItem( allowDownload );
+ 	AddItem( allowConsole );
+ 	AddItem( cmdrate );
+@@ -189,17 +153,75 @@ void CMenuGameOptions::_Init( void )
+ 	AddItem( slowest );
+ 
+ 	// only for game/engine developers
+-	if( EngFuncs::GetCvarFloat( "developer" ) < 1 )
+-	{
++	if ( EngFuncs::GetCvarFloat( "developer" ) < 1 )
+ 		rate.Hide();
+-	}
+ 
+-	if( EngFuncs::GetCvarFloat( "developer" ) < 2 )
++	if ( EngFuncs::GetCvarFloat( "developer" ) < 2 )
+ 	{
+ 		cmdrate.Hide();
+ 		updaterate.Hide();
+-		rate.SetCoord( 650, 370 );
+ 	}
+ }
+ 
++void CMenuGameOptions::_VidInit()
++{
++	const int winW = (int)bound( 640.0f, uiStatic.width * 0.5f, 900.0f );
++	const int winH = 700;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 700;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 14, rowH = 44, rowStep = 52;
++	const int bottomY = py + ph - bh;
++
++	// label column of the sliders
++	const char *names[] = { "L\xC3\xADmite de FPS", "cl_cmdrate", "cl_updaterate", "Velocidad (rate)" };
++	int labelW = 0;
++	for ( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
++	{
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX );
++		if ( w > labelW )
++			labelW = w;
++	}
++	labelW += 16;
++
++	cs16::CSValueSlider *sliders[] = { &maxFPS, &cmdrate, &updaterate, &rate };
++	int y = py;
++	for ( int i = 0; i < 4; i++ )
++	{
++		sliders[i]->SetCharSize( font );
++		sliders[i]->labelW = labelW;
++		sliders[i]->SetRect( px, y, pw, rowH );
++		if ( sliders[i]->IsVisible() )
++			y += rowStep;
++	}
++
++	allowDownload.SetCharSize( font );
++	allowDownload.SetRect( px, y, pw, rowH );
++	y += rowStep + 4;
++
++	allowConsole.SetCharSize( font );
++	allowConsole.SetRect( px, y, pw, bh );
++	y += bh + gap + 10;
++
++	networkMode.SetCharSize( font );
++	networkMode.SetRect( px, y, pw, rowH );
++	y += rowH;
++
++	cs16::CSCheckBox *modes[] = { &normal, &dsl, &slowest };
++	for ( int i = 0; i < 3; i++ )
++	{
++		modes[i]->SetCharSize( font );
++		modes[i]->SetRect( px, y + i * rowStep, pw, rowH );
++	}
++
++	const int bw = (int)( pw * 0.3f );
++	csDone.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csDone.SetRect( px + pw - bw * 2 - gap, bottomY, bw, bh );
++}
++
+ ADD_MENU( menu_gameoptions, CMenuGameOptions, UI_GameOptions_Menu );
 diff --git a/menus/Gyro.cpp b/menus/Gyro.cpp
 index 1ed8bbd..6ba3c31 100644
 --- a/menus/Gyro.cpp
@@ -9819,3 +10201,750 @@ index eb3b3cc..1764c79 100644
  
  	BaseClass::Draw();
  }
+diff --git a/menus/TouchOptions.cpp b/menus/TouchOptions.cpp
+index 1f6f6db..a57b2a0 100644
+--- a/menus/TouchOptions.cpp
++++ b/menus/TouchOptions.cpp
+@@ -18,24 +18,23 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ */
+ 
++#include "build.h"
+ #include "Framework.h"
+ #include "Bitmap.h"
+-#include "Slider.h"
+ #include "PicButton.h"
+ #include "CheckBox.h"
+ #include "Table.h"
+-#include "SpinControl.h"
+ #include "Field.h"
+ #include "YesNoMessageBox.h"
+ #include "StringVectorModel.h"
+-
+-#define ART_BANNER	  	"gfx/shell/head_touch_options"
++#include "CS16Style.h"
++#include "FontManager.h"
+ 
+ class CMenuTouchOptions : public CMenuFramework
+ {
+ private:
+-	void _Init();
+-	void _VidInit();
++	void _Init() override;
++	void _VidInit() override;
+ 
+ public:
+ 	CMenuTouchOptions() : CMenuFramework( "CMenuTouchOptions" ) { }
+@@ -43,8 +42,9 @@ public:
+ 	void DeleteProfileCb( );
+ 	void ResetButtonsCb();
+ 
+-	void SaveAndPopMenu();
++	void SaveAndPopMenu() override;
+ 	void GetConfig();
++	void Reload() override;
+ 
+ 	void ResetMsgBox();
+ 	void DeleteMsgBox();
+@@ -61,27 +61,15 @@ public:
+ 		int	 firstProfile;
+ 	} model;
+ 
+-	CMenuPicButton	done;
+-
+-	CMenuSlider	lookX;
+-	CMenuSlider	lookY;
+-	CMenuSlider	moveX;
+-	CMenuSlider	moveY;
+-	CMenuCheckBox	enable;
+-	CMenuCheckBox	grid;
+-	CMenuCheckBox	nomouse;
+-	CMenuCheckBox	safearea;
+-	CMenuPicButton	reset;
+-	CMenuPicButton	save;
+-	CMenuPicButton	remove;
+-	CMenuPicButton	apply;
+-	CMenuField	profilename;
++	cs16::CSWindow frame;
++	cs16::CSButton csDone, csCancel, reset, save, remove, apply;
++	cs16::CSLabel sensHead, profHead, otherHead;
++
++	cs16::CSValueSlider lookX, lookY, moveX, moveY;
++	cs16::CSCheckBox enable, grid, nomouse, safearea, acceleration;
++	cs16::CSValueSlider gridsize, power, multiplier, exponent;
++	cs16::CSTextField profilename;
+ 	CMenuTable profiles;
+-	CMenuSpinControl gridsize;
+-	CMenuCheckBox acceleration;
+-	CMenuSlider power;
+-	CMenuSlider multiplier;
+-	CMenuSlider exponent;
+ 
+ 	// prompt dialog
+ 	CMenuYesNoMessageBox msgBox;
+@@ -128,26 +116,22 @@ void CMenuTouchOptions::CProfiliesListModel::Update( void )
+ 	}
+ }
+ 
+-/*
+-=================
+-UI_TouchOptions_SetConfig
+-=================
+-*/
+ void CMenuTouchOptions::SaveAndPopMenu( void )
+ {
+ 	grid.WriteCvar();
+-	gridsize.WriteCvar();
+-	lookX.WriteCvar();
+-	lookY.WriteCvar();
+-	moveX.WriteCvar();
+-	moveY.WriteCvar();
+ 	enable.WriteCvar();
+ 	nomouse.WriteCvar();
+ 	safearea.WriteCvar();
+ 	acceleration.WriteCvar();
+-	power.WriteCvar();
+-	multiplier.WriteCvar();
+-	exponent.WriteCvar();
++
++	EngFuncs::CvarSetValue( "touch_grid_count", gridsize.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_yaw", lookX.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_pitch", lookY.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_sidezone", moveX.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_forwardzone", moveY.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_pow_factor", power.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_pow_mult", multiplier.GetCurrentValue() );
++	EngFuncs::CvarSetValue( "touch_exp_mult", exponent.GetCurrentValue() );
+ 
+ 	CMenuFramework::SaveAndPopMenu();
+ }
+@@ -155,18 +139,25 @@ void CMenuTouchOptions::SaveAndPopMenu( void )
+ void CMenuTouchOptions::GetConfig( void )
+ {
+ 	grid.UpdateEditable();
+-	gridsize.UpdateEditable();
+-	lookX.UpdateEditable();
+-	lookY.UpdateEditable();
+-	moveX.UpdateEditable();
+-	moveY.UpdateEditable();
+ 	enable.UpdateEditable();
+ 	nomouse.UpdateEditable();
+ 	safearea.UpdateEditable();
+ 	acceleration.UpdateEditable();
+-	power.UpdateEditable();
+-	multiplier.UpdateEditable();
+-	exponent.UpdateEditable();
++
++	gridsize.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_grid_count" ) );
++	lookX.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_yaw" ) );
++	lookY.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_pitch" ) );
++	moveX.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_sidezone" ) );
++	moveY.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_forwardzone" ) );
++	power.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_pow_factor" ) );
++	multiplier.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_pow_mult" ) );
++	exponent.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_exp_mult" ) );
++}
++
++void CMenuTouchOptions::Reload()
++{
++	CMenuFramework::Reload();
++	GetConfig();
+ }
+ 
+ void CMenuTouchOptions::ResetMsgBox()
+@@ -299,106 +290,94 @@ void CMenuTouchOptions::ResetButtonsCb()
+ 	GetConfig();
+ }
+ 
+-/*
+-=================
+-UI_TouchOptions_Init
+-=================
+-*/
+ void CMenuTouchOptions::_Init( void )
+ {
+-	banner.SetPicture(ART_BANNER);
++	frame.AddTo( this, "Opciones t\xC3\xA1" "ctiles" );
+ 
+-	done.szName = L( "Done" );
+-	done.SetPicture( PC_DONE );
+-	done.onReleased = VoidCb( &CMenuTouchOptions::SaveAndPopMenu );
++	sensHead.szName = "Sensibilidad";
++	sensHead.col = cs16::CS_YEL;
++	profHead.szName = "Perfiles";
++	profHead.col = cs16::CS_YEL;
++	otherHead.szName = "Opciones";
++	otherHead.col = cs16::CS_YEL;
+ 
+-	lookX.SetNameAndStatus( L( "Look X" ), L( "Horizontal look sensitivity" ) );
++	lookX.szName = "Mirar X";
+ 	lookX.Setup( 50, 500, 5 );
+-	lookX.LinkCvar( "touch_yaw" );
+-
+-	lookY.SetNameAndStatus( L( "Look Y" ), L( "Vertical look sensitivity" ) );
++	lookY.szName = "Mirar Y";
+ 	lookY.Setup( 50, 500, 5 );
+-	lookY.LinkCvar( "touch_pitch" );
+-
+-	moveX.SetNameAndStatus( L( "Side" ), L( "Side movement sensitivity" ) );
+-	moveX.Setup( 0.02, 1.0, 0.05 );
+-	moveX.LinkCvar( "touch_sidezone" );
+-
+-	moveY.SetNameAndStatus( L( "Forward" ), L( "Forward movement sensitivity" ) );
+-	moveY.Setup( 0.02, 1.0, 0.05 );
+-	moveY.LinkCvar( "touch_forwardzone" );
+-
+-	gridsize.szStatusText = L( "Set grid size" );
+-	gridsize.Setup( 25, 100, 5 );
+-	gridsize.LinkCvar( "touch_grid_count", CMenuEditable::CVAR_VALUE );
+-
+-	grid.SetNameAndStatus( L( "Grid" ), L( "Enable or disable grid" ) );
++	moveX.szName = "Lateral";
++	moveX.Setup( 0.02f, 1.0f, 0.01f );
++	moveX.decimals = 2;
++	moveY.szName = "Adelante";
++	moveY.Setup( 0.02f, 1.0f, 0.01f );
++	moveY.decimals = 2;
++
++	grid.szName = "Cuadr\xC3\xAD" "cula";
+ 	grid.LinkCvar( "touch_grid_enable" );
++	gridsize.szName = "Tama\xC3\xB1o";
++	gridsize.Setup( 25, 100, 5 );
+ 
+-	enable.SetNameAndStatus( L( "Enable touch" ), L( "Enable or disable touch controls" ) );
++	enable.szName = "Activar controles t\xC3\xA1" "ctiles";
+ 	enable.LinkCvar( "touch_enable" );
+-
+-	nomouse.SetNameAndStatus( L( "Ignore mouse" ), L( "Ignore mouse input" ) );
++	nomouse.szName = "Ignorar el mouse";
+ 	nomouse.LinkCvar( "m_ignore" );
+-
+-	safearea.SetNameAndStatus( L( "Avoid screen notch" ), L( "Keep touch controls clear of the screen notch and camera cutout" ) );
++	safearea.szName = "Evitar el notch de la pantalla";
+ 	safearea.LinkCvar( "touch_safearea" );
+-
+-	acceleration.SetNameAndStatus( L( "Enable acceleration" ), L( "Nonlinear looking (touch_nonlinear_look)" ) );
++	acceleration.szName = "Activar aceleraci\xC3\xB3n";
+ 	acceleration.LinkCvar( "touch_nonlinear_look" );
+ 
+-	power.SetNameAndStatus( L( "Power factor" ), L( "Power acceleration factor (touch_pow_factor)" ) );
+-	power.Setup( 1, 1.7, 0.05 );
+-	power.LinkCvar( "touch_pow_factor" );
+-
+-	multiplier.SetNameAndStatus( L( "Power multiplier" ), L( "Pre-multiplier for pow (touch_pow_mult)" ) );
++	power.szName = "Factor de potencia";
++	power.Setup( 1.0f, 1.7f, 0.01f );
++	power.decimals = 2;
++	multiplier.szName = "Multiplicador";
+ 	multiplier.Setup( 100, 1000, 1 );
+-	multiplier.LinkCvar( "touch_pow_mult" );
+-
+-	exponent.SetNameAndStatus( L( "Exponent" ), L( "Exponent factor, more aggressive (touch_exp_mult)" ) );
++	multiplier.valueW = 70;
++	exponent.szName = "Exponente";
+ 	exponent.Setup( 0, 100, 1 );
+-	exponent.LinkCvar( "touch_exp_mult" );
+ 
++	profiles.SetCharSize( QM_LISTFONT );
+ 	profiles.SetModel( &model );
++	cs16::StyleTable( profiles );
+ 	UpdateProfilies();
+ 	profiles.onChanged = VoidCb( &CMenuTouchOptions::UpdateProfilies );
+ 
+-	profilename.szName = L( "New Profile:" );
++	profilename.szName = "Nuevo perfil:";
+ 	profilename.iMaxLength = 16;
+ 
+-	reset.szName = L( "Reset" );
+-	reset.SetPicture( PC_TOUCH_RESET );
++	reset.szName = "Restablecer";
+ 	reset.onReleased = VoidCb( &CMenuTouchOptions::ResetMsgBox );
+-
+-	remove.SetNameAndStatus( L( "Delete" ), L( "Delete saved game" ) );
+-	remove.SetPicture( PC_DELETE );
++	remove.szName = "Eliminar";
+ 	remove.onReleased = VoidCb( &CMenuTouchOptions::DeleteMsgBox );
+-
+-	apply.SetNameAndStatus( L( "Activate" ), L( "Apply selected profile" ) );
+-	apply.SetPicture( PC_ACTIVATE );
++	apply.szName = "Activar";
+ 	apply.onReleased = VoidCb( &CMenuTouchOptions::Apply );
+-
+-	save.SetNameAndStatus( L( "GameUI_Save" ), L( "Save new profile" ) );
+-	save.SetPicture( PC_TOUCH_SAVE );
++	save.szName = "Guardar";
+ 	save.onReleased = VoidCb( &CMenuTouchOptions::Save );
+ 
++	csDone.szName = "Aceptar";
++	csDone.onReleased = VoidCb( &CMenuTouchOptions::SaveAndPopMenu );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
++
+ 	msgBox.SetPositiveButton( L( "GameUI_OK" ), PC_OK );
+ 	msgBox.Link( this );
+-	
+-	AddItem( banner );
+-	AddItem( done );
++
++	AddItem( csDone );
++	AddItem( csCancel );
++	AddItem( reset );
++	AddItem( sensHead );
++	AddItem( profHead );
++	AddItem( otherHead );
+ 	AddItem( lookX );
+ 	AddItem( lookY );
+ 	AddItem( moveX );
+ 	AddItem( moveY );
+-	AddItem( reset );
+-	AddItem( profiles );
+-	AddItem( save );
+-	AddItem( profilename );
+-	AddItem( remove );
+-	AddItem( apply );
+ 	AddItem( grid );
+ 	AddItem( gridsize );
++	AddItem( profiles );
++	AddItem( apply );
++	AddItem( remove );
++	AddItem( profilename );
++	AddItem( save );
+ 	AddItem( enable );
+ 	AddItem( nomouse );
+ 	AddItem( safearea );
+@@ -410,37 +389,96 @@ void CMenuTouchOptions::_Init( void )
+ 
+ void CMenuTouchOptions::_VidInit( void )
+ {
+-	int sliders_x = 72;
+-	int sliders_w = 210;
+-	int profile_x = 330;
+-	int profile_w = 320 + uiStatic.width - 1024;
+-	int other_x = 680 + uiStatic.width - 1024;
+-
+-	lookX.SetCoord( sliders_x, 280 );
+-	lookY.SetCoord( sliders_x, 340 );
+-	moveX.SetCoord( sliders_x, 400 );
+-	moveY.SetCoord( sliders_x, 460 );
+-	gridsize.SetRect( sliders_x, 580, sliders_w, 30 );
+-	grid.SetCoord( sliders_x, 520 );
+-	done.SetCoord ( sliders_x, 680 );
+-	reset.SetCoord( sliders_x, 630 );
+-
+-	profiles.SetRect( profile_x, 230, profile_w, 270 );
+-	profilename.SetRect( profile_x, 610, 205, 32 );
+-	save.SetCoord( profile_x + 220, 610 );
+-	remove.SetCoord( profile_x + profile_w - 120, 510 );
+-	remove.size.w = 100;
+-	apply.SetCoord( profile_x + 30, 510 );
+-	apply.size.w = 120;
+-
+-	enable.SetCoord( other_x, 255 );
+-	nomouse.SetCoord( other_x, 305 );
+-	safearea.SetCoord( other_x, 355 );
+-	acceleration.SetCoord( other_x, 405 );
+-	power.SetCoord( other_x, 485 );
+-	multiplier.SetCoord( other_x, 565 );
+-	exponent.SetCoord( other_x, 645 );
++	const int winW = Q_min( (int)bound( 900.0f, uiStatic.width * 0.85f, 1400.0f ), (int)uiStatic.width - 16 );
++	const int winH = 660;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 1000;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gapV = 14, rowH = 44, rowStep = 52, colGap = 24;
++	const int bottomY = py + ph - bh;
++
++	const int wA = (int)( pw * 0.30f );
++	const int wB = (int)( pw * 0.36f );
++	const int wC = pw - wA - wB - colGap * 2;
++	const int xA = px, xB = px + wA + colGap, xC = xB + wB + colGap;
++
++	cs16::CSLabel *heads[] = { &sensHead, &profHead, &otherHead };
++	for ( int i = 0; i < 3; i++ )
++		heads[i]->SetCharSize( font );
++	sensHead.SetRect( xA, py, wA, rowH );
++	profHead.SetRect( xB, py, wB, rowH );
++	otherHead.SetRect( xC, py, wC, rowH );
++
++	// label column of the sliders
++	const char *names[] = { "Mirar X", "Mirar Y", "Lateral", "Adelante", "Tama\xC3\xB1o", "Factor de potencia", "Multiplicador", "Exponente" };
++	int labelA = 0, labelC = 0;
++	for ( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
++	{
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++		if ( i < 5 && w > labelA )
++			labelA = w;
++		if ( i >= 5 && w > labelC )
++			labelC = w;
++	}
++
++	const int y0 = py + rowH;
+ 
++	cs16::CSValueSlider *sa[] = { &lookX, &lookY, &moveX, &moveY };
++	for ( int i = 0; i < 4; i++ )
++	{
++		sa[i]->SetCharSize( font );
++		sa[i]->labelW = labelA;
++		sa[i]->SetRect( xA, y0 + i * rowStep, wA, rowH );
++	}
++	grid.SetCharSize( font );
++	grid.SetRect( xA, y0 + 4 * rowStep + gapV, wA, rowH );
++	gridsize.SetCharSize( font );
++	gridsize.labelW = labelA;
++	gridsize.SetRect( xA, y0 + 5 * rowStep + gapV, wA, rowH );
++
++	// profiles: list, activate/delete, new profile
++	const int labelH = (int)( cs16::FontH( font ) * 1.7f );
++	const int fieldY = bottomY - gapV - bh;
++	const int btnY = fieldY - labelH - gapV - bh;
++	profiles.SetRect( xB, y0, wB, btnY - gapV - y0 );
++	const int hw = ( wB - gapV ) / 2;
++	apply.SetCharSize( font );
++	remove.SetCharSize( font );
++	apply.SetRect( xB, btnY, hw, bh );
++	remove.SetRect( xB + hw + gapV, btnY, hw, bh );
++
++	const int saveW = (int)( wB * 0.32f );
++	profilename.SetCharSize( font );
++	profilename.SetRect( xB, fieldY, wB - saveW - gapV, bh );
++	save.SetCharSize( font );
++	save.SetRect( xB + wB - saveW, fieldY, saveW, bh );
++
++	cs16::CSCheckBox *cc[] = { &enable, &nomouse, &safearea, &acceleration };
++	for ( int i = 0; i < 4; i++ )
++	{
++		cc[i]->SetCharSize( font );
++		cc[i]->SetRect( xC, y0 + i * rowStep, wC, rowH );
++	}
++	cs16::CSValueSlider *sc[] = { &power, &multiplier, &exponent };
++	for ( int i = 0; i < 3; i++ )
++	{
++		sc[i]->SetCharSize( font );
++		sc[i]->labelW = labelC;
++		sc[i]->SetRect( xC, y0 + 4 * rowStep + gapV + i * rowStep, wC, rowH );
++	}
++
++	const int bw = (int)( pw * 0.17f );
++	reset.SetCharSize( font );
++	csDone.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	reset.SetRect( xA, bottomY, wA, bh );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csDone.SetRect( px + pw - bw * 2 - gapV, bottomY, bw, bh );
++
++	GetConfig();
+ }
+ 
+ ADD_MENU( menu_touchoptions, CMenuTouchOptions, UI_TouchOptions_Menu );
+diff --git a/menus/dynamic/ScriptMenu.cpp b/menus/dynamic/ScriptMenu.cpp
+index 2c601f7..832f32f 100644
+--- a/menus/dynamic/ScriptMenu.cpp
++++ b/menus/dynamic/ScriptMenu.cpp
+@@ -29,6 +29,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "Field.h"
+ #include "ItemsHolder.h"
+ #include "Action.h"
++#include "CS16Style.h"
++#include "FontManager.h"
+ 
+ #define ART_BANNER_SERVER "gfx/shell/head_advoptions"
+ #define ART_BANNER_USER "gfx/shell/head_gameopts"
+@@ -37,16 +39,24 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ class CMenuScriptConfigPage : public CMenuItemsHolder
+ {
+ public:
++	enum Kind { KIND_CHECK, KIND_SPIN, KIND_TEXT };
++
+ 	CMenuScriptConfigPage();
+ 	~CMenuScriptConfigPage() override;
+ 
+-	bool IsItemFits( CMenuEditable &item );
+-	void PrepareItem( CMenuEditable &item );
++	// rows are in units of the row step, a text field takes two
++	bool IsItemFits( int rows ) const;
++	void AddRow( CMenuEditable *item, Kind kind );
++	void Layout( int w, EFontSizes font );
+ 	void Save();
+ 
++	static const int ROW_H = 44;
++	static const int ROW_STEP = 48;
++	static const int MAX_ROWS = 10;
++
+ private:
+-	int m_iCurrentHeight;
+-	int m_iPadding;
++	int m_iRows;
++	CUtlVector<int> m_kinds;
+ };
+ 
+ class CMenuScriptConfig : public CMenuFramework
+@@ -73,12 +83,13 @@ public:
+ 	scrvardef_t *m_pVars;
+ 
+ private:
+-	CMenuSpinControl pageSelector;
+-	// CMenuAction unavailable;
++	cs16::CSWindow frame;
++	cs16::CSButton csDone, csCancel;
++	cs16::CSSpin pageSelector;
+ 
+ 	void FreeItems( void );
+-
+ 	void _Init() override;
++	void _VidInit() override;
+ 
+ 	const char *m_szConfig;
+ 	int m_iVarsCount;
+@@ -88,12 +99,9 @@ private:
+ 	bool m_bIsSettingsConfig;
+ };
+ 
+-CMenuScriptConfigPage::CMenuScriptConfigPage() : CMenuItemsHolder()
++CMenuScriptConfigPage::CMenuScriptConfigPage() : CMenuItemsHolder(), m_iRows( 0 )
+ {
+ 	m_bWrapCursor = false; // Don't cycle in page
+-	m_iCurrentHeight = 0;
+-	m_iPadding = 16;
+-	SetRect( 360, 230, 660, 440 );
+ }
+ 
+ CMenuScriptConfigPage::~CMenuScriptConfigPage()
+@@ -104,17 +112,47 @@ CMenuScriptConfigPage::~CMenuScriptConfigPage()
+ 	}
+ }
+ 
+-bool CMenuScriptConfigPage::IsItemFits(CMenuEditable &item)
++bool CMenuScriptConfigPage::IsItemFits( int rows ) const
+ {
+-	if( m_iCurrentHeight + item.size.h + m_iPadding >= size.h )
+-		return false;
+-	return true;
++	return m_iRows + rows <= MAX_ROWS;
+ }
+ 
+-void CMenuScriptConfigPage::PrepareItem(CMenuEditable &item)
++void CMenuScriptConfigPage::AddRow( CMenuEditable *item, Kind kind )
+ {
+-	item.SetCoord( 0, m_iCurrentHeight );
+-	m_iCurrentHeight += item.size.h + m_iPadding;
++	m_iRows += ( kind == KIND_TEXT ) ? 2 : 1;
++	m_kinds.AddToTail( kind );
++	AddItem( item );
++}
++
++void CMenuScriptConfigPage::Layout( int w, EFontSizes fnt )
++{
++	const int ctrlW = Q_min( 300, w * 2 / 5 );
++	const int labelH = (int)( cs16::FontH( fnt ) * 1.7f );
++	int y = 0;
++
++	for( int i = 0; i < m_pItems.Count() && i < m_kinds.Count(); i++ )
++	{
++		CMenuBaseItem *item = m_pItems[i];
++
++		item->SetCharSize( fnt );
++
++		switch( m_kinds[i] )
++		{
++		case KIND_CHECK:
++			item->SetRect( 0, y, w, ROW_H );
++			y += ROW_STEP;
++			break;
++		case KIND_SPIN:
++			item->SetRect( w - ctrlW, y, ctrlW, ROW_H );
++			( (cs16::CSSpin *)item )->labelW = w - ctrlW;
++			y += ROW_STEP;
++			break;
++		default:
++			item->SetRect( 0, y + labelH, w, ROW_H );
++			y += ROW_STEP * 2;
++			break;
++		}
++	}
+ }
+ 
+ void CMenuScriptConfigPage::Save()
+@@ -316,20 +354,22 @@ static void ScriptCvarWriteSync( CMenuBaseItem *pSelf, void *pExtra )
+ 
+ void CMenuScriptConfig::_Init( void )
+ {
+-	AddItem( banner );
+-	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuScriptConfig::SaveAndPopMenu ) );
+-	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuScriptConfig::Hide ) );
++	frame.AddTo( this, szName ? szName : "Opciones" );
++
++	csDone.szName = "Aceptar";
++	csDone.onReleased = VoidCb( &CMenuScriptConfig::SaveAndPopMenu );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuScriptConfig::Hide );
++	AddItem( csDone );
++	AddItem( csCancel );
+ 
+ 	if( !m_pVars )
+ 		return;
+ 
+-	// RemoveItem( unavailable );
+-	pageSelector.SetRect( 780, 180, 160, 32 );
++	pageSelector.szName = "P\xC3\xA1gina";
+ 	AddItem( pageSelector );
+ 
+-
+ 	CMenuScriptConfigPage *page = new CMenuScriptConfigPage;
+-	page->SetRect( 340, 255, 660, 500 );
+ 	page->iFlags &= ~(QMF_GRAYED|QMF_INACTIVE|QMF_MOUSEONLY);
+ 	page->Show();
+ 	m_iCurrentPage = 0;
+@@ -341,6 +381,7 @@ void CMenuScriptConfig::_Init( void )
+ 	{
+ 		CMenuEditable *editable;
+ 		CMenuEditable::cvarType_e cvarType;
++		CMenuScriptConfigPage::Kind kind = CMenuScriptConfigPage::KIND_SPIN;
+ 
+ #if IGNORE_ALREADY_USED_CVARS
+ 		if( !stricmp( var->name, "hostname") ||
+@@ -353,9 +394,10 @@ void CMenuScriptConfig::_Init( void )
+ 		{
+ 		case T_BOOL:
+ 		{
+-			CMenuCheckBox *checkbox = new CMenuCheckBox;
++			cs16::CSCheckBox *checkbox = new cs16::CSCheckBox;
+ 
+ 			editable = checkbox;
++			kind = CMenuScriptConfigPage::KIND_CHECK;
+ 			cvarType = CMenuEditable::CVAR_VALUE;
+ 
+ 			editable->onCvarGet = m_bIsSettingsConfig ? ScriptCvarGetNoSync : ScriptCvarGetSync;
+@@ -366,7 +408,7 @@ void CMenuScriptConfig::_Init( void )
+ 		}
+ 		case T_NUMBER:
+ 		{
+-			CMenuSpinControl *spinControl = new CMenuSpinControl;
++			cs16::CSSpin *spinControl = new cs16::CSSpin;
+ 			float fMin, fMax;
+ 
+ 			if( var->number.fMin == -1 ) fMin = -9999;
+@@ -388,9 +430,10 @@ void CMenuScriptConfig::_Init( void )
+ 		}
+ 		case T_STRING:
+ 		{
+-			CMenuField *field = new CMenuField;
++			cs16::CSTextField *field = new cs16::CSTextField;
+ 			field->iMaxLength = CS_SIZE;
+ 			editable = field;
++			kind = CMenuScriptConfigPage::KIND_TEXT;
+ 			cvarType = CMenuEditable::CVAR_STRING;
+ 
+ 			editable->onCvarGet = m_bIsSettingsConfig ? ScriptCvarGetNoSync : ScriptCvarGetSync;
+@@ -401,7 +444,7 @@ void CMenuScriptConfig::_Init( void )
+ 		}
+ 		case T_LIST:
+ 		{
+-			CMenuSpinControl *spinControl = new CMenuSpinControl;
++			cs16::CSSpin *spinControl = new cs16::CSSpin;
+ 
+ 			spinControl->Setup( var->list.pModel );
+ 			spinControl->onCvarGet = ListItemCvarGetCb;
+@@ -415,40 +458,70 @@ void CMenuScriptConfig::_Init( void )
+ 		default: continue;
+ 		}
+ 
+-		if( var->type != T_BOOL )
+-			editable->SetSize( 300, 32 );
+-
+-		editable->iFlags |= QMF_NOTIFY;
+-		// editable->szName = var->name;
+-		editable->szStatusText = L( var->desc );
+-		editable->SetCharSize( QM_SMALLFONT );
++		// the description is the label of the option
++		editable->szName = L( var->desc );
+ 		editable->LinkCvar( var->name, cvarType );
+ 		editable->iFlags &= ~(QMF_GRAYED|QMF_INACTIVE|QMF_MOUSEONLY);
+ 		editable->Show();
+ 
+ 		// create new page
+-		if( !page->IsItemFits( *editable ) )
++		if( !page->IsItemFits( kind == CMenuScriptConfigPage::KIND_TEXT ? 2 : 1 ) )
+ 		{
+ 			page = new CMenuScriptConfigPage;
+ 			page->Hide();
+ 			page->iFlags &= ~(QMF_GRAYED|QMF_INACTIVE);
+-			page->SetRect( 340, 255, 660, 440 );
+ 
+ 			AddItem( page );
+ 			m_iPagesCount++;
+ 		}
+ 
+-		page->PrepareItem( *editable );
+-		page->AddItem( editable );
++		page->AddRow( editable, kind );
+ 	}
+ 
+-
+ 	pageSelector.SetInactive(false);
+ 	pageSelector.Setup( 1, m_iPagesCount, 1 );
+ 	pageSelector.SetCurrentValue( 1 );
+ 	pageSelector.onChanged = VoidCb( &CMenuScriptConfig::FlipMenu );
+ }
+ 
++void CMenuScriptConfig::_VidInit( void )
++{
++	const int winW = Q_min( (int)bound( 760.0f, uiStatic.width * 0.6f, 1000.0f ), (int)uiStatic.width - 16 );
++	const int winH = 700;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 800;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 14, rowH = 44;
++	const int bottomY = py + ph - bh;
++
++	const int bw = (int)( pw * 0.3f );
++	csDone.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csDone.SetRect( px + pw - bw * 2 - gap, bottomY, bw, bh );
++
++	if( !m_pVars )
++		return;
++
++	pageSelector.SetCharSize( font );
++	pageSelector.labelW = 140;
++	pageSelector.SetRect( px + pw - 260, py, 260, rowH );
++
++	const int pageY = py + rowH + gap + 8;
++	const int pageH = CMenuScriptConfigPage::ROW_STEP * CMenuScriptConfigPage::MAX_ROWS;
++
++	for( int i = m_iPagesIndex, j = 0; j < m_iPagesCount; i++, j++ )
++	{
++		CMenuScriptConfigPage *page = (CMenuScriptConfigPage *)m_pItems[i];
++
++		page->SetRect( px, pageY, pw, pageH );
++		page->Layout( pw, font );
++	}
++}
++
+ void CMenuScriptConfig::SetScriptConfig(const char *path, bool bIsSettings, bool earlyInit)
+ {
+ 	if( m_szConfig && m_pVars && !stricmp( m_szConfig, path ) )
+@@ -481,15 +554,13 @@ ADD_MENU3( menu_useroptions, CMenuScriptConfig, UI_AdvUserOptions_Menu );
+ 
+ void UI_AdvServerOptions_Menu()
+ {
+-	menu_serveroptions->banner.SetPicture( ART_BANNER_SERVER );
+-	menu_serveroptions->szName = L( "Server Options" );
++	menu_serveroptions->szName = "Opciones del servidor";
+ 	menu_serveroptions->Show();
+ }
+ 
+ void UI_AdvUserOptions_Menu()
+ {
+-	menu_useroptions->banner.SetPicture( ART_BANNER_USER );
+-	menu_useroptions->szName = L( "GameUI_MultiplayerAdvanced" );
++	menu_useroptions->szName = "Opciones avanzadas";
+ 	menu_useroptions->Show();
+ }
+ 
