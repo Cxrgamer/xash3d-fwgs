@@ -35,6 +35,7 @@ struct jnimethods_s
 	jmethodID getAndroidID;
 	jmethodID saveAndroidID;
 	jmethodID getWindowInsets;
+	jmethodID setRenderSize;
 } jni;
 
 void Android_Init( void )
@@ -49,6 +50,7 @@ void Android_Init( void )
 	jni.getAndroidID = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getAndroidID", "()Ljava/lang/String;" );
 	jni.saveAndroidID = (*jni.env)->GetMethodID( jni.env, jni.actcls, "saveAndroidID", "(Ljava/lang/String;)V" );
 	jni.getWindowInsets = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getWindowInsets", "()[F" );
+	jni.setRenderSize = (*jni.env)->GetMethodID( jni.env, jni.actcls, "setRenderSize", "(II)V" );
 #endif // !XASH_SDL
 }
 
@@ -144,4 +146,20 @@ void Android_GetWindowInsets( float insets[4] )
 	jfloatArray result = (*jni.env)->CallObjectMethod( jni.env, jni.activity, jni.getWindowInsets );
 	(*jni.env)->GetFloatArrayRegion( jni.env, result, 0, 4, insets );
 	(*jni.env)->DeleteLocalRef( jni.env, result );
+}
+
+/*
+========================
+Android_SetRenderSize
+
+Changes the size of the surface the game renders into, the system stretches it over the screen.
+0x0 means the native screen size.
+========================
+*/
+void Android_SetRenderSize( int width, int height )
+{
+	if( !jni.env || !jni.activity || !jni.setRenderSize )
+		return;
+
+	(*jni.env)->CallVoidMethod( jni.env, jni.activity, jni.setRenderSize, width, height );
 }

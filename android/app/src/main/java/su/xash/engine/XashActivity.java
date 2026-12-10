@@ -2,6 +2,7 @@ package su.xash.engine;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.graphics.Matrix;
@@ -59,14 +60,24 @@ public class XashActivity extends SDLActivity {
 	}
 
 	// Render into a fixed size surface (-width/-height) and let Android stretch it to the whole screen.
+	// A size picked in the game's video menu is remembered and wins over the command line.
 	private void applyFixedRenderSize() {
 		if (mSurface == null) return;
 
-		String argv = getIntent().getStringExtra("argv");
-		if (argv == null) return;
+		int w = 0, h = 0;
 
-		int w = parseIntArg(argv, "-width");
-		int h = parseIntArg(argv, "-height");
+		SharedPreferences prefs = getSharedPreferences("xash_preferences", MODE_PRIVATE);
+		if (prefs.getBoolean("render_size_set", false)) {
+			w = prefs.getInt("render_width", 0);
+			h = prefs.getInt("render_height", 0);
+		} else {
+			String argv = getIntent().getStringExtra("argv");
+			if (argv == null) return;
+
+			w = parseIntArg(argv, "-width");
+			h = parseIntArg(argv, "-height");
+		}
+
 		if (w < 320 || h < 200) return;
 
 		mRenderWidth = w;
@@ -75,6 +86,35 @@ public class XashActivity extends SDLActivity {
 		// SDL adds the surface with wrap_content, which would shrink the view to the fixed size
 		mSurface.setLayoutParams(new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 		mSurface.getHolder().setFixedSize(w, h);
+	}
+
+	// Called by the engine (video menu, vid_setmode) to change the render size while the game runs.
+	// 0x0 goes back to the native size. SDL gets the new surface size and sends a resize event,
+	// so the window and the GL context stay alive.
+	private void setRenderSize(final int w, final int h) {
+		getSharedPreferences("xash_preferences", MODE_PRIVATE).edit()
+			.putBoolean("render_size_set", true)
+			.putInt("render_width", w)
+			.putInt("render_height", h)
+			.apply();
+
+		runOnUiThread(new Runnable() {
+			@Override
+			public void run() {
+				if (mSurface == null) return;
+
+				if (w >= 320 && h >= 200) {
+					mRenderWidth = w;
+					mRenderHeight = h;
+					mSurface.setLayoutParams(new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+					mSurface.getHolder().setFixedSize(w, h);
+				} else {
+					mRenderWidth = 0;
+					mRenderHeight = 0;
+					mSurface.getHolder().setSizeFromLayout();
+				}
+			}
+		});
 	}
 
 	// Touch and mouse positions arrive in real screen pixels, SDL expects them in render surface pixels.
@@ -390,7 +430,7 @@ public class XashActivity extends SDLActivity {
 		String[] args = argv.split(" ");
 
 		// tell the engine the real screen size, so it can compute the FOV for it
-		if (mRenderWidth > 0 && parseIntArg(argv, "-dispwidth") == 0) {
+		if (parseIntArg(argv, "-dispwidth") == 0) {
 			int vw = mSurface != null ? mSurface.getWidth() : 0;
 			int vh = mSurface != null ? mSurface.getHeight() : 0;
 			if (vw <= 0 || vh <= 0) {

@@ -10639,6 +10639,754 @@ index 1f6f6db..a57b2a0 100644
  }
  
  ADD_MENU( menu_touchoptions, CMenuTouchOptions, UI_TouchOptions_Menu );
+diff --git a/menus/VideoModes.cpp b/menus/VideoModes.cpp
+index 28f1ef6..ec59e37 100644
+--- a/menus/VideoModes.cpp
++++ b/menus/VideoModes.cpp
+@@ -18,22 +18,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ */
+ 
++#include "build.h"
+ #include "Framework.h"
+ #include "MenuStrings.h"
+ #include "Table.h"
+ #include "CheckBox.h"
+-#include "YesNoMessageBox.h"
+ #include "SpinControl.h"
+ #include "utlvector.h"
+ #include "StringArrayModel.h"
++#include "CS16Style.h"
++#include "FontManager.h"
+ 
+-#define ART_BANNER		"gfx/shell/head_vidmodes"
+-
+-// TODO:
+-// - Get rid of vid mode strings, always compare the Width X Height of the window
+-//   Because if user has resized the window, or set it to cmdline, it will go
+-//   out of sync with the vid mode strings list
+-//   Doing this, however, will require API extension
++// Video modes. The list comes from the video backend. On mobile the system window is always
++// fullscreen and the game renders into a surface of any size that is stretched over the screen,
++// so the list also has scaled versions of the native size and the width/height can be typed.
+ 
+ class CMenuVidModesModel : public CMenuBaseArrayModel
+ {
+@@ -41,16 +39,27 @@ public:
+ 	void Update() override;
+ 	int GetRows() const override
+ 	{
+-		return m_szModes.Count();
++		return m_modes.Count();
+ 	}
+ 
+ 	const char *GetText( int line ) override
+ 	{
+-		return m_szModes[line];
++		return m_modes[line].text;
+ 	}
+ 
++	int Width( int line ) const { return m_modes[line].w; }
++	int Height( int line ) const { return m_modes[line].h; }
++	int Find( int w, int h ) const;
++	void Add( int w, int h, const char *note );
++	void SetCurrent( int w, int h );
++
+ private:
+-	CUtlVector<const char *> m_szModes;
++	struct mode_t
++	{
++		int w, h;
++		char text[64];
++	};
++	CUtlVector<mode_t> m_modes;
+ };
+ 
+ class CMenuRenderersModel : public CMenuBaseArrayModel
+@@ -95,18 +104,23 @@ class CMenuVidModes : public CMenuFramework
+ {
+ private:
+ 	void _Init() override;
++	void _VidInit() override;
+ 	void Reload() override;
+ 	void Draw() override; // put test mode timer here
+ 
+ public:
+-	CMenuVidModes() : CMenuFramework( "CMenuVidModes" ), restartMsgBox( true ), testModeTimer( 0 ) { }
++	CMenuVidModes() : CMenuFramework( "CMenuVidModes" ), ovDim( cs16::CSBox::DIM ), ovBox( cs16::CSBox::WINDOW ), testModeTimer( 0 ), overlay( 0 ) { }
+ 
+-	void SetMode( int mode );
+ 	void SetMode( int w, int h );
+ 	void SetConfig();
+ 	void RevertChanges();
+-	void ApplyChanges();
+ 	void FinalizeChanges();
++	void OnOverlayYes();
++	void OnOverlayNo();
++	void OnListChanged();
++	void ShowOverlay( int mode );
++	void HideOverlay();
++	void SyncOverlay();
+ 
+ 	void GetConfig();
+ 
+@@ -114,19 +128,27 @@ public:
+ 	void WriteRendererConfig();
+ 	bool IsRendererChanged();
+ 
+-	CMenuCheckBox	vsync;
++	cs16::CSWindow frame;
++	cs16::CSButton csApply, csCancel;
++	cs16::CSLabel resHead, customHead, sizeSep;
++	cs16::CSCheckBox vsync;
++	cs16::CSTextField widthField, heightField;
+ 
+ 	CMenuTable	vidList;
+ 	CMenuVidModesModel vidListModel;
+ 
+-	CMenuYesNoMessageBox testModeMsgBox;
+-	CMenuYesNoMessageBox restartMsgBox;
+-
+ 	CMenuRenderersModel renderersModel;
+-	CMenuSpinControl renderers;
+-	CMenuSpinControl windowMode;
++	cs16::CSSpin renderers;
++	cs16::CSSpin windowMode;
++
++	// confirmation dialog on top of the window: 1 = keep this resolution?, 2 = restart needed
++	cs16::CSBox ovDim, ovBox;
++	cs16::CSLabel ovText;
++	cs16::CSButton ovYes, ovNo;
++	CMenuBaseItem *mainItems[12];
++	int mainCount;
++	int overlay;
+ 
+-	int prevMode;
+ 	int prevModeX;
+ 	int prevModeY;
+ 	int prevFullscreen;
+@@ -134,19 +156,108 @@ public:
+ 	char testModeMsg[256];
+ };
+ 
++void CMenuVidModesModel::Add( int w, int h, const char *note )
++{
++	if( Find( w, h ) >= 0 )
++		return;
++
++	mode_t m;
++	m.w = w;
++	m.h = h;
++	if( note && note[0] )
++		snprintf( m.text, sizeof( m.text ), "%ix%i  (%s)", w, h, note );
++	else
++		snprintf( m.text, sizeof( m.text ), "%ix%i", w, h );
++
++	// biggest first
++	int i;
++	for( i = 0; i < m_modes.Count(); i++ )
++	{
++		if( m_modes[i].w * m_modes[i].h < w * h )
++			break;
++	}
++	m_modes.InsertBefore( i, m );
++}
++
++int CMenuVidModesModel::Find( int w, int h ) const
++{
++	for( int i = 0; i < m_modes.Count(); i++ )
++	{
++		if( m_modes[i].w == w && m_modes[i].h == h )
++			return i;
++	}
++	return -1;
++}
++
++void CMenuVidModesModel::SetCurrent( int w, int h )
++{
++	if( Find( w, h ) < 0 )
++		Add( w, h, "actual" );
++}
++
+ void CMenuVidModesModel::Update()
+ {
+-	m_szModes.Purge();
++	int nw = 0, nh = 0;
++
++	m_modes.Purge();
+ 
+ 	for( int i = 0; ; i++ )
+ 	{
+ 		const char *mode = EngFuncs::GetModeString( i );
++		int w, h;
+ 
+ 		if( !mode )
+ 			break;
+ 
+-		m_szModes.AddToTail( mode );
++		if( sscanf( mode, "%ix%i", &w, &h ) != 2 )
++			continue;
++
++		if( w * h > nw * nh )
++		{
++			nw = w;
++			nh = h;
++		}
++
++		Add( w, h, NULL );
+ 	}
++
++#if XASH_MOBILE_PLATFORM
++	if( nw > 0 && nh > 0 )
++	{
++		static const int percents[] = { 90, 80, 75, 66, 60, 50, 40, 33, 25 };
++
++		// native size first, so it stays on top
++		for( int i = 0; i < m_modes.Count(); i++ )
++		{
++			if( m_modes[i].w == nw && m_modes[i].h == nh )
++			{
++				snprintf( m_modes[i].text, sizeof( m_modes[i].text ), "%ix%i  (nativa)", nw, nh );
++				break;
++			}
++		}
++
++		for( size_t i = 0; i < V_ARRAYSIZE( percents ); i++ )
++		{
++			char note[16];
++			int w = ( nw * percents[i] / 100 ) & ~1;
++			int h = ( nh * percents[i] / 100 ) & ~1;
++
++			if( w < 320 || h < 200 )
++				continue;
++
++			snprintf( note, sizeof( note ), "%d%%", percents[i] );
++			Add( w, h, note );
++		}
++
++		// common sizes (any aspect, the system stretches them over the screen)
++		static const int fixed[][2] = { { 1920, 1080 }, { 1600, 900 }, { 1280, 720 }, { 1024, 768 }, { 1024, 576 }, { 800, 600 }, { 800, 450 }, { 640, 480 }, { 640, 360 } };
++		for( size_t i = 0; i < V_ARRAYSIZE( fixed ); i++ )
++		{
++			if( fixed[i][0] <= nw && fixed[i][1] <= nh )
++				Add( fixed[i][0], fixed[i][1], NULL );
++		}
++	}
++#endif
+ }
+ 
+ void CMenuRenderersModel::Update()
+@@ -219,16 +330,45 @@ void CMenuVidModes::GetConfig()
+ 	float fullscreen = EngFuncs::GetCvarFloat( "fullscreen" );
+ 	fullscreen = bound( 0, fullscreen, 2 ); // windowed, fullscreen, borderless
+ 
+-	float vid_mode = EngFuncs::GetCvarFloat( "vid_mode" );
+-	vid_mode = bound( 0, vid_mode, vidListModel.GetRows( ));
++	int w = (int)EngFuncs::GetCvarFloat( "width" );
++	int h = (int)EngFuncs::GetCvarFloat( "height" );
+ 
+ 	windowMode.SetCurrentValue( fullscreen );
+-	vidList.SetCurrentIndex( vid_mode );
++
++	vidListModel.Update();
++	if( w > 0 && h > 0 )
++		vidListModel.SetCurrent( w, h );
++
++	int idx = vidListModel.Find( w, h );
++	vidList.SetCurrentIndex( idx >= 0 ? idx : 0 );
++
++	if( idx >= 0 )
++	{
++		char buf[16];
++		snprintf( buf, sizeof( buf ), "%d", w );
++		widthField.SetBuffer( buf );
++		snprintf( buf, sizeof( buf ), "%d", h );
++		heightField.SetBuffer( buf );
++	}
+ 
+ 	renderers.UpdateCvar( true );
+ 	vsync.UpdateCvar( true );
+ 
+-	ApplyChanges();
++	FinalizeChanges();
++}
++
++void CMenuVidModes::OnListChanged()
++{
++	int i = vidList.GetCurrentIndex();
++	char buf[16];
++
++	if( i < 0 || i >= vidListModel.GetRows( ))
++		return;
++
++	snprintf( buf, sizeof( buf ), "%d", vidListModel.Width( i ));
++	widthField.SetBuffer( buf );
++	snprintf( buf, sizeof( buf ), "%d", vidListModel.Height( i ));
++	heightField.SetBuffer( buf );
+ }
+ 
+ void CMenuVidModes::SetMode( int w, int h )
+@@ -237,85 +377,102 @@ void CMenuVidModes::SetMode( int w, int h )
+ 	EngFuncs::ClientCmdF( true, "vid_setmode %i %i\n", w, h );
+ }
+ 
+-void CMenuVidModes::SetMode( int mode )
++void CMenuVidModes::ShowOverlay( int mode )
+ {
+-	// vid_setmode is a new command, which does not depends on
+-	// static resolution list but instead uses dynamic resolution
+-	// list provided by video backend
+-	EngFuncs::ClientCmdF( true, "vid_setmode %i\n", mode );
++	overlay = mode;
++
++	for( int i = 0; i < mainCount; i++ )
++		mainItems[i]->Hide();
++
++	ovDim.Show();
++	ovBox.Show();
++	ovText.Show();
++	ovYes.Show();
++	if( mode == 1 )
++		ovNo.Show();
++	else
++		ovNo.Hide();
++
++	ovYes.szName = mode == 1 ? "Mantener" : "Aceptar";
++	ovNo.szName = "Revertir";
++}
++
++void CMenuVidModes::HideOverlay()
++{
++	overlay = 0;
++
++	ovDim.Hide();
++	ovBox.Hide();
++	ovText.Hide();
++	ovYes.Hide();
++	ovNo.Hide();
++
++	for( int i = 0; i < mainCount; i++ )
++		mainItems[i]->Show();
++
++#if XASH_MOBILE_PLATFORM
++	windowMode.Hide();
++#endif
+ }
+ 
+-/*
+-=================
+-UI_VidModes_SetConfig
+-=================
+-*/
+ void CMenuVidModes::SetConfig( )
+ {
+-	bool testMode = false;
+-	int  currentWindowModeIndex = windowMode.GetCurrentValue();
+-	int  currentModeIndex = vidList.GetCurrentIndex();
+-	bool isVidModeChanged = prevMode != currentModeIndex;
+-	bool isWindowedModeChanged = prevFullscreen != currentWindowModeIndex;
+-
+-	/*
+-	checking windowed mode first because it'll be checked next in
+-	screen resolution changing code, otherwise when user try to
+-	change screen resolution and windowed flag at same time,
+-	only resolution will be changed.
+-	*/
+-
+-	if( isWindowedModeChanged ) // moved to fullscreen, enable test mode
+-		testMode |= currentWindowModeIndex > 0;
+-
+-	if( isVidModeChanged ) // have changed resolution, but enable test mode only in fullscreen
+-		testMode |= currentWindowModeIndex > 0;
+-
+-	if( testMode ) // show this dialog before changing any settings
++	int w = atoi( widthField.GetBuffer( ));
++	int h = atoi( heightField.GetBuffer( ));
++	int curW = (int)EngFuncs::GetCvarFloat( "width" );
++	int curH = (int)EngFuncs::GetCvarFloat( "height" );
++	int newWindowMode = windowMode.GetCurrentValue();
++
++	if( w < 320 || h < 200 )
+ 	{
+-		testModeMsgBox.Show();
+-		testModeTimer = gpGlobals->time + 10.0f; // ten seconds should be enough
++		// not a valid size, keep the current one
++		w = curW;
++		h = curH;
+ 	}
++	w = Q_min( w, 8192 );
++	h = Q_min( h, 8192 );
++
++	const bool sizeChanged = w != curW || h != curH;
++#if XASH_MOBILE_PLATFORM
++	const bool windowChanged = false;
++	// the picture can become unusable, ask before keeping it
++	const bool testMode = sizeChanged;
++#else
++	const bool windowChanged = prevFullscreen != newWindowMode;
++	const bool testMode = ( sizeChanged || windowChanged ) && newWindowMode > 0;
++#endif
++
++	FinalizeChanges(); // remember what to go back to
+ 
+ 	vsync.WriteCvar();
+ 	renderers.WriteCvar();
+ 
+-	if( isWindowedModeChanged )
+-		EngFuncs::CvarSetValue( "fullscreen", currentWindowModeIndex );
++	if( windowChanged )
++		EngFuncs::CvarSetValue( "fullscreen", newWindowMode );
+ 
+-	if( isVidModeChanged )
+-	{
+-		SetMode( currentModeIndex );
+-		EngFuncs::CvarSetValue( "vid_mode", currentModeIndex );
+-		vidList.SetCurrentIndex( currentModeIndex );
+-	}
++	if( sizeChanged )
++		SetMode( w, h );
+ 
+-	// let the test mode dialog have the screen to itself, it's on a timer
+ 	if( testMode )
++	{
++		testModeTimer = gpGlobals->time + 10.0f; // ten seconds should be enough
++		ShowOverlay( 1 );
+ 		return;
++	}
+ 
+ 	if( IsRendererChanged( ))
+-		restartMsgBox.Show();
++		ShowOverlay( 2 );
+ 	else
+ 		Hide();
+ }
+ 
+ void CMenuVidModes::FinalizeChanges()
+ {
+-	prevMode = EngFuncs::GetCvarFloat( "vid_mode" );
+ 	prevFullscreen = EngFuncs::GetCvarFloat( "fullscreen" );
+ 	prevModeX = EngFuncs::GetCvarFloat( "width" );
+ 	prevModeY = EngFuncs::GetCvarFloat( "height" );
+ }
+ 
+-void CMenuVidModes::ApplyChanges()
+-{
+-	if( testModeMsgBox.IsVisible( ))
+-		return;
+-
+-	FinalizeChanges();
+-}
+-
+ void CMenuVidModes::RevertChanges()
+ {
+ 	bool fullscreenChanged = false;
+@@ -333,94 +490,260 @@ void CMenuVidModes::RevertChanges()
+ 	// otherwise, we better to set window size at first, then switch TO fullscreen
+ 	if( !fullscreenChanged )
+ 		EngFuncs::CvarSetValue( "fullscreen", prevFullscreen );
++
++	HideOverlay();
++	GetConfig();
+ }
+ 
+-void CMenuVidModes::Draw()
++void CMenuVidModes::OnOverlayYes()
+ {
+-	if( testModeMsgBox.IsVisible( ) && !FBitSet( testModeMsgBox.iFlags, QMF_CLOSING ))
++	const int mode = overlay;
++
++	HideOverlay();
++
++	if( mode == 1 )
+ 	{
+-		if( testModeTimer - gpGlobals->time > 0 )
++		FinalizeChanges();
++
++		if( IsRendererChanged( ))
+ 		{
+-			snprintf( testModeMsg, sizeof( testModeMsg ), L( "Keep this resolution? %i seconds remaining" ), (int)(testModeTimer - gpGlobals->time) );
++			ShowOverlay( 2 );
++			return;
+ 		}
+-		else
++	}
++
++	Hide();
++}
++
++void CMenuVidModes::OnOverlayNo()
++{
++	RevertChanges();
++}
++
++void CMenuVidModes::SyncOverlay()
++{
++	if( overlay == 1 )
++	{
++		const int left = (int)ceilf( testModeTimer - gpGlobals->time );
++
++		if( left <= 0 )
+ 		{
+-			testModeMsgBox.Hide();
+ 			RevertChanges();
++			return;
+ 		}
++
++		snprintf( testModeMsg, sizeof( testModeMsg ), "\xC2\xBFMantener esta resoluci\xC3\xB3n? Se revierte en %i segundos", left );
+ 	}
++	else
++	{
++		snprintf( testModeMsg, sizeof( testModeMsg ), "Reinicia el juego para aplicar el nuevo renderer" );
++	}
++
++	ovText.szName = testModeMsg;
++}
++
++void CMenuVidModes::Draw()
++{
++	if( overlay )
++		SyncOverlay();
++
+ 	CMenuFramework::Draw();
+ }
+ 
+-/*
+-=================
+-UI_VidModes_Init
+-=================
+-*/
+ void CMenuVidModes::_Init( void )
+ {
+ 	static const char *windowModeStr[] =
+ 	{
+-		L( "Windowed" ),
+-		L( "Fullscreen" ),
+-		L( "Borderless" ),
++		"Ventana",
++		"Pantalla completa",
++		"Sin bordes",
+ 	};
+ 	static CStringArrayModel windowModeModel( windowModeStr, V_ARRAYSIZE( windowModeStr ));
+ 
+-	banner.SetPicture( ART_BANNER );
++	frame.AddTo( this, "Modos de video" );
++
++	resHead.szName = "Resoluci\xC3\xB3n";
++	resHead.col = cs16::CS_YEL;
++	customHead.szName = "Tama\xC3\xB1o personalizado";
++	customHead.col = cs16::CS_YEL;
++	sizeSep.szName = "x";
++	sizeSep.align = QM_CENTER;
+ 
+-	vidList.SetRect( 360, 230, -20, 365 );
+-	vidList.SetupColumn( 0, L( "GameUI_Resolution" ), 1.0f );
+ 	vidList.SetModel( &vidListModel );
++	vidList.SetCharSize( QM_LISTFONT );
++	cs16::StyleTable( vidList );
++	vidList.onChanged = VoidCb( &CMenuVidModes::OnListChanged );
+ 
+-	vsync.szName = L( "GameUI_VSync" );
+-	vsync.SetCoord( 360, 670 );
++	vsync.szName = "Sincronizaci\xC3\xB3n vertical (VSync)";
+ 	vsync.LinkCvar( "gl_vsync" );
+ 
+-	testModeMsgBox.SetMessage( testModeMsg );
+-	testModeMsgBox.onPositive = VoidCb( &CMenuVidModes::FinalizeChanges );
+-	testModeMsgBox.onNegative = VoidCb( &CMenuVidModes::RevertChanges );
+-	testModeMsgBox.Link( this );
+-
+-	restartMsgBox.SetMessage( L( "Restart the game to apply changes" ) );
+-	restartMsgBox.onPositive = VoidCb( &CMenuVidModes::Hide );
+-	restartMsgBox.Link( this );
++	widthField.szName = "Ancho";
++	widthField.iMaxLength = 5;
++	heightField.szName = "Alto";
++	heightField.iMaxLength = 5;
+ 
+ 	renderersModel.Update();
+-	renderers.szName = L( "GameUI_Renderer" );
++	renderers.szName = "Renderer";
+ 	renderers.Setup( &renderersModel );
+-	renderers.SetRect( 80, 480, 250, 32 );
+-	renderers.SetCharSize( QM_SMALLFONT );
+ 	renderers.onCvarGet = VoidCb( &CMenuVidModes::GetRendererConfig );
+ 	renderers.onCvarWrite = VoidCb( &CMenuVidModes::WriteRendererConfig );
+ 
+-	windowMode.szName = L( "Window mode" );
++	windowMode.szName = "Modo de ventana";
+ 	windowMode.Setup( &windowModeModel );
+-	windowMode.SetRect( 80, 550, 250, 32 );
+-	windowMode.SetCharSize( QM_SMALLFONT );
+-	SET_EVENT_MULTI( windowMode.onChanged,
+-	{
+-		// disable vid modes list when borderless is used
+-		CMenuVidModes *parent = pSelf->GetParent( CMenuVidModes );
+-		parent->vidList.SetGrayed( parent->windowMode.GetCurrentValue( ) == 2 );
+-		parent->vidList.SetInactive( parent->windowMode.GetCurrentValue( ) == 2 );
+-	});
+-
+-	AddItem( banner );
+-	AddButton( L( "GameUI_Apply" ), nullptr, PC_OK, VoidCb( &CMenuVidModes::SetConfig ) );
+-	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuVidModes::Hide ) );
++
++	csApply.szName = "Aplicar";
++	csApply.onReleased = VoidCb( &CMenuVidModes::SetConfig );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
++
++	// confirmation dialog
++	ovText.align = QM_CENTER;
++	ovYes.szName = "Mantener";
++	ovYes.onReleased = VoidCb( &CMenuVidModes::OnOverlayYes );
++	ovNo.szName = "Revertir";
++	ovNo.onReleased = VoidCb( &CMenuVidModes::OnOverlayNo );
++
++	AddItem( csApply );
++	AddItem( csCancel );
++	AddItem( resHead );
++	AddItem( vidList );
++	AddItem( customHead );
++	AddItem( widthField );
++	AddItem( sizeSep );
++	AddItem( heightField );
+ 	AddItem( renderers );
+ 	AddItem( windowMode );
+ 	AddItem( vsync );
+-	AddItem( vidList );
++
++	CMenuBaseItem *items[] = {
++		&csApply, &csCancel, &resHead, &vidList, &customHead, &widthField,
++		&sizeSep, &heightField, &renderers, &windowMode, &vsync
++	};
++	mainCount = V_ARRAYSIZE( items );
++	for( int i = 0; i < mainCount; i++ )
++		mainItems[i] = items[i];
++
++	AddItem( ovDim );
++	AddItem( ovBox );
++	AddItem( ovText );
++	AddItem( ovYes );
++	AddItem( ovNo );
++
++	ovDim.Hide();
++	ovBox.Hide();
++	ovText.Hide();
++	ovYes.Hide();
++	ovNo.Hide();
+ 
+ 	renderers.LinkCvar( "r_refdll", CMenuEditable::CVAR_STRING );
+ }
+ 
++void CMenuVidModes::_VidInit()
++{
++	const int winW = Q_min( (int)bound( 760.0f, uiStatic.width * 0.7f, 1000.0f ), (int)uiStatic.width - 16 );
++	const int winH = 620;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 800;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 14, rowH = 44, rowStep = 52, colGap = 24;
++	const int bottomY = py + ph - bh;
++	const int labelH = (int)( cs16::FontH( font ) * 1.7f );
++
++	const int leftW = (int)( pw * 0.44f );
++	const int xL = px;
++	const int xR = px + leftW + colGap;
++	const int rightW = pw - leftW - colGap;
++
++	// left: renderer, window mode, vsync, custom size
++	const char *names[] = { "Renderer", "Modo de ventana" };
++	int labelW = 0;
++	for( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
++	{
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++		if( w > labelW )
++			labelW = w;
++	}
++
++	int y = py;
++	const int spinW = leftW - labelW;
++
++	renderers.SetCharSize( font );
++	renderers.labelW = labelW;
++	renderers.SetRect( xL + labelW, y, spinW, rowH );
++	y += rowStep;
++
++#if XASH_MOBILE_PLATFORM
++	windowMode.Hide(); // the window of a phone is always fullscreen
++#else
++	windowMode.SetCharSize( font );
++	windowMode.labelW = labelW;
++	windowMode.SetRect( xL + labelW, y, spinW, rowH );
++	y += rowStep;
++#endif
++
++	vsync.SetCharSize( font );
++	vsync.SetRect( xL, y, leftW, rowH );
++	y += rowStep + gap;
++
++	customHead.SetCharSize( font );
++	customHead.SetRect( xL, y, leftW, rowH );
++	y += rowH;
++
++	const int sepW = 36;
++	const int fieldW = ( leftW - sepW ) / 2;
++	widthField.SetCharSize( font );
++	heightField.SetCharSize( font );
++	sizeSep.SetCharSize( font );
++	widthField.SetRect( xL, y + labelH, fieldW, bh );
++	sizeSep.SetRect( xL + fieldW, y + labelH, sepW, bh );
++	heightField.SetRect( xL + fieldW + sepW, y + labelH, fieldW, bh );
++
++	// right: list of resolutions
++	resHead.SetCharSize( font );
++	resHead.SetRect( xR, py, rightW, rowH );
++	vidList.SetRect( xR, py + rowH, rightW, bottomY - gap - ( py + rowH ));
++
++	const int bw = (int)( pw * 0.3f );
++	csApply.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csApply.SetRect( px + pw - bw * 2 - gap, bottomY, bw, bh );
++
++	// confirmation dialog, in the middle of the window
++	const int dw = Q_min( pw - 40, 760 );
++	const int dh = 220;
++	const int dx = px + ( pw - dw ) / 2;
++	const int dy = py + ( ph - dh ) / 2;
++
++	ovDim.SetRect( 0, 0, uiStatic.width, 768 );
++	ovBox.SetRect( dx, dy, dw, dh );
++	ovText.SetCharSize( font );
++	ovText.SetRect( dx + 20, dy + 20, dw - 40, 80 );
++
++	const int obw = ( dw - 60 ) / 2;
++	ovYes.SetCharSize( font );
++	ovNo.SetCharSize( font );
++	if( overlay == 1 )
++	{
++		ovYes.SetRect( dx + 20, dy + dh - bh - 20, obw, bh );
++		ovNo.SetRect( dx + 40 + obw, dy + dh - bh - 20, obw, bh );
++	}
++	else
++	{
++		ovYes.SetRect( dx + dw / 2 - obw / 2, dy + dh - bh - 20, obw, bh );
++	}
++}
++
+ void CMenuVidModes::Reload()
+ {
+-	GetConfig();
+ 	CMenuFramework::Reload();
++	GetConfig();
++
++	if( overlay )
++		HideOverlay();
+ }
+ 
+ ADD_MENU( menu_vidmodes, CMenuVidModes, UI_VidModes_Menu )
 diff --git a/menus/dynamic/ScriptMenu.cpp b/menus/dynamic/ScriptMenu.cpp
 index 2c601f7..832f32f 100644
 --- a/menus/dynamic/ScriptMenu.cpp

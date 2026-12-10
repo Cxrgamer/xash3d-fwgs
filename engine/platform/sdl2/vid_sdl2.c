@@ -1013,14 +1013,55 @@ qboolean R_Init_Video( ref_graphic_apis_t type )
 	return true;
 }
 
+#if XASH_ANDROID
+/*
+=================
+VID_SetAndroidRenderSize
+
+The Android window is always fullscreen: the resolution is the size of the surface
+the game renders into, and the system stretches it over the screen. The surface is
+resized in place, so the window and the GL context stay alive (no restart needed).
+SDL reports the new size with a resize event, see SDLash_EventHandler.
+=================
+*/
+static rserr_t VID_SetAndroidRenderSize( int width, int height )
+{
+	SDL_DisplayMode dm;
+	int cur_w = 0, cur_h = 0;
+	const int display_index = VID_GetDisplayIndex( __func__, host.hWnd );
+
+	SDL_GetWindowSize( host.hWnd, &cur_w, &cur_h );
+
+	// nothing to do, don't touch the saved size
+	if( cur_w == width && cur_h == height )
+		return rserr_ok;
+
+	// the native size is 0x0 for the activity
+	if( SDL_GetDesktopDisplayMode( display_index, &dm ) >= 0 && width == dm.w && height == dm.h )
+		width = height = 0;
+
+	Con_Reportf( "%s: render size %dx%d\n", __func__, width, height );
+	Android_SetRenderSize( width, height );
+	GL_RequestSwapIntervalRefresh();
+
+	return rserr_ok;
+}
+#endif // XASH_ANDROID
+
 rserr_t R_ChangeDisplaySettings( int width, int height, window_mode_t window_mode )
 {
 	rserr_t err;
 
 	if( !host.hWnd )
 		err = VID_CreateWindow( width, height, window_mode );
+
+#if XASH_ANDROID
+	else
+		err = VID_SetAndroidRenderSize( width, height );
+#else
 	else
 		err = VID_SetScreenResolution( width, height, window_mode, refState.window_mode );
+#endif
 
 	if( err != rserr_ok )
 		return err;
