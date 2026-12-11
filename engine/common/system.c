@@ -399,6 +399,14 @@ void Sys_Warn( const char *format, ... )
 	Q_vsnprintf( text, MAX_PRINT_MSG, format, argptr );
 	va_end( argptr );
 
+	// the game asks for the factory of the game menu library, but the menu of the engine
+	// doesn't have one. The game uses its touch menus then, nothing to stop the player for
+	if( Q_strstr( text, "\"MenuFactory\" is unavailable" ))
+	{
+		Con_Printf( "%s: %s\n", __func__, text );
+		return;
+	}
+
 	Sys_DebugBreak();
 
 	Con_Printf( "%s: %s\n", __func__, text );
