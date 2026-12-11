@@ -5107,7 +5107,7 @@ index 6e0a981..b0ff255 100644
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/Controls.cpp b/menus/Controls.cpp
-index b4f1aac..6b7d16f 100644
+index b4f1aac..618c793 100644
 --- a/menus/Controls.cpp
 +++ b/menus/Controls.cpp
 @@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5134,12 +5134,12 @@ index b4f1aac..6b7d16f 100644
  
  private:
 +	cs16::CSWindow frame;
-+	cs16::CSButton csDefaults, csAdv, csOk, csCancel;
++	cs16::CSButton csDefaults, csOk, csCancel;
 +
  	void UnbindCommand( const char *command );
  	void ResetKeysList( void );
  	void Cancel( void )
-@@ -228,31 +232,62 @@ UI_Controls_Init
+@@ -228,31 +232,59 @@ UI_Controls_Init
  */
  void CMenuControls::_Init( void )
  {
@@ -5173,15 +5173,12 @@ index b4f1aac..6b7d16f 100644
 -	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuControls::Cancel ));
 +	csDefaults.szName = "Predeterminados";
 +	csDefaults.onReleased = msgBox2.MakeOpenEvent();
-+	csAdv.szName = "Controles avanzados";
-+	csAdv.onReleased = UI_AdvControls_Menu;
 +	csOk.szName = "Aceptar";
 +	csOk.onReleased = VoidCb( &CMenuControls::SaveAndPopMenu );
 +	csCancel.szName = "Cancelar";
 +	csCancel.onReleased = VoidCb( &CMenuControls::Cancel );
 +
 +	AddItem( csDefaults );
-+	AddItem( csAdv );
 +	AddItem( csOk );
 +	AddItem( csCancel );
  	AddItem( keysList );
@@ -5202,10 +5199,10 @@ index b4f1aac..6b7d16f 100644
 +
 +	keysList.SetRect( px, py, pw, bottomY - gap - py );
 +
-+	// four buttons in a row
-+	const int bw = ( pw - gap * 3 ) / 4;
-+	cs16::CSButton *btns[] = { &csDefaults, &csAdv, &csOk, &csCancel };
-+	for( int i = 0; i < 4; i++ )
++	// three buttons in a row
++	const int bw = ( pw - gap * 2 ) / 3;
++	cs16::CSButton *btns[] = { &csDefaults, &csOk, &csCancel };
++	for( int i = 0; i < 3; i++ )
 +	{
 +		btns[i]->SetCharSize( font );
 +		btns[i]->SetRect( px + i * ( bw + gap ), bottomY, bw, bh );
@@ -7052,10 +7049,10 @@ index a4dd599..2264383 100644
  	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..4b7c811
+index 0000000..fa26e77
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1103 @@
+@@ -0,0 +1,1102 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -8023,12 +8020,11 @@ index 0000000..4b7c811
 +		Button( P, "Configurar teclas...", L0 + 20, Y0 + 34, 260, UI_Controls_Menu );
 +		Label( P, "Movimiento, armas, voz y chat.", L0 + 300, Y0 + 34, W0 - 320 );
 +
-+		Group( P, "Opciones", L0, Y0 + 116, W0, 250 );
++		Group( P, "Opciones", L0, Y0 + 116, W0, 210 );
 +		Check( P, "Mostrar mira del arma", "crosshair", L0 + 20, Y0 + 150, 400 );
 +		Check( P, "Apuntado automático (si el servidor lo permite)", "sv_aim", L0 + 20, Y0 + 192, 600 );
 +		Check( P, "Mirada con retorno (lookspring)", "lookspring", L0 + 20, Y0 + 234, 600 );
 +		Check( P, "Desplazamiento lateral con la mirada (lookstrafe)", "lookstrafe", L0 + 20, Y0 + 276, 640 );
-+		Button( P, "Opciones avanzadas de control...", L0 + 20, Y0 + 320, 400, UI_AdvControls_Menu );
 +	}
 +
 +	// =====================================================================
