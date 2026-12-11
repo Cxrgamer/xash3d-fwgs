@@ -719,6 +719,32 @@ index 0000000..b96739d
 +} // namespace cs16
 +
 +#endif // CS16STYLE_H
+diff --git a/controls/MessageBox.cpp b/controls/MessageBox.cpp
+index b1c7b65..8e80661 100644
+--- a/controls/MessageBox.cpp
++++ b/controls/MessageBox.cpp
+@@ -18,6 +18,7 @@ GNU General Public License for more details.
+ #include "Action.h"
+ #include "ItemsHolder.h"
+ #include "MessageBox.h"
++#include "CS16Style.h"
+ 
+ CMenuMessageBox::CMenuMessageBox(const char *name) : BaseClass( name )
+ {
+@@ -36,8 +37,11 @@ void CMenuMessageBox::_Init()
+ 
+ void CMenuMessageBox::Draw()
+ {
+-	EngFuncs::FillRGBA( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, 20, 20, 20, 235 );
+-	UI_DrawRectangle( m_scPos, m_scSize, uiInputFgColor );
++	// CS 1.6 window
++	const int t = cs16::Px();
++	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0xA0000000 );
++	cs16::Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, cs16::CS_BG, true );
++	cs16::Outline( m_scPos.x + t, m_scPos.y + t, m_scSize.w - t * 2, m_scSize.h - t * 2, cs16::CS_BG, t );
+ 	BaseClass::Draw();
+ }
+ 
 diff --git a/controls/PicButton.cpp b/controls/PicButton.cpp
 index 7a7f822..93c5d42 100644
 --- a/controls/PicButton.cpp
@@ -857,6 +883,45 @@ index e38f09d..dbecb41 100644
  
  private:
  	float Step( void );
+diff --git a/controls/YesNoMessageBox.cpp b/controls/YesNoMessageBox.cpp
+index 6489702..4c75120 100644
+--- a/controls/YesNoMessageBox.cpp
++++ b/controls/YesNoMessageBox.cpp
+@@ -19,6 +19,7 @@ GNU General Public License for more details.
+ #include "PicButton.h"
+ #include "YesNoMessageBox.h"
+ #include "Utils.h"
++#include "CS16Style.h"
+ 
+ static void ToggleInactiveInternalCb( CMenuBaseItem *pSelf, void *pExtra );
+ 
+@@ -119,10 +120,23 @@ CMenuYesNoMessageBox::Draw
+ */
+ void CMenuYesNoMessageBox::Draw()
+ {
+-	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0x40000000 );
++	// CS 1.6 window with flat bevel buttons
++	const int t = cs16::Px();
+ 
+-	EngFuncs::FillRGBA( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, 20, 20, 20, 235 );
+-	UI_DrawRectangle( m_scPos, m_scSize, uiInputFgColor );
++	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0xA0000000 );
++	cs16::Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, cs16::CS_BG, true );
++	cs16::Outline( m_scPos.x + t, m_scPos.y + t, m_scSize.w - t * 2, m_scSize.h - t * 2, cs16::CS_BG, t );
++
++	CMenuPicButton *btns[] = { &yes, &no };
++	for( int i = 0; i < 2; i++ )
++	{
++		if( i == 1 && m_bIsAlert )
++			break;
++
++		const Point p = btns[i]->GetRenderPosition();
++		const Size sz = btns[i]->GetRenderSize();
++		cs16::Bevel( p.x, p.y, sz.w, sz.h, cs16::CS_BG, true );
++	}
+ 
+ 	CMenuBaseWindow::Draw();
+ }
 diff --git a/font/BaseFontBackend.cpp b/font/BaseFontBackend.cpp
 index abf987c..6837896 100644
 --- a/font/BaseFontBackend.cpp
@@ -5041,6 +5106,114 @@ index 6e0a981..b0ff255 100644
  
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
+diff --git a/menus/Controls.cpp b/menus/Controls.cpp
+index b4f1aac..6b7d16f 100644
+--- a/menus/Controls.cpp
++++ b/menus/Controls.cpp
+@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "Table.h"
+ #include "utlvector.h"
+ #include "KbActListModel.h"
++#include "CS16Style.h"
+ 
+ #define ART_BANNER		"gfx/shell/head_controls"
+ 
+@@ -50,8 +51,8 @@ class CMenuControls : public CMenuFramework
+ public:
+ 	CMenuControls() : CMenuFramework("CMenuControls"), keysListModel( this ) { }
+ 
+-	void _Init();
+-	void _VidInit();
++	void _Init() override;
++	void _VidInit() override;
+ 	void EnterGrabMode( void );
+ 	void UnbindEntry( void );
+ 
+@@ -60,6 +61,9 @@ public:
+ 	CMenuKeysModel keysListModel;
+ 
+ private:
++	cs16::CSWindow frame;
++	cs16::CSButton csDefaults, csAdv, csOk, csCancel;
++
+ 	void UnbindCommand( const char *command );
+ 	void ResetKeysList( void );
+ 	void Cancel( void )
+@@ -228,31 +232,62 @@ UI_Controls_Init
+ */
+ void CMenuControls::_Init( void )
+ {
+-	banner.SetPicture( ART_BANNER );
++	frame.AddTo( this, "Controles" );
+ 
+-	keysList.SetRect( 360, 230, -20, 465 );
+ 	keysList.SetModel( &keysListModel );
+-	keysList.SetupColumn( 0, L( "GameUI_Action" ), 0.50f );
+-	keysList.SetupColumn( 1, L( "GameUI_KeyButton" ), 0.25f );
+-	keysList.SetupColumn( 2, L( "GameUI_Alternate" ), 0.25f );
++	keysList.SetCharSize( QM_LISTFONT );
++	keysList.SetupColumn( 0, "Acci\xC3\xB3n", 0.50f );
++	keysList.SetupColumn( 1, "Tecla / bot\xC3\xB3n", 0.25f );
++	keysList.SetupColumn( 2, "Alternativa", 0.25f );
++	cs16::StyleTable( keysList );
+ 
+-	msgBox1.SetMessage( L( "Press a key or button" ) );
++	msgBox1.SetMessage( "Presiona una tecla o bot\xC3\xB3n" );
+ 	msgBox1.Link( this );
+ 
+-	msgBox2.SetMessage( L( "GameUI_KeyboardSettingsText" ) );
++	msgBox2.SetMessage( "\xC2\xBF" "Restablecer los controles a los valores predeterminados?" );
+ 	msgBox2.onPositive = VoidCb( &CMenuControls::ResetKeysList );
+ 	msgBox2.Link( this );
+ 
+-	AddItem( banner );
+-	AddButton( L( "GameUI_UseDefaults" ), nullptr, PC_USE_DEFAULTS, msgBox2.MakeOpenEvent( ));
+-	AddButton( L( "Adv. Controls" ), nullptr, PC_ADV_CONTROLS, UI_AdvControls_Menu );
+-	AddButton( L( "GameUI_OK" ), nullptr, PC_OK, VoidCb( &CMenuControls::SaveAndPopMenu ));
+-	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuControls::Cancel ));
++	csDefaults.szName = "Predeterminados";
++	csDefaults.onReleased = msgBox2.MakeOpenEvent();
++	csAdv.szName = "Controles avanzados";
++	csAdv.onReleased = UI_AdvControls_Menu;
++	csOk.szName = "Aceptar";
++	csOk.onReleased = VoidCb( &CMenuControls::SaveAndPopMenu );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuControls::Cancel );
++
++	AddItem( csDefaults );
++	AddItem( csAdv );
++	AddItem( csOk );
++	AddItem( csCancel );
+ 	AddItem( keysList );
+ }
+ 
+ void CMenuControls::_VidInit()
+ {
++	const int winW = Q_min( (int)bound( 800.0f, uiStatic.width * 0.8f, 1300.0f ), (int)uiStatic.width - 16 );
++	const int winH = 660;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 900;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 14;
++	const int bottomY = py + ph - bh;
++
++	keysList.SetRect( px, py, pw, bottomY - gap - py );
++
++	// four buttons in a row
++	const int bw = ( pw - gap * 3 ) / 4;
++	cs16::CSButton *btns[] = { &csDefaults, &csAdv, &csOk, &csCancel };
++	for( int i = 0; i < 4; i++ )
++	{
++		btns[i]->SetCharSize( font );
++		btns[i]->SetRect( px + i * ( bw + gap ), bottomY, bw, bh );
++	}
++
+ 	msgBox1.SetRect( DLG_X + 192, 256, 640, 128 );
+ 	msgBox1.pos.x += uiStatic.xOffset;
+ 	msgBox1.pos.y += uiStatic.yOffset;
 diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
 index 00deec5..42c4f26 100644
 --- a/menus/CreateGame.cpp
@@ -6200,6 +6373,330 @@ index 202e98b..89d5841 100644
 +}
 +
  ADD_MENU( menu_gameoptions, CMenuGameOptions, UI_GameOptions_Menu );
+diff --git a/menus/Gamepad.cpp b/menus/Gamepad.cpp
+index 4bc5497..17c5618 100644
+--- a/menus/Gamepad.cpp
++++ b/menus/Gamepad.cpp
+@@ -32,6 +32,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "Table.h"
+ #include "YesNoMessageBox.h"
+ #include "Action.h"
++#include "CS16Style.h"
++#include "FontManager.h"
+ 
+ #define ART_BANNER			"gfx/shell/head_gamepad"
+ #define ART_BANNER_FAVORITE "gfx/shell/favorite"
+@@ -49,13 +51,13 @@ enum engineAxis_t
+ 
+ static const char *axisNames[7] =
+ {
+-	"Side",
+-	"Forward",
+-	"Yaw",
+-	"Pitch",
+-	"Right Trigger",
+-	"Left Trigger",
+-	"NOT BOUND"
++	"Lateral",
++	"Adelante",
++	"Giro (yaw)",
++	"Cabeceo (pitch)",
++	"Gatillo derecho",
++	"Gatillo izquierdo",
++	"Sin asignar"
+ };
+ 
+ class CMenuGamePad : public CMenuFramework
+@@ -63,6 +65,7 @@ class CMenuGamePad : public CMenuFramework
+ public:
+ 	CMenuGamePad() : CMenuFramework("CMenuGamePad") { }
+ 
++
+ private:
+ 	void _Init() override;
+ 	void _VidInit() override;
+@@ -72,14 +75,16 @@ private:
+ 	void UpdatePresets();
+ 	void ApplyPreset();
+ 
+-	CMenuSlider side, forward, pitch, yaw;
+-	CMenuCheckBox invSide, invFwd, invPitch, invYaw;
++	cs16::CSWindow frame;
++	cs16::CSButton csControls, csGyro, csDone, csCancel;
++	cs16::CSLabel axisHead, sensHead, presetHead;
+ 
+-	CMenuSpinControl axisBind[6];
++	cs16::CSValueSlider side, forward, pitch, yaw;
++	cs16::CSCheckBox invSide, invFwd, invPitch, invYaw;
+ 
+-	CMenuAction axisBind_label;
++	cs16::CSSpin axisBind[6];
+ 
+-	CMenuCheckBox enableOsk;
++	cs16::CSCheckBox enableOsk;
+ 
+ 	class CPresetsListModel : public CMenuBaseModel, public CUtlVector<CUtlString>
+ 	{
+@@ -109,7 +114,7 @@ private:
+ 		int iActive = -1;
+ 	} presetsModel;
+ 	CMenuTable presets;
+-	CMenuPicButton applyPreset;
++	cs16::CSButton applyPreset;
+ 	CMenuYesNoMessageBox msgBox;
+ };
+ 
+@@ -171,17 +176,17 @@ void CMenuGamePad::GetConfig( void )
+ {
+ 	float _side, _forward, _pitch, _yaw;
+ 
+-	enableOsk.LinkCvar( "osk_enable" );
++	enableOsk.UpdateEditable();
+ 
+ 	_side = EngFuncs::GetCvarFloat( "joy_side" );
+ 	_forward = EngFuncs::GetCvarFloat( "joy_forward" );
+ 	_pitch = EngFuncs::GetCvarFloat( "joy_pitch" );
+ 	_yaw = EngFuncs::GetCvarFloat( "joy_yaw" );
+ 
+-	side.SetCurrentValue( fabs( _side ) );
+-	forward.SetCurrentValue( fabs( _forward ));
+-	pitch.SetCurrentValue( fabs( _pitch ));
+-	yaw.SetCurrentValue( fabs( _yaw ));
++	side.SetCurrentValue( fabsf( _side ) );
++	forward.SetCurrentValue( fabsf( _forward ));
++	pitch.SetCurrentValue( fabsf( _pitch ));
++	yaw.SetCurrentValue( fabsf( _yaw ));
+ 
+ 	invSide.bChecked = _side < 0.0f;
+ 	invFwd.bChecked = _forward < 0.0f;
+@@ -306,60 +311,82 @@ CMenuGamePad::Init
+ */
+ void CMenuGamePad::_Init( void )
+ {
+-	int i, y;
++	int i;
+ 
+ 	static CStringArrayModel model( axisNames, V_ARRAYSIZE( axisNames ) );
+ 
+-	banner.SetPicture( ART_BANNER );
++	frame.AddTo( this, "Mando" );
+ 
+-	enableOsk.SetNameAndStatus( L( "Builtin on-screen keyboard" ), L( "Enable builtin on-screen keyboard in case your platform doesn't have any" ));
++	axisHead.szName = "Mapa de ejes";
++	axisHead.col = cs16::CS_YEL;
++	sensHead.szName = "Sensibilidad";
++	sensHead.col = cs16::CS_YEL;
++	presetHead.szName = "Perfiles predefinidos";
++	presetHead.col = cs16::CS_YEL;
+ 
+-	axisBind_label.eTextAlignment = QM_CENTER;
+-	axisBind_label.iFlags = QMF_INACTIVE|QMF_DROPSHADOW;
+-	axisBind_label.colorBase = uiColorHelp;
+-	axisBind_label.szName = L( "Axis binding map" );
++	enableOsk.szName = "Teclado en pantalla integrado";
++	enableOsk.LinkCvar( "osk_enable" );
+ 
+-	for( i = 0, y = 230; i < 6; i++, y += 50 )
++	static const char *axisLabels[6] = { "Eje 1", "Eje 2", "Eje 3", "Eje 4", "Eje 5", "Eje 6" };
++	for( i = 0; i < 6; i++ )
+ 	{
+-		axisBind[i].szStatusText = L( "Set axis binding" );
++		axisBind[i].szName = axisLabels[i];
+ 		axisBind[i].Setup( &model );
+ 	}
+ 
+ 	side.Setup( 0.0f, 1.0f, 0.1f );
+-	side.SetNameAndStatus( L( "Side" ), L( "Side movement sensitivity" ) );
+-	invSide.SetNameAndStatus( L( "Invert" ), L( "Invert side movement axis" ) );
++	side.szName = "Lateral";
++	side.decimals = 1;
++	invSide.szName = "Invertir";
+ 
+ 	forward.Setup( 0.0f, 1.0f, 0.1f );
+-	forward.SetNameAndStatus( L( "Forward" ), L( "Forward movement sensitivity" ) );
+-	invFwd.SetNameAndStatus( L( "Invert" ), L( "Invert forward movement axis" ) );
++	forward.szName = "Adelante";
++	forward.decimals = 1;
++	invFwd.szName = "Invertir";
+ 
+ 	pitch.Setup( 0.0f, 200.0f, 0.1f );
+-	pitch.SetNameAndStatus( L( "Look X" ), L( "Horizontal look sensitivity" ) );
+-	invPitch.SetNameAndStatus( L( "Invert" ), L( "Invert pitch axis" ) );
++	pitch.szName = "Mirar X";
++	pitch.decimals = 1;
++	pitch.valueW = 76;
++	invPitch.szName = "Invertir";
+ 
+ 	yaw.Setup( 0.0f, 200.0f, 0.1f );
+-	yaw.SetNameAndStatus( L( "Look Y" ), L( "Vertical look sensitivity" ) );
+-	invYaw.SetNameAndStatus( L( "Invert" ), L( "Invert yaw axis" ) );
++	yaw.szName = "Mirar Y";
++	yaw.decimals = 1;
++	yaw.valueW = 76;
++	invYaw.szName = "Invertir";
+ 
+ 	presets.SetModel( &presetsModel );
+-	presets.SetupColumn( 0, L( "Presets" ), 1.0f );
++	presets.SetCharSize( QM_LISTFONT );
++	presets.SetupColumn( 0, "Perfil", 1.0f );
+ 	presets.SetupColumn( 1, NULL, 32.0f, true );
++	cs16::StyleTable( presets );
+ 
+-	applyPreset.SetNameAndStatus( L( "Activate" ), L( "Apply selected preset" ) );
+-	applyPreset.SetPicture( PC_ACTIVATE );
++	applyPreset.szName = "Activar";
+ 	applyPreset.onReleased = msgBox.MakeOpenEvent();
+ 
+-	msgBox.SetMessage( L( "Replace gamepad bindings with the selected preset?" ) );
++	msgBox.SetMessage( "\xC2\xBF" "Reemplazar los controles del mando por el perfil seleccionado?" );
+ 	msgBox.onPositive = VoidCb( &CMenuGamePad::ApplyPreset );
+ 	msgBox.Link( this );
+ 
+-	AddItem( banner );
+-	AddButton( L( "Controls" ), nullptr, PC_CONTROLS, UI_Controls_Menu );
+-	AddButton( L( "Gyroscope" ), nullptr, PC_GYRO, UI_GamePadGyro_Menu, QMF_NOTIFY, 'g' );
+-	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuGamePad::SaveAndPopMenu ) );	// Обе строки уже встречались ранее !!
++	csControls.szName = "Controles";
++	csControls.onReleased = UI_Controls_Menu;
++	csGyro.szName = "Giroscopio";
++	csGyro.onReleased = UI_GamePadGyro_Menu;
++	csDone.szName = "Aceptar";
++	csDone.onReleased = VoidCb( &CMenuGamePad::SaveAndPopMenu );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
++
++	AddItem( csControls );
++	AddItem( csGyro );
++	AddItem( csDone );
++	AddItem( csCancel );
++	AddItem( axisHead );
++	AddItem( sensHead );
++	AddItem( presetHead );
+ 	for( i = 0; i < 6; i++ )
+ 		AddItem( axisBind[i] );
+-	AddItem( enableOsk );
+ 	AddItem( side );
+ 	AddItem( invSide );
+ 	AddItem( forward );
+@@ -368,47 +395,91 @@ void CMenuGamePad::_Init( void )
+ 	AddItem( invPitch );
+ 	AddItem( yaw );
+ 	AddItem( invYaw );
+-	AddItem( axisBind_label );
++	AddItem( enableOsk );
+ 	AddItem( presets );
+ 	AddItem( applyPreset );
+ }
+ 
+ void CMenuGamePad::_VidInit()
+ {
+-	axisBind_label.SetCoord( 360, 230 );
+-	axisBind_label.SetCharSize( QM_SMALLFONT );
+-
+-	int y = 280;
+-	for( int i = 0; i < 6; i++, y += 50 )
++	const int winW = Q_min( (int)bound( 900.0f, uiStatic.width * 0.85f, 1400.0f ), (int)uiStatic.width - 16 );
++	const int winH = 660;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 1000;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 14, rowH = 44, rowStep = 52, colGap = 24;
++	const int bottomY = py + ph - bh;
++
++	const int wA = (int)( pw * 0.28f );
++	const int wB = (int)( pw * 0.40f );
++	const int wC = pw - wA - wB - colGap * 2;
++	const int xA = px, xB = px + wA + colGap, xC = xB + wB + colGap;
++	const int y0 = py + rowH;
++
++	cs16::CSLabel *heads[] = { &axisHead, &sensHead, &presetHead };
++	for( int i = 0; i < 3; i++ )
++		heads[i]->SetCharSize( font );
++	axisHead.SetRect( xA, py, wA, rowH );
++	sensHead.SetRect( xB, py, wB, rowH );
++	presetHead.SetRect( xC, py, wC, rowH );
++
++	// axis binding: "Eje N" label at the left, the value picker at the right
++	int axisLabelW = (int)( g_FontMgr->GetTextWideScaled( font + 1, "Eje 6", (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++	for( int i = 0; i < 6; i++ )
+ 	{
+-		axisBind[i].SetRect( 360, y, 256, invSide.size.h );
+-		axisBind[i].SetCharSize( QM_SMALLFONT );
++		axisBind[i].SetCharSize( font );
++		axisBind[i].labelW = axisLabelW;
++		axisBind[i].SetRect( xA + axisLabelW, y0 + i * rowStep, wA - axisLabelW, rowH );
+ 	}
+ 
+-	int sliderAlign = invSide.size.h - side.size.h;
+-
+-	side.SetCoord( 630, 280 + sliderAlign );
+-	side.SetCharSize( QM_SMALLFONT );
+-	invSide.SetCoord( 850, 280 );
+-
+-	forward.SetCoord( 630, 330 + sliderAlign );
+-	forward.SetCharSize( QM_SMALLFONT );
+-	invFwd.SetCoord( 850, 330 );
++	// sensitivity sliders and invert checkboxes
++	const char *names[] = { "Lateral", "Adelante", "Mirar X", "Mirar Y" };
++	int labelW = 0;
++	for( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
++	{
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++		if( w > labelW )
++			labelW = w;
++	}
+ 
+-	pitch.SetCoord( 630, 380 + sliderAlign );
+-	pitch.SetCharSize( QM_SMALLFONT );
+-	invPitch.SetCoord( 850, 380 );
++	const int invW = (int)( wB * 0.32f );
++	const int sliderW = wB - invW - gap;
+ 
+-	yaw.SetCoord( 630, 430 + sliderAlign );
+-	yaw.SetCharSize( QM_SMALLFONT );
+-	invYaw.SetCoord( 850, 430 );
++	cs16::CSValueSlider *sl[] = { &side, &forward, &pitch, &yaw };
++	cs16::CSCheckBox *inv[] = { &invSide, &invFwd, &invPitch, &invYaw };
++	for( int i = 0; i < 4; i++ )
++	{
++		sl[i]->SetCharSize( font );
++		sl[i]->labelW = labelW;
++		sl[i]->SetRect( xB, y0 + i * rowStep, sliderW, rowH );
++		inv[i]->SetCharSize( font );
++		inv[i]->SetRect( xB + sliderW + gap, y0 + i * rowStep, invW, rowH );
++	}
+ 
+-	enableOsk.SetCoord( 630, 480 );
++	enableOsk.SetCharSize( font );
++	enableOsk.SetRect( xB, y0 + 4 * rowStep + gap, wB, rowH );
+ 
+-	presets.SetRect( 630, 530, 330, 140 );
++	// presets
++	const int btnY = bottomY - gap - bh;
++	presets.SetRect( xC, y0, wC, btnY - gap - y0 );
++	applyPreset.SetCharSize( font );
++	applyPreset.SetRect( xC, btnY, wC, bh );
+ 
+-	applyPreset.SetCoord( 630, 680 );
+-	applyPreset.size.w = 120;
++	// bottom row
++	const int bw = (int)( pw * 0.2f );
++	cs16::CSButton *btns[] = { &csControls, &csGyro };
++	for( int i = 0; i < 2; i++ )
++	{
++		btns[i]->SetCharSize( font );
++		btns[i]->SetRect( px + i * ( bw + gap ), bottomY, bw, bh );
++	}
++	csDone.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csDone.SetRect( px + pw - bw * 2 - gap, bottomY, bw, bh );
+ 
+ 	GetConfig();
+ }
 diff --git a/menus/Gyro.cpp b/menus/Gyro.cpp
 index 1ed8bbd..6ba3c31 100644
 --- a/menus/Gyro.cpp
