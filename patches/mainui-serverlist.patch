@@ -7052,10 +7052,10 @@ index a4dd599..2264383 100644
  	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..682e053
+index 0000000..4b7c811
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1345 @@
+@@ -0,0 +1,1103 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -7072,7 +7072,7 @@ index 0000000..682e053
 +
 +One window with tabs (Multijugador, Teclado, Raton, Audio, Video, Voces,
 +Tactil, Misc) and the OK / Cancel / Apply buttons, like the Steam GoldSrc
-+options dialog.  Xash3D specific things (touch editor and profiles, gamepad,
++options dialog.  Xash3D specific things (touch editor, gamepad,
 +gyroscope...) live in the "Tactil" tab.
 +*/
 +
@@ -7568,7 +7568,7 @@ index 0000000..682e053
 +	typedef CMenuFramework BaseClass;
 +
 +	CMenuOptionsDialog() : CMenuFramework( "CMenuOptionsDialog" ), msgBox( false ),
-+		m_iPage( 0 ), m_bReloadOnReturn( false ), m_nProfiles( 0 ), m_iProfileTarget( -1 ) { }
++		m_iPage( 0 ), m_bReloadOnReturn( false ) { }
 +	~CMenuOptionsDialog() override;
 +
 +	enum
@@ -7593,12 +7593,6 @@ index 0000000..682e053
 +	void CancelCb();
 +	void ApplyCb();
 +
-+	// profiles
-+	void RefreshProfiles();
-+	void ActivateProfile();
-+	void DeleteProfileCb();
-+	void AskDeleteProfile();
-+	void SaveProfile();
 +	void CheckForUpdates();
 +
 +	CMenuYesNoMessageBox msgBox;
@@ -7627,9 +7621,6 @@ index 0000000..682e053
 +
 +	static void TabCb( CMenuBaseItem *pSelf, void *pExtra );
 +	static void OpenSubmenuCb( CMenuBaseItem *pSelf, void *pExtra );
-+	static void ActivateProfileCb( CMenuBaseItem *pSelf, void *pExtra );
-+	static void AskDeleteProfileCb( CMenuBaseItem *pSelf, void *pExtra );
-+	static void SaveProfileCb( CMenuBaseItem *pSelf, void *pExtra );
 +	static void UpdateCb( CMenuBaseItem *pSelf, void *pExtra );
 +
 +	struct EdRef
@@ -7668,23 +7659,6 @@ index 0000000..682e053
 +
 +	int  m_iPage;
 +	bool m_bReloadOnReturn;
-+
-+	// touch profiles
-+	enum { MAX_PROFILES = 96 };
-+	struct Profile
-+	{
-+		char name[128];
-+		char display[160];
-+		int  kind; // 0 preset, 1 default, 2 own profile
-+	};
-+	Profile m_profiles[MAX_PROFILES];
-+	const char *m_profileNames[MAX_PROFILES];
-+	int m_nProfiles;
-+	int m_iProfileTarget;
-+	CSChoice *m_profileChoice;
-+	CSField  *m_newProfile;
-+	CSButton *m_btnActivate;
-+	CSButton *m_btnDelete;
 +};
 +
 +CMenuOptionsDialog::~CMenuOptionsDialog()
@@ -7818,21 +7792,6 @@ index 0000000..682e053
 +	dlg->SelectPage( ( (CSTab *)pSelf )->page );
 +}
 +
-+void CMenuOptionsDialog::ActivateProfileCb( CMenuBaseItem *pSelf, void *pExtra )
-+{
-+	( (CMenuOptionsDialog *)pExtra )->ActivateProfile();
-+}
-+
-+void CMenuOptionsDialog::AskDeleteProfileCb( CMenuBaseItem *pSelf, void *pExtra )
-+{
-+	( (CMenuOptionsDialog *)pExtra )->AskDeleteProfile();
-+}
-+
-+void CMenuOptionsDialog::SaveProfileCb( CMenuBaseItem *pSelf, void *pExtra )
-+{
-+	( (CMenuOptionsDialog *)pExtra )->SaveProfile();
-+}
-+
 +void CMenuOptionsDialog::UpdateCb( CMenuBaseItem *pSelf, void *pExtra )
 +{
 +	( (CMenuOptionsDialog *)pExtra )->CheckForUpdates();
@@ -7903,7 +7862,6 @@ index 0000000..682e053
 +	FOR_EACH_VEC( m_editables, i )
 +		*m_editables[i].dirty = false;
 +
-+	RefreshProfiles();
 +	m_bReloadOnReturn = false;
 +}
 +
@@ -7920,7 +7878,6 @@ index 0000000..682e053
 +				r.ed->UpdateCvar( true );
 +		}
 +
-+		RefreshProfiles();
 +		m_bReloadOnReturn = false;
 +	}
 +
@@ -7932,182 +7889,6 @@ index 0000000..682e053
 +	}
 +
 +	BaseClass::Draw();
-+}
-+
-+/*
-+=================
-+Touch profiles (same files and commands as the "Touch options" menu)
-+=================
-+*/
-+void CMenuOptionsDialog::RefreshProfiles()
-+{
-+	char **filenames;
-+	int numFiles = 0;
-+	char curbase[128];
-+	int selected = -1;
-+
-+	if( !m_profileChoice )
-+		return;
-+
-+	m_nProfiles = 0;
-+
-+	COM_FileBase( EngFuncs::GetCvarString( "touch_config_file" ), curbase, sizeof( curbase ));
-+
-+	filenames = EngFuncs::GetFilesList( "touch_presets/*.cfg", &numFiles, true );
-+	if( filenames )
-+	{
-+		for( int j = 0; j < numFiles && m_nProfiles < MAX_PROFILES; j++ )
-+		{
-+			Profile &p = m_profiles[m_nProfiles++];
-+
-+			COM_FileBase( filenames[j], p.name, sizeof( p.name ));
-+			snprintf( p.display, sizeof( p.display ), "Preset: %s", p.name );
-+			p.kind = 0;
-+		}
-+	}
-+
-+	if( m_nProfiles < MAX_PROFILES )
-+	{
-+		Profile &p = m_profiles[m_nProfiles++];
-+
-+		Q_strncpy( p.name, "default", sizeof( p.name ));
-+		Q_strncpy( p.display, "Perfil: default", sizeof( p.display ));
-+		p.kind = 1;
-+		if( !stricmp( curbase, "touch" ) || !stricmp( curbase, "default" ))
-+			selected = m_nProfiles - 1;
-+	}
-+
-+	numFiles = 0;
-+	filenames = EngFuncs::GetFilesList( "touch_profiles/*.cfg", &numFiles, true );
-+	if( filenames )
-+	{
-+		for( int j = 0; j < numFiles && m_nProfiles < MAX_PROFILES; j++ )
-+		{
-+			Profile &p = m_profiles[m_nProfiles++];
-+
-+			COM_FileBase( filenames[j], p.name, sizeof( p.name ));
-+			snprintf( p.display, sizeof( p.display ), "Perfil: %s", p.name );
-+			p.kind = 2;
-+			if( !stricmp( curbase, p.name ))
-+				selected = m_nProfiles - 1;
-+		}
-+	}
-+
-+	for( int i = 0; i < m_nProfiles; i++ )
-+		m_profileNames[i] = m_profiles[i].display;
-+
-+	m_profileChoice->Setup( m_profileNames, NULL, m_nProfiles );
-+	if( selected >= 0 )
-+		m_profileChoice->cur = selected;
-+	else if( m_profileChoice->cur >= m_nProfiles )
-+		m_profileChoice->cur = 0;
-+}
-+
-+void CMenuOptionsDialog::ActivateProfile()
-+{
-+	int i = m_profileChoice->cur;
-+
-+	if( i < 0 || i >= m_nProfiles )
-+		return;
-+
-+	Profile &p = m_profiles[i];
-+	char command[256];
-+
-+	if( p.kind == 0 )
-+	{
-+		const char *curconfig = EngFuncs::GetCvarString( "touch_config_file" );
-+
-+		snprintf( command, sizeof( command ), "exec \"touch_presets/%s\"\n", p.name );
-+		EngFuncs::ClientCmd( 1, command );
-+
-+		// don't overwrite an existing profile with the preset
-+		while( EngFuncs::FileExists( curconfig, true ))
-+		{
-+			char copystring[256];
-+			char filebase[256];
-+
-+			COM_FileBase( curconfig, filebase, sizeof( filebase ));
-+
-+			if( snprintf( copystring, sizeof( copystring ), "touch_profiles/%s (new).cfg", filebase ) > (int)sizeof( copystring ) - 1 )
-+				break;
-+
-+			EngFuncs::CvarSetString( "touch_config_file", copystring );
-+			curconfig = EngFuncs::GetCvarString( "touch_config_file" );
-+		}
-+	}
-+	else if( p.kind == 1 )
-+	{
-+		EngFuncs::ClientCmd( 1, "exec touch.cfg\n" );
-+	}
-+	else
-+	{
-+		snprintf( command, sizeof( command ), "exec \"touch_profiles/%s\"\n", p.name );
-+		EngFuncs::ClientCmd( 1, command );
-+	}
-+
-+	EngFuncs::ClientCmd( 1, "touch_writeconfig\n" );
-+
-+	if( !EngFuncs::FileExists( EngFuncs::GetCvarString( "touch_config_file" ), true ))
-+		EngFuncs::CvarSetString( "touch_config_file", "touch.cfg" );
-+
-+	// the profile changed all touch cvars
-+	FOR_EACH_VEC( m_editables, k )
-+	{
-+		*m_editables[k].dirty = false;
-+		m_editables[k].ed->UpdateCvar( true );
-+	}
-+
-+	RefreshProfiles();
-+}
-+
-+void CMenuOptionsDialog::AskDeleteProfile()
-+{
-+	int i = m_profileChoice->cur;
-+	char curbase[128];
-+
-+	if( i < 0 || i >= m_nProfiles || m_profiles[i].kind != 2 )
-+		return;
-+
-+	COM_FileBase( EngFuncs::GetCvarString( "touch_config_file" ), curbase, sizeof( curbase ));
-+	if( !stricmp( curbase, m_profiles[i].name ))
-+		return; // can't delete the active profile
-+
-+	m_iProfileTarget = i;
-+	msgBox.SetMessage( L( "Delete selected profile?" ));
-+	msgBox.onPositive = VoidCb( &CMenuOptionsDialog::DeleteProfileCb );
-+	msgBox.Show();
-+}
-+
-+void CMenuOptionsDialog::DeleteProfileCb()
-+{
-+	char command[256];
-+
-+	if( m_iProfileTarget < 0 || m_iProfileTarget >= m_nProfiles || m_profiles[m_iProfileTarget].kind != 2 )
-+		return;
-+
-+	snprintf( command, sizeof( command ), "touch_deleteprofile \"%s\"\n", m_profiles[m_iProfileTarget].name );
-+	EngFuncs::ClientCmd( true, command );
-+
-+	m_iProfileTarget = -1;
-+	RefreshProfiles();
-+}
-+
-+void CMenuOptionsDialog::SaveProfile()
-+{
-+	if( m_newProfile->GetBuffer()[0] )
-+	{
-+		char name[512];
-+
-+		EngFuncs::CvarSetStringF( "touch_config_file", "touch_profiles/%s.cfg", m_newProfile->GetBuffer() );
-+
-+		Com_EscapeCommand( name, m_newProfile->GetBuffer(), sizeof( name ));
-+		EngFuncs::ClientCmdF( 1, "touch_exportconfig \"touch_profiles/%s.cfg\"\n", name );
-+
-+		m_newProfile->Clear();
-+		m_newProfile->bDirty = false;
-+	}
-+
-+	RefreshProfiles();
 +}
 +
 +/*
@@ -8141,10 +7922,6 @@ index 0000000..682e053
 +
 +	m_pane = NULL;
 +	m_resolution = NULL;
-+	m_profileChoice = NULL;
-+	m_newProfile = NULL;
-+	m_btnActivate = NULL;
-+	m_btnDelete = NULL;
 +	memset( m_tabs, 0, sizeof( m_tabs ));
 +
 +	msgBox.Link( this );
@@ -8328,32 +8105,13 @@ index 0000000..682e053
 +	// =====================================================================
 +	{
 +		const int P = PAGE_TOUCH;
-+		const int GH = 200;
 +
-+		Group( P, "Controles táctiles", L0, Y0, HALF, GH );
-+		Check( P, "Activar controles táctiles", "touch_enable", L0 + 16, Y0 + 30, HALF - 32 );
-+		Slider( P, "Mirar X", "touch_yaw", 50, 500, 5, CSSlider::FMT_INT, L0 + 16, Y0 + 70, HALF - 32, 120 );
-+		Slider( P, "Mirar Y", "touch_pitch", 50, 500, 5, CSSlider::FMT_INT, L0 + 16, Y0 + 106, HALF - 32, 120 );
-+		Check( P, "Evitar la muesca", "touch_safearea", L0 + 16, Y0 + 144, HALF - 32 );
-+
-+		Group( P, "Editor", R0, Y0, HALF, GH );
-+		Button( P, "Editor de botones táctiles...", R0 + 16, Y0 + 30, HALF - 32, UI_TouchButtons_Menu );
-+		Button( P, "Sensibilidad y ajustes...", R0 + 16, Y0 + 74, HALF - 32, UI_TouchOptions_Menu );
-+		Button( P, "Giroscopio...", R0 + 16, Y0 + 118, ( HALF - 40 ) / 2, UI_MobileGyro_Menu );
-+		Button( P, "Mando...", R0 + 24 + ( HALF - 40 ) / 2, Y0 + 118, ( HALF - 40 ) / 2, UI_GamePad_Menu );
-+		Button( P, "Dispositivos de entrada...", R0 + 16, Y0 + 158, HALF - 32, UI_InputDevices_Menu );
-+
-+		const int PY = Y0 + GH + 12;
-+
-+		Group( P, "Perfiles táctiles", L0, PY, W0, 250 );
-+		m_profileChoice = Choice( P, "Perfil", L0 + 16, PY + 34, W0 - 32, 140 );
-+		m_btnActivate = ButtonEv( P, "Activar perfil", L0 + 16, PY + 82, 200, ActivateProfileCb );
-+		m_btnDelete = ButtonEv( P, "Eliminar", L0 + 232, PY + 82, 160, AskDeleteProfileCb );
-+
-+		Label( P, "Guardar la configuración actual como nuevo perfil:", L0 + 16, PY + 134, W0 - 32 );
-+		m_newProfile = Add<CSField>( P, L0 + 16, PY + 172, 420, 32 );
-+		m_newProfile->iMaxLength = 48;
-+		ButtonEv( P, "Guardar perfil", L0 + 452, PY + 172, 200, SaveProfileCb );
++		Group( P, "Editor", L0, Y0, W0, 250 );
++		Button( P, "Editor de botones táctiles...", L0 + 20, Y0 + 34, W0 - 40, UI_TouchButtons_Menu );
++		Button( P, "Sensibilidad y ajustes...", L0 + 20, Y0 + 82, W0 - 40, UI_TouchOptions_Menu );
++		Button( P, "Giroscopio...", L0 + 20, Y0 + 130, ( W0 - 56 ) / 2, UI_MobileGyro_Menu );
++		Button( P, "Mando...", L0 + 36 + ( W0 - 56 ) / 2, Y0 + 130, ( W0 - 56 ) / 2, UI_GamePad_Menu );
++		Button( P, "Dispositivos de entrada...", L0 + 20, Y0 + 178, W0 - 40, UI_InputDevices_Menu );
 +	}
 +
 +	// =====================================================================
