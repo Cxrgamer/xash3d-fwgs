@@ -5212,7 +5212,7 @@ index b4f1aac..618c793 100644
  	msgBox1.pos.x += uiStatic.xOffset;
  	msgBox1.pos.y += uiStatic.yOffset;
 diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
-index 00deec5..42c4f26 100644
+index 00deec5..df7440e 100644
 --- a/menus/CreateGame.cpp
 +++ b/menus/CreateGame.cpp
 @@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5223,7 +5223,7 @@ index 00deec5..42c4f26 100644
  
  #define ART_BANNER		"gfx/shell/head_creategame"
  
-@@ -75,11 +76,16 @@ public:
+@@ -75,12 +76,19 @@ public:
  
  	void Show() override;
  	void Reload( void ) override;
@@ -5233,6 +5233,7 @@ index 00deec5..42c4f26 100644
 -	CMenuField	maxClients;
 -	CMenuField	hostName;
 -	CMenuField	password;
+-	CMenuCheckBox   nat;
 +	// CS 1.6 style window, the buttons of the framework only keep the logic
 +	cs16::CSWindow frame;
 +	cs16::CSButton csAdv, csOk, csCancel;
@@ -5240,15 +5241,29 @@ index 00deec5..42c4f26 100644
 +	cs16::CSTextField maxClients;
 +	cs16::CSTextField hostName;
 +	cs16::CSTextField password;
- 	CMenuCheckBox   nat;
++	cs16::CSCheckBox pub;   // announce the server to the master server
++	cs16::CSCheckBox nat;   // NAT bypass: reachable from behind a router / mobile data
++	cs16::CSLabel    hint;
  
  	// newgame prompt dialog
-@@ -222,20 +228,22 @@ void CMenuCreateGame::_Init( void )
- 	nat.bChecked = false;
- 	nat.LinkCvar( "sv_nat" );
+ 	CMenuYesNoMessageBox msgBox;
+@@ -218,24 +226,30 @@ void CMenuCreateGame::_Init( void )
+ 	uiStatic.needMapListUpdate = true;
+ 	banner.SetPicture( ART_BANNER );
  
-+	frame.AddTo( this, "Crear partida" );
+-	nat.szName = L( "Use NAT Bypass instead of direct mode" );
+-	nat.bChecked = false;
+-	nat.LinkCvar( "sv_nat" );
++	pub.szName = "Servidor público";
++	pub.bChecked = false;
 +
++	nat.szName = "Atravesar NAT";
++	nat.bChecked = true; // needed by phones and most home routers
++
++	hint.col = cs16::CS_DIM;
++
++	frame.AddTo( this, "Crear partida" );
+ 
  	// add them here, so "done" button can be used by mapsListModel::Update
 -	AddItem( banner );
  	CMenuPicButton *advOpt = AddButton( L( "Adv. Options" ), nullptr, PC_ADV_OPT, UI_AdvServerOptions_Menu );
@@ -5271,7 +5286,7 @@ index 00deec5..42c4f26 100644
  	hostName.iMaxLength = 28;
  	SET_EVENT_MULTI( hostName.onCvarGet,
  	{
-@@ -246,7 +254,7 @@ void CMenuCreateGame::_Init( void )
+@@ -246,7 +260,7 @@ void CMenuCreateGame::_Init( void )
  
  	maxClients.iMaxLength = 3;
  	maxClients.bNumbersOnly = true;
@@ -5280,7 +5295,7 @@ index 00deec5..42c4f26 100644
  	SET_EVENT_MULTI( maxClients.onChanged,
  	{
  		CMenuField *self = (CMenuField*)pSelf;
-@@ -273,9 +281,8 @@ void CMenuCreateGame::_Init( void )
+@@ -273,9 +287,8 @@ void CMenuCreateGame::_Init( void )
  	});
  	maxClients.LinkCvar( "maxplayers" );
  
@@ -5291,7 +5306,7 @@ index 00deec5..42c4f26 100644
  	password.bHideInput = true;
  	SET_EVENT_MULTI( password.onCvarGet,
  	{
-@@ -289,26 +296,74 @@ void CMenuCreateGame::_Init( void )
+@@ -289,26 +302,93 @@ void CMenuCreateGame::_Init( void )
  	msgBox.Link( this );
  
  	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuCreateGame::Hide ) );
@@ -5309,7 +5324,9 @@ index 00deec5..42c4f26 100644
 +	csCancel.onReleased = VoidCb( &CMenuCreateGame::Hide );
 +
 +	AddItem( mapsList );
++	AddItem( pub );
 +	AddItem( nat );
++	AddItem( hint );
 +	AddItem( csAdv );
 +	AddItem( csOk );
 +	AddItem( csCancel );
@@ -5318,29 +5335,43 @@ index 00deec5..42c4f26 100644
  	AddItem( password );
 -	AddItem( nat );
 -	AddItem( mapsList );
-+}
-+
-+void CMenuCreateGame::Draw( void )
-+{
-+	csOk.SetGrayed( FBitSet( done->iFlags, QMF_GRAYED ));
-+
-+	CMenuFramework::Draw();
  }
  
- void CMenuCreateGame::_VidInit()
+-void CMenuCreateGame::_VidInit()
++void CMenuCreateGame::Draw( void )
  {
 -	nat.SetCoord( 72, 685 );
 -	nat.Hide();
 -	// if( !EngFuncs::GetCvarFloat("public") )
 -	// 	nat.Hide();
 -	// else nat.Show();
++	csOk.SetGrayed( FBitSet( done->iFlags, QMF_GRAYED ));
++
++	// NAT only matters for a public server
++	nat.SetGrayed( !pub.bChecked );
+ 
+-	mapsList.SetRect( 590, 230, -20, 465 );
++	if( !pub.bChecked )
++		hint.szName = "Privado: solo en Lan o entrando por IP.";
++	else if( nat.bChecked )
++		hint.szName = "Público: se ve en la pestaña NAT de Internet.";
++	else
++		hint.szName = "Público directo: necesita un puerto abierto.";
+ 
+-	hostName.SetRect( 350, 260, 205, 32 );
+-	maxClients.SetRect( 350, 360, 205, 32 );
+-	password.SetRect( 350, 460, 205, 32 );
++	CMenuFramework::Draw();
++}
++
++void CMenuCreateGame::_VidInit()
++{
 +	const int winW = (int)bound( 840.0f, (float)uiStatic.width - 40.0f, 1320.0f );
 +	const int winH = 640;
 +	int px, py, pw, ph;
 +
 +	frame.Layout( winW, winH, px, py, pw, ph );
- 
--	mapsList.SetRect( 590, 230, -20, 465 );
++
 +	const bool big = pw >= 1000;
 +	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
 +	const int bh = 50, gap = 10;
@@ -5348,12 +5379,7 @@ index 00deec5..42c4f26 100644
 +	const int lw = (int)( pw * 0.36f );
 +	const int fh = 44;
 +
-+	nat.SetCoord( px, rowY );
-+	nat.Hide();
- 
--	hostName.SetRect( 350, 260, 205, 32 );
--	maxClients.SetRect( 350, 360, 205, 32 );
--	password.SetRect( 350, 460, 205, 32 );
++
 +	// fields with their label above
 +	const int labelH = (int)( cs16::FontH( font ) * 1.7f );
 +	int y = py + labelH;
@@ -5366,6 +5392,15 @@ index 00deec5..42c4f26 100644
 +	password.SetCharSize( font );
 +	password.SetRect( px, y, lw, fh );
 +
++	// public server options under the fields
++	y += fh + 22;
++	pub.SetCharSize( font );
++	pub.SetRect( px, y, lw, 40 );
++	nat.SetCharSize( font );
++	nat.SetRect( px, y + 44, lw, 40 );
++	hint.SetCharSize( QM_SMALLFONT );
++	hint.SetRect( px, y + 90, lw + 40, 30 );
++
 +	mapsList.SetRect( px + lw + 20, py, pw - lw - 20, ph - bh - gap );
 +
 +	csAdv.SetCharSize( font );
@@ -5377,6 +5412,28 @@ index 00deec5..42c4f26 100644
  }
  
  void CMenuCreateGame::Show()
+@@ -318,7 +398,8 @@ void CMenuCreateGame::Show()
+ 	hostName.UpdateCvar( true );
+ 	maxClients.UpdateCvar( true );
+ 	password.UpdateCvar( true );
+-	nat.UpdateCvar( true );
++	// "public" is set by the menu that opened this one (Internet list: on, Lan and main menu: off)
++	pub.bChecked = EngFuncs::GetCvarFloat( "public" ) != 0.0f;
+ 
+ 	CMenuBaseWindow::Show();
+ }
+@@ -334,8 +415,9 @@ void CMenuCreateGame::SaveCvars()
+ 	UI_SetScriptCvar( "maxplayers", maxClients.GetBuffer() );
+ 	UI_SetScriptCvar( "sv_password", password.GetBuffer() );
+ 
+-	EngFuncs::CvarSetValue( "sv_nat", 0 );
+-	// EngFuncs::CvarSetValue( "sv_nat", EngFuncs::GetCvarFloat( "public" ) ? nat.bChecked : 0 );
++	// private servers are not announced: they are found in the Lan list or joined by IP
++	EngFuncs::CvarSetValue( "public", pub.bChecked ? 1.0f : 0.0f );
++	EngFuncs::CvarSetValue( "sv_nat", ( pub.bChecked && nat.bChecked ) ? 1.0f : 0.0f );
+ }
+ 
+ void CMenuCreateGame::Reload( void )
 diff --git a/menus/Crosshair.cpp b/menus/Crosshair.cpp
 new file mode 100644
 index 0000000..2153f19
@@ -8676,7 +8733,7 @@ index edcbe50..616065d 100644
  	if( !hideLogos )
  	{
 diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
-index b374a97..d0a7fc1 100644
+index b374a97..93dc423 100644
 --- a/menus/ServerBrowser.cpp
 +++ b/menus/ServerBrowser.cpp
 @@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -9191,7 +9248,7 @@ index b374a97..d0a7fc1 100644
 +
 +	cs16::CSBox csDim, csWindow, csPane;
 +	cs16::CSLabel csTitle;
-+	cs16::CSTab csTabs[4];
++	cs16::CSTab csTabs[5];
 +	cs16::CSButton csClose, csFilters, csQuick, csRefreshAll, csConnect, csAdd, csFav, csInfo;
 +	bool m_bShowFilters;
 +
@@ -9905,9 +9962,9 @@ index b374a97..d0a7fc1 100644
 +{
 +	static char title[64];
 +	int st = tabSwitch.GetState();
-+	int active = m_bLanOnly ? 3 : ( st == 2 ? 1 : ( st == 3 ? 2 : 0 ));
++	int active = m_bLanOnly ? 4 : ( st >= 0 && st <= 3 ? st : 0 ); // Internet, NAT, Favorites, History, Lan
 +
-+	for( int i = 0; i < 4; i++ )
++	for( int i = 0; i < 5; i++ )
 +		csTabs[i].active = ( i == active );
 +
 +	// the buttons of the framework keep the state, the visible ones copy it
@@ -9943,9 +10000,9 @@ index b374a97..d0a7fc1 100644
 +	csPane.SetRect( paneX, paneY, paneW, paneH );
 +	csClose.SetRect( ox + winW - 14 - 36, oy + 4, 36, 36 );
 +
-+	const int tabW[4] = { pw >= 1000 ? 160 : 120, pw >= 1000 ? 160 : 120, pw >= 1000 ? 160 : 120, pw >= 1000 ? 110 : 90 };
++	const int tabW[5] = { pw >= 1000 ? 160 : 120, pw >= 1000 ? 110 : 90, pw >= 1000 ? 160 : 120, pw >= 1000 ? 160 : 120, pw >= 1000 ? 110 : 90 };
 +	int tx = paneX;
-+	for( int i = 0; i < 4; i++ )
++	for( int i = 0; i < 5; i++ )
 +	{
 +		csTabs[i].SetCharSize( btnFont );
 +		csTabs[i].SetRect( tx, tabY, tabW[i], tabH );
@@ -10091,15 +10148,15 @@ index b374a97..d0a7fc1 100644
 +
 +void CMenuServerBrowser::OnCSTab( int tab )
 +{
-+	static const int states[3] = { 0, 2, 3 };
++	static const int states[4] = { 0, 1, 2, 3 }; // Direct, NAT, Favorites, History
 +
-+	if( tab == 3 )
++	if( tab == 4 )
 +	{
 +		SwitchMode( true );
 +		return;
 +	}
 +
-+	if( tab < 0 || tab > 2 )
++	if( tab < 0 || tab > 3 )
 +		return;
 +
 +	if( m_bLanOnly )
@@ -10129,9 +10186,9 @@ index b374a97..d0a7fc1 100644
 +	AddItem( csPane );
 +
 +	{
-+		static const char *tabNames[4] = { "Internet", "Favoritos", "Historial", "Lan" };
++		static const char *tabNames[5] = { "Internet", "NAT", "Favoritos", "Historial", "Lan" };
 +
-+		for( int i = 0; i < 4; i++ )
++		for( int i = 0; i < 5; i++ )
 +		{
 +			csTabs[i].szName = tabNames[i];
 +			csTabs[i].page = i;
