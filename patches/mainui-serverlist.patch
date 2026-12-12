@@ -7049,10 +7049,10 @@ index a4dd599..2264383 100644
  	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..86bd2ff
+index 0000000..442cf57
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1486 @@
+@@ -0,0 +1,1573 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -7687,6 +7687,45 @@ index 0000000..86bd2ff
 +	const bool *horizontal;
 +};
 +
++// virtual cvar: hud_scale is 0 (off) or the reference width (1024) when on
++void HudScaleGet( CMenuBaseItem *pSelf, void * )
++{
++	CSCheck *c = (CSCheck *)pSelf;
++	c->SetCvarValue( EngFuncs::GetCvarFloat( "hud_scale" ) >= 640.0f ? 1.0f : 0.0f );
++}
++
++void HudScaleWrite( CMenuBaseItem *pSelf, void * )
++{
++	CSCheck *c = (CSCheck *)pSelf;
++	EngFuncs::CvarSetValue( "hud_scale", c->bChecked ? 1024.0f : 0.0f );
++}
++
++bool SoftRefActive()
++{
++	return !stricmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "soft" );
++}
++
++// texture filtering: sw_texfilt in the software renderer, inverted gl_texture_nearest in the GL one
++void TexFilterGet( CMenuBaseItem *pSelf, void * )
++{
++	CSCheck *c = (CSCheck *)pSelf;
++
++	if( SoftRefActive() )
++		c->SetCvarValue( EngFuncs::GetCvarFloat( "sw_texfilt" ) != 0.0f ? 1.0f : 0.0f );
++	else
++		c->SetCvarValue( EngFuncs::GetCvarFloat( "gl_texture_nearest" ) != 0.0f ? 0.0f : 1.0f );
++}
++
++void TexFilterWrite( CMenuBaseItem *pSelf, void * )
++{
++	CSCheck *c = (CSCheck *)pSelf;
++
++	if( SoftRefActive() )
++		EngFuncs::CvarSetValue( "sw_texfilt", c->bChecked ? 1.0f : 0.0f );
++	else
++		EngFuncs::CvarSetValue( "gl_texture_nearest", c->bChecked ? 0.0f : 1.0f );
++}
++
 +} // namespace
 +
 +/*
@@ -7702,6 +7741,8 @@ index 0000000..86bd2ff
 +	CMenuOptionsDialog() : CMenuFramework( "CMenuOptionsDialog" ), msgBox( false ),
 +		m_iPage( 0 ), m_bReloadOnReturn( false )
 +	{
++		m_vbo = NULL;
++		m_filtering = NULL;
 +		m_logoPreview = NULL;
 +		m_logoSpin = NULL;
 +		m_btnLogoColor = NULL;
@@ -7807,6 +7848,10 @@ index 0000000..86bd2ff
 +	CSTab *m_tabs[PAGE_COUNT];
 +	CSBox *m_pane;
 +	CSLabel *m_resolution;
++
++	CUtlVector<CSCheck *> m_glOnly; // options that exist only in the OpenGL renderer
++	CSCheck *m_vbo;
++	CSCheck *m_filtering;
 +
 +	CSLogosModel          m_logosModel;
 +	CSLogoPreview        *m_logoPreview;
@@ -8029,6 +8074,29 @@ index 0000000..86bd2ff
 +	// fresh start: nothing is modified
 +	FOR_EACH_VEC( m_editables, i )
 +		*m_editables[i].dirty = false;
++
++	// OpenGL only options
++	{
++		const bool gl = !strnicmp( EngFuncs::GetCvarString( "r_refdll_loaded" ), "gl", 2 );
++		const bool soft = SoftRefActive();
++
++		FOR_EACH_VEC( m_glOnly, i )
++		{
++			bool off = !gl;
++
++			if( m_glOnly[i] == m_vbo && gl && EngFuncs::textfuncs.pfnIsCvarReadOnly( "gl_vbo" ) > 0 )
++				off = true; // not supported by this GPU
++
++			m_glOnly[i]->SetGrayed( off );
++			m_glOnly[i]->SetInactive( off );
++		}
++
++		if( m_filtering )
++		{
++			m_filtering->SetGrayed( !gl && !soft );
++			m_filtering->SetInactive( !gl && !soft );
++		}
++	}
 +
 +	if( m_logoSpin )
 +	{
@@ -8269,6 +8337,9 @@ index 0000000..86bd2ff
 +
 +	m_pane = NULL;
 +	m_resolution = NULL;
++	m_vbo = NULL;
++	m_filtering = NULL;
++	m_glOnly.RemoveAll();
 +	m_logoPreview = NULL;
 +	m_logoSpin = NULL;
 +	m_btnLogoColor = NULL;
@@ -8455,16 +8526,32 @@ index 0000000..86bd2ff
 +	{
 +		const int P = PAGE_VIDEO;
 +
-+		Group( P, "Pantalla", L0, Y0, W0, 138 );
++		Group( P, "Pantalla", L0, Y0, W0, 100 );
 +		m_resolution = Label( P, "", L0 + 20, Y0 + 32, W0 - 40 );
-+		Button( P, "Resolución y modo de vídeo...", L0 + 20, Y0 + 84, 340, UI_VidModes_Menu );
-+		Button( P, "Opciones avanzadas de vídeo...", L0 + 380, Y0 + 84, 340, UI_VidOptions_Menu );
++		Button( P, "Resolución y modo de vídeo...", L0 + 20, Y0 + 58, 340, UI_VidModes_Menu );
 +
-+		Group( P, "Imagen", L0, Y0 + 154, W0, 222 );
-+		Slider( P, "Gamma", "gamma", 1.8f, 3.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 190, W0 - 40, 250 );
-+		Slider( P, "Brillo", "brightness", 0.0f, 3.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 234, W0 - 40, 250 );
-+		Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, Y0 + 284, 520 );
-+		Check( P, "Texturas de detalle", "r_detailtextures", L0 + 20, Y0 + 326, 520 );
++		const int IY = Y0 + 114;
++
++		Group( P, "Imagen", L0, IY, W0, 262 );
++		Slider( P, "Gamma", "gamma", 1.8f, 3.0f, 0.05f, CSSlider::FMT_2, L0 + 20, IY + 36, W0 - 40, 250 );
++		Slider( P, "Brillo", "brightness", 0.0f, 3.0f, 0.1f, CSSlider::FMT_1, L0 + 20, IY + 80, W0 - 40, 250 );
++
++		CSCheck *hud = Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, IY + 134, HALF - 40 );
++		hud->onCvarGet = HudScaleGet;
++		hud->onCvarWrite = HudScaleWrite;
++		hud->UpdateCvar( true );
++
++		m_glOnly.AddToTail( Check( P, "Texturas de detalle", "r_detailtextures", L0 + 20, IY + 176, HALF - 40 ));
++		m_vbo = Check( P, "Usar VBO", "gl_vbo", L0 + 20, IY + 218, HALF - 40 );
++		m_glOnly.AddToTail( m_vbo );
++
++		m_glOnly.AddToTail( Check( P, "Ondas en el agua", "r_ripple", R0 + 20, IY + 134, HALF - 40 ));
++		m_glOnly.AddToTail( Check( P, "Overbrights", "gl_overbright", R0 + 20, IY + 176, HALF - 40 ));
++
++		m_filtering = Check( P, "Filtrado de texturas", "gl_texture_nearest", R0 + 20, IY + 218, HALF - 40 );
++		m_filtering->onCvarGet = TexFilterGet;
++		m_filtering->onCvarWrite = TexFilterWrite;
++		m_filtering->UpdateCvar( true );
 +	}
 +
 +	// =====================================================================
