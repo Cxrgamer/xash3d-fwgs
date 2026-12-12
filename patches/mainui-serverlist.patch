@@ -7049,10 +7049,10 @@ index a4dd599..2264383 100644
  	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..fa26e77
+index 0000000..86bd2ff
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1102 @@
+@@ -0,0 +1,1486 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -7081,6 +7081,10 @@ index 0000000..fa26e77
 +#include "Editable.h"
 +#include "Field.h"
 +#include "YesNoMessageBox.h"
++#include "Bitmap.h"
++#include "SpinControl.h"
++#include "StringVectorModel.h"
++#include "ColorPickerDialog.h"
 +#include "utlvector.h"
 +#include "CS16Style.h"
 +
@@ -7552,6 +7556,137 @@ index 0000000..fa26e77
 +	EngFuncs::CvarSetValue( "m_pitch", c->bChecked ? -pitch : pitch );
 +}
 +
++/*
++=================
++Spray (logo) list: logos/*.png and logos/*.bmp, same as the player setup menu
++=================
++*/
++class CSLogosModel : public CStringVectorModel
++{
++public:
++	void Update() override
++	{
++		char **filenames;
++		int numFiles;
++
++		m_isPngs.RemoveAll();
++		RemoveAll();
++
++		filenames = EngFuncs::GetFilesList( "logos/*.*", &numFiles, false );
++
++		for( int i = 0; i < numFiles; i++ )
++		{
++			CUtlString logoFileName = filenames[i];
++			char temp[256];
++			bool png = logoFileName.BEndsWithCaseless( ".png" );
++
++			if( png || logoFileName.BEndsWithCaseless( ".bmp" ))
++			{
++				COM_FileBase( logoFileName.String(), temp, sizeof( temp ));
++
++				if( !stricmp( temp, "remapped" ))
++					continue;
++
++				AddToTail( temp );
++				m_isPngs.AddToTail( png );
++			}
++		}
++	}
++
++	int GetFullPath( char *buf, size_t size, int pos )
++	{
++		return snprintf( buf, size, "logos/%s.%s", Element( pos ).String(), IsPng( pos ) ? "png" : "bmp" );
++	}
++
++	bool IsPng( int pos )
++	{
++		return m_isPngs[pos];
++	}
++
++private:
++	CUtlVector<bool> m_isPngs;
++};
++
++/*
++=================
++The box where the spray is shown (supports the colored stripes of 8 bit logos)
++=================
++*/
++class CSLogoPreview : public CMenuBaseItem
++{
++public:
++	CSLogoPreview() : hImage( 0 ), stripes( NULL ), stripeCount( 1 ), colorable( false ), horizontal( NULL )
++	{
++		SetCharSize( QM_DEFAULTFONT );
++	}
++
++	void Draw() override
++	{
++		const int t = Px() * 2;
++		const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
++
++		Bevel( x, y, w, h, CS_LIST, false );
++
++		const Point pos( x + t, y + t );
++		const Size size( w - t * 2, h - t * 2 );
++
++		if( !hImage )
++		{
++			DrawText( font, x, y, w, h, "Sin logo", CS_DIM, m_scChSize, QM_CENTER );
++		}
++		else if( !colorable || stripeCount <= 1 || !stripes )
++		{
++			byte r = colorable && stripes ? stripes[0][0] : 255;
++			byte g = colorable && stripes ? stripes[0][1] : 255;
++			byte b = colorable && stripes ? stripes[0][2] : 255;
++			EngFuncs::PIC_Set( hImage, r, g, b );
++			EngFuncs::PIC_DrawTrans( pos, size );
++		}
++		else
++		{
++			const Size img = EngFuncs::PIC_Size( hImage );
++			const bool hz = horizontal && *horizontal;
++
++			const double texPer = ( hz ? img.w : img.h ) / (double)stripeCount;
++			const double scrPer = ( hz ? size.w : size.h ) / (double)stripeCount;
++
++			for( int i = 0; i < stripeCount; i++ )
++			{
++				int scrStart = (int)( i * scrPer + 0.5 );
++				int scrNext  = (int)(( i + 1 ) * scrPer + 0.5 );
++				int texStart = (int)( i * texPer + 0.5 );
++				int texNext  = (int)(( i + 1 ) * texPer + 0.5 );
++
++				wrect_t rc = {};
++				if( hz )
++				{
++					rc.left = texStart;
++					rc.right = texNext;
++					rc.bottom = img.h;
++				}
++				else
++				{
++					rc.right = img.w;
++					rc.top = texStart;
++					rc.bottom = texNext;
++				}
++
++				Point pt = hz ? Point( pos.x + scrStart, pos.y ) : Point( pos.x, pos.y + scrStart );
++				Size  sz = hz ? Size( scrNext - scrStart, size.h ) : Size( size.w, scrNext - scrStart );
++
++				EngFuncs::PIC_Set( hImage, stripes[i][0], stripes[i][1], stripes[i][2] );
++				EngFuncs::PIC_DrawTrans( pt, sz, &rc );
++			}
++		}
++	}
++
++	HIMAGE hImage;
++	const byte ( *stripes )[3];
++	int stripeCount;
++	bool colorable;
++	const bool *horizontal;
++};
++
 +} // namespace
 +
 +/*
@@ -7565,7 +7700,17 @@ index 0000000..fa26e77
 +	typedef CMenuFramework BaseClass;
 +
 +	CMenuOptionsDialog() : CMenuFramework( "CMenuOptionsDialog" ), msgBox( false ),
-+		m_iPage( 0 ), m_bReloadOnReturn( false ) { }
++		m_iPage( 0 ), m_bReloadOnReturn( false )
++	{
++		m_logoPreview = NULL;
++		m_logoSpin = NULL;
++		m_btnLogoColor = NULL;
++		m_stripeCount = 1;
++		m_horizontal = false;
++		m_logoColorable = false;
++		m_logoDirty = false;
++		memset( m_stripes, 255, sizeof( m_stripes ));
++	}
 +	~CMenuOptionsDialog() override;
 +
 +	enum
@@ -7591,6 +7736,15 @@ index 0000000..fa26e77
 +	void ApplyCb();
 +
 +	void CheckForUpdates();
++
++	// spray (logo)
++	void UpdateLogo();
++	void LogoChanged();
++	void ShowColorPicker();
++	void OnColorPickerOk();
++	void ParseLogoColorCvar();
++	void WriteLogoColorCvar();
++	void WriteNewLogo();
 +
 +	CMenuYesNoMessageBox msgBox;
 +
@@ -7653,6 +7807,17 @@ index 0000000..fa26e77
 +	CSTab *m_tabs[PAGE_COUNT];
 +	CSBox *m_pane;
 +	CSLabel *m_resolution;
++
++	CSLogosModel          m_logosModel;
++	CSLogoPreview        *m_logoPreview;
++	CSSpin               *m_logoSpin;
++	CSButton             *m_btnLogoColor;
++	CMenuColorPickerDialog m_colorPicker;
++	byte m_stripes[MAX_LOGO_STRIPES][3];
++	int  m_stripeCount;
++	bool m_horizontal;
++	bool m_logoColorable;
++	bool m_logoDirty;
 +
 +	int  m_iPage;
 +	bool m_bReloadOnReturn;
@@ -7832,6 +7997,12 @@ index 0000000..fa26e77
 +		r.ed->UpdateCvar( true );
 +	}
 +
++	if( m_logoDirty )
++	{
++		WriteNewLogo();
++		m_logoDirty = false;
++	}
++
 +	EngFuncs::ClientCmd( false, "host_writeconfig\n" );
 +}
 +
@@ -7858,6 +8029,14 @@ index 0000000..fa26e77
 +	// fresh start: nothing is modified
 +	FOR_EACH_VEC( m_editables, i )
 +		*m_editables[i].dirty = false;
++
++	if( m_logoSpin )
++	{
++		ParseLogoColorCvar();
++		m_horizontal = EngFuncs::GetCvarFloat( "ui_logohorizontal" ) != 0.f;
++		UpdateLogo();
++	}
++	m_logoDirty = false;
 +
 +	m_bReloadOnReturn = false;
 +}
@@ -7886,6 +8065,177 @@ index 0000000..fa26e77
 +	}
 +
 +	BaseClass::Draw();
++}
++
++/*
++=================
++Spray (logo), same files and cvars as the player setup menu
++=================
++*/
++void CMenuOptionsDialog::UpdateLogo()
++{
++	if( !m_logoSpin || !m_logoPreview )
++		return;
++
++	const int pos = m_logoSpin->GetCurrentValue();
++	bool colorable = false;
++	HIMAGE img = 0;
++
++	if( pos >= 0 && pos < m_logosModel.GetRows() )
++	{
++		char filename[1024];
++		const int len = m_logosModel.GetFullPath( filename, sizeof( filename ), pos );
++
++		if( len >= 0 && len < (int)sizeof( filename ))
++		{
++			img = EngFuncs::PIC_Load( filename, 0 );
++
++			if( !m_logosModel.IsPng( pos ))
++			{
++				CBMP *bmp = CBMP::LoadFile( filename );
++
++				if( bmp )
++				{
++					if( bmp->GetBitmapHdr()->bitsPerPixel == 8 )
++						colorable = true;
++					delete bmp;
++				}
++			}
++		}
++	}
++
++	m_logoColorable = colorable;
++	m_logoPreview->hImage = img;
++	m_logoPreview->colorable = colorable;
++	m_logoPreview->stripes = m_stripes;
++	m_logoPreview->stripeCount = m_stripeCount;
++	m_logoPreview->horizontal = &m_horizontal;
++
++	if( m_btnLogoColor )
++		m_btnLogoColor->SetGrayed( !colorable );
++}
++
++void CMenuOptionsDialog::LogoChanged()
++{
++	m_logoDirty = true;
++	UpdateLogo();
++}
++
++void CMenuOptionsDialog::ShowColorPicker()
++{
++	if( !m_logoColorable || !m_logoPreview )
++		return;
++
++	m_colorPicker.Show( m_stripes, m_stripeCount, m_horizontal, m_logoPreview->hImage );
++}
++
++void CMenuOptionsDialog::OnColorPickerOk()
++{
++	m_colorPicker.GetStripes( m_stripes, m_stripeCount, m_horizontal );
++	EngFuncs::CvarSetValue( "ui_logohorizontal", m_horizontal ? 1.f : 0.f );
++	m_logoDirty = true;
++	UpdateLogo();
++}
++
++void CMenuOptionsDialog::ParseLogoColorCvar()
++{
++	m_stripeCount = 1;
++	m_stripes[0][0] = m_stripes[0][1] = m_stripes[0][2] = 255;
++
++	const char *logoColor = EngFuncs::GetCvarString( "cl_logocolor" );
++	if( !logoColor || !*logoColor )
++		return;
++
++	int parsed = 0;
++	const char *p = logoColor;
++	while( parsed < MAX_LOGO_STRIPES )
++	{
++		int r, g, b, n = 0;
++		while( *p == ' ' || *p == '\t' || *p == ',' )
++			p++;
++		if( !*p )
++			break;
++		if( sscanf( p, "%d %d %d%n", &r, &g, &b, &n ) != 3 || n <= 0 )
++			break;
++		m_stripes[parsed][0] = (byte)Q_max( 0, Q_min( 255, r ));
++		m_stripes[parsed][1] = (byte)Q_max( 0, Q_min( 255, g ));
++		m_stripes[parsed][2] = (byte)Q_max( 0, Q_min( 255, b ));
++		parsed++;
++		p += n;
++	}
++
++	if( parsed > 0 )
++		m_stripeCount = parsed;
++}
++
++void CMenuOptionsDialog::WriteLogoColorCvar()
++{
++	CUtlString s;
++	for( int i = 0; i < m_stripeCount; i++ )
++	{
++		if( i > 0 )
++			s += " ";
++		CUtlString triple;
++		triple.Format( "%d %d %d", m_stripes[i][0], m_stripes[i][1], m_stripes[i][2] );
++		s += triple;
++	}
++	EngFuncs::CvarSetString( "cl_logocolor", s.String() );
++}
++
++void CMenuOptionsDialog::WriteNewLogo()
++{
++	if( !m_logoSpin )
++		return;
++
++	char filename[1024];
++	const int pos = m_logoSpin->GetCurrentValue();
++
++	if( pos < 0 || pos >= m_logosModel.GetRows() )
++		return;
++
++	EngFuncs::DeleteFile( "logos/remapped.png" );
++	EngFuncs::DeleteFile( "logos/remapped.bmp" );
++
++	m_logosModel.GetFullPath( filename, sizeof( filename ), pos );
++
++	if( m_logosModel.IsPng( pos ))
++	{
++		int len;
++		void *afile = EngFuncs::COM_LoadFile( filename, &len );
++
++		if( !afile )
++			return;
++
++		// just copy the file, nothing special
++		EngFuncs::COM_SaveFile( "logos/remapped.png", afile, len );
++		EngFuncs::COM_FreeFile( afile );
++
++		EngFuncs::CvarSetString( "cl_logoext", "png" );
++	}
++	else
++	{
++		CBMP *bmpFile = CBMP::LoadFile( filename );
++
++		// not a valid logo BMP file
++		if( !bmpFile )
++			return;
++
++		// remap the logo if needed
++		if( m_logoColorable )
++			bmpFile->RemapLogo( m_stripeCount, &m_stripes[0][0], m_horizontal );
++
++		bmpFile->Save( "logos/remapped.bmp" );
++		EngFuncs::CvarSetString( "cl_logoext", "bmp" );
++
++		delete bmpFile;
++	}
++
++	if( m_logoColorable )
++		WriteLogoColorCvar();
++
++	m_logoSpin->WriteCvar();
++
++	EngFuncs::CvarSetValue( "@cl_logoupdate", !EngFuncs::GetCvarFloat( "@cl_logoupdate" ));
 +}
 +
 +/*
@@ -7919,9 +8269,20 @@ index 0000000..fa26e77
 +
 +	m_pane = NULL;
 +	m_resolution = NULL;
++	m_logoPreview = NULL;
++	m_logoSpin = NULL;
++	m_btnLogoColor = NULL;
 +	memset( m_tabs, 0, sizeof( m_tabs ));
 +
 +	msgBox.Link( this );
++	m_colorPicker.Link( this );
++	m_colorPicker.onOk = VoidCb( &CMenuOptionsDialog::OnColorPickerOk );
++
++	ParseLogoColorCvar();
++	m_horizontal = EngFuncs::GetCvarFloat( "ui_logohorizontal" ) != 0.f;
++	m_logoColorable = false;
++	m_logoDirty = false;
++	m_logosModel.Update();
 +
 +	// ---- window chrome
 +	CSBox *dim = new CSBox( CSBox::DIM );
@@ -7982,15 +8343,14 @@ index 0000000..fa26e77
 +	{
 +		const int P = PAGE_MULTIPLAYER;
 +
-+		Group( P, "Jugador", L0, Y0, W0, 138 );
++		Group( P, "Jugador", L0, Y0, W0, 78 );
 +		Label( P, "Nombre", L0 + 20, Y0 + 30, 150 );
 +		CSField *name = Add<CSField>( P, L0 + 180, Y0 + 30, 360, 32 );
 +		name->iMaxLength = 32;
 +		name->LinkCvar( "name" );
 +		Track( name );
-+		Button( P, "Modelo, colores y logo...", L0 + 20, Y0 + 80, 320, UI_PlayerSetup_Menu );
 +
-+		const int GY = Y0 + 150;
++		const int GY = Y0 + 90;
 +
 +		Group( P, "Mira", L0, GY, HALF, 202 );
 +		CSChoice *size = Choice( P, "Tamaño", L0 + 20, GY + 34, HALF - 40, 110 );
@@ -8004,10 +8364,34 @@ index 0000000..fa26e77
 +		Check( P, "Translúcida", "cl_crosshair_translucent", L0 + 20, GY + 120, HALF - 40 );
 +		Button( P, "Mira avanzada...", L0 + 20, GY + 156, 260, UI_Crosshair_Menu );
 +
-+		Group( P, "Descargas", R0, GY, HALF, 202 );
-+		Check( P, "Descargas del servidor", "cl_allowdownload", R0 + 20, GY + 34, HALF - 40 );
-+		Check( P, "Descargas en partida", "cl_download_ingame", R0 + 20, GY + 76, HALF - 40 );
-+		Check( P, "Enviar mi logo (spray)", "cl_allowupload", R0 + 20, GY + 118, HALF - 40 );
++		Group( P, "Descargas", L0, GY + 214, HALF, 156 );
++		Check( P, "Descargas del servidor", "cl_allowdownload", L0 + 20, GY + 214 + 34, HALF - 40 );
++		Check( P, "Descargas en partida", "cl_download_ingame", L0 + 20, GY + 214 + 76, HALF - 40 );
++		Check( P, "Enviar mi logo (spray)", "cl_allowupload", L0 + 20, GY + 214 + 118, HALF - 40 );
++
++		Group( P, "Imagen del spray", R0, GY, HALF, 370 );
++
++		if( m_logosModel.GetRows() > 0 )
++		{
++			const int PV = 210;
++
++			m_logoPreview = Add<CSLogoPreview>( P, R0 + ( HALF - PV ) / 2, GY + 40, PV, PV );
++
++			m_logoSpin = Add<CSSpin>( P, R0 + 20, GY + 264, HALF - 40, 32 );
++			m_logoSpin->Setup( &m_logosModel );
++			m_logoSpin->LinkCvar( "cl_logofile", CMenuEditable::CVAR_STRING );
++			m_logoSpin->onChanged = VoidCb( &CMenuOptionsDialog::LogoChanged );
++
++			m_btnLogoColor = Add<CSButton>( P, R0 + 20, GY + 310, HALF - 40, 32 );
++			m_btnLogoColor->szName = "Elegir color del logo";
++			m_btnLogoColor->onReleased = VoidCb( &CMenuOptionsDialog::ShowColorPicker );
++
++			UpdateLogo();
++		}
++		else
++		{
++			Label( P, "No hay imágenes en la carpeta logos.", R0 + 20, GY + 40, HALF - 40 )->col = CS_DIM;
++		}
 +	}
 +
 +	// =====================================================================
