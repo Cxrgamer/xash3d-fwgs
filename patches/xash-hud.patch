@@ -17382,12 +17382,13 @@ HcmV?d00001
 
 diff --git a/android/app/src/main/hud-assets/touch_presets/cs2.cfg b/android/app/src/main/hud-assets/touch_presets/cs2.cfg
 new file mode 100644
-index 00000000..d16c1c0a
+index 00000000..b873fb9f
 --- /dev/null
 +++ b/android/app/src/main/hud-assets/touch_presets/cs2.cfg
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,35 @@
 +// Layout inspired by modern mobile shooters, for Counter-Strike 1.6
-+// Loaded by touch_loaddefaults / first start (cvar touch_default_preset). Weapons: tap the panel on the top right.
++// Loaded by touch_loaddefaults / first start (cvar touch_default_preset).
++// Weapons and grenades: hold the panel / the grenade button and drag up, down, left or right; release to pick.
 +touch_removeall
 +touch_grid_enable 0
 +touch_aspectratio 0
@@ -17410,15 +17411,15 @@ index 00000000..d16c1c0a
 +touch_addbutton "duck" "touch_hud/crouch" "+duck" 0.875203 0.768519 0.968699 0.981481 255 255 255 255 0 1
 +touch_addbutton "lastinv" "touch_hud/swap" "lastinv" 0.924390 0.404630 0.978049 0.526852 255 255 255 255 0 1
 +touch_addbutton "drop" "touch_hud/drop" "drop" 0.806911 0.578704 0.851626 0.680556 255 255 255 255 0 1
-+touch_addbutton "weapon_panel" "touch_hud/wpn_" "touch_hide gren_*;touch_toggle wpn_*" 0.748780 0.062037 0.977642 0.236111 255 255 255 255 16384 0
-+touch_addbutton "grenade_btn" "touch_hud/grenades" "touch_hide wpn_*;touch_toggle gren_*" 0.905081 0.266667 0.975407 0.388889 255 255 255 255 0 0
-+touch_addbutton "wpn_primary" "touch_hud/d_primary" "slot1;touch_hide wpn_*" 0.441057 0.180556 0.558943 0.449074 255 255 255 255 8257 1
-+touch_addbutton "wpn_knife" "touch_hud/d_knife" "slot3;touch_hide wpn_*" 0.367886 0.347222 0.485772 0.615741 255 255 255 255 8257 1
-+touch_addbutton "wpn_pistol" "touch_hud/d_pistol" "slot2;touch_hide wpn_*" 0.514228 0.347222 0.632114 0.615741 255 255 255 255 8257 1
-+touch_addbutton "wpn_c4" "touch_hud/d_c4" "slot5;touch_hide wpn_*" 0.441057 0.513889 0.558943 0.782407 255 255 255 255 8257 1
-+touch_addbutton "gren_he" "touch_hud/d_he" "use weapon_hegrenade;touch_hide gren_*" 0.760163 0.245370 0.857724 0.467593 255 255 255 255 8257 1
-+touch_addbutton "gren_flash" "touch_hud/d_flash" "use weapon_flashbang;touch_hide gren_*" 0.707317 0.356481 0.804878 0.578704 255 255 255 255 8257 1
-+touch_addbutton "gren_smoke" "touch_hud/d_smoke" "use weapon_smokegrenade;touch_hide gren_*" 0.813008 0.356481 0.910569 0.578704 255 255 255 255 8257 1
++touch_addbutton "weapon_panel" "touch_hud/wpn_" "wpn_" 0.748780 0.062037 0.977642 0.236111 255 255 255 255 49152 0
++touch_addbutton "grenade_btn" "touch_hud/grenades" "gren_" 0.905081 0.266667 0.975407 0.388889 255 255 255 255 32768 0
++touch_addbutton "wpn_up" "touch_hud/d_primary" "slot1" 0.441057 0.180556 0.558943 0.449074 255 255 255 255 73795 1
++touch_addbutton "wpn_left" "touch_hud/d_knife" "slot3" 0.367886 0.347222 0.485772 0.615741 255 255 255 255 73795 1
++touch_addbutton "wpn_right" "touch_hud/d_pistol" "slot2" 0.514228 0.347222 0.632114 0.615741 255 255 255 255 73795 1
++touch_addbutton "wpn_down" "touch_hud/d_c4" "slot5" 0.441057 0.513889 0.558943 0.782407 255 255 255 255 73795 1
++touch_addbutton "gren_up" "touch_hud/d_he" "use weapon_hegrenade" 0.760163 0.245370 0.857724 0.467593 255 255 255 255 73795 1
++touch_addbutton "gren_left" "touch_hud/d_flash" "use weapon_flashbang" 0.707317 0.356481 0.804878 0.578704 255 255 255 255 73795 1
++touch_addbutton "gren_right" "touch_hud/d_smoke" "use weapon_smokegrenade" 0.813008 0.356481 0.910569 0.578704 255 255 255 255 73795 1
 +touch_roundall
 diff --git a/engine/client/input.h b/engine/client/input.h
 index 8d733c14..e28c67c8 100644
@@ -17441,7 +17442,7 @@ index 8d733c14..e28c67c8 100644
  void Touch_RemoveButton( const char *name, qboolean privileged );
  void Touch_HideButtons( const char *name, unsigned char hide, qboolean privileged );
 diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
-index 0e65249e..bdefe82b 100644
+index 0e65249e..a0f72341 100644
 --- a/engine/client/input/in_touch.c
 +++ b/engine/client/input/in_touch.c
 @@ -65,6 +65,7 @@ typedef struct touch_button_s
@@ -17452,16 +17453,33 @@ index 0e65249e..bdefe82b 100644
  
  	// Double-linked list
  	struct touch_button_s *next;
-@@ -97,6 +98,8 @@ static struct touch_s
+@@ -97,6 +98,14 @@ static struct touch_s
  	poolhandle_t mempool;
  	touchState state;
  
 +	int weapon_id; // weapon in hands, from CurWeapon
 +
++	// radial menu that is open
++	touch_button_t *radial;
++	touch_button_t *radial_pick;
++	int radial_finger;
++	float radial_x, radial_y;
++
  	int look_finger;
  	int move_finger;
  	qboolean move_stick;
-@@ -160,6 +163,7 @@ static CVAR_DEFINE_AUTO( touch_pow_mult, "400.0", FCVAR_FILTERABLE, "power multi
+@@ -144,6 +153,10 @@ static struct touch_s
+ // private to the engine flags
+ #define TOUCH_FL_UNPRIVILEGED BIT( 10 )
+ 
++static void Touch_RadialOpen( touch_button_t *button, int fingerID, float x, float y );
++static void Touch_RadialMove( float x, float y );
++static void Touch_RadialClose( qboolean cancel );
++
+ static touchdefaultbutton_t *g_DefaultButtons;
+ static size_t g_DefaultButtonsLength;
+ 
+@@ -160,6 +173,7 @@ static CVAR_DEFINE_AUTO( touch_pow_mult, "400.0", FCVAR_FILTERABLE, "power multi
  static CVAR_DEFINE_AUTO( touch_exp_mult, "0", FCVAR_FILTERABLE, "exponent multiplier, usually 20-200, 0 to disable" );
  static CVAR_DEFINE_AUTO( touch_grid_count, "50", FCVAR_FILTERABLE, "touch grid count" );
  static CVAR_DEFINE_AUTO( touch_grid_enable, "1", FCVAR_FILTERABLE, "enable touch grid" );
@@ -17469,7 +17487,130 @@ index 0e65249e..bdefe82b 100644
  static CVAR_DEFINE_AUTO( touch_config_file, "touch.cfg", FCVAR_ARCHIVE | FCVAR_PRIVILEGED, "current touch profile file" );
  static CVAR_DEFINE_AUTO( touch_precise_amount, "0.5", FCVAR_FILTERABLE, "sensitivity multiplier for precise-look" );
  static CVAR_DEFINE_AUTO( touch_highlight_r, "1.0", 0, "highlight r color" );
-@@ -822,6 +826,25 @@ static void Touch_Show_f( void )
+@@ -642,6 +656,114 @@ static void Touch_AddButtonCommand( const touch_button_t *button, const char *co
+ 	else Cbuf_AddText( command );
+ }
+ 
++/*
++=================
++Radial menu
++
++The button that opens it has the prefix of its items as command. The finger
++stays down: the first drag far enough picks the item on that side (up, down,
++left or right), the finger released uses it. Released near where it started,
++nothing is used.
++=================
++*/
++static const char *const touch_radial_sides[4] = { "up", "down", "left", "right" };
++
++static touch_button_t *Touch_RadialItem( const touch_button_t *trigger, int side )
++{
++	string name;
++
++	Q_snprintf( name, sizeof( name ), "%s%s", trigger->command, touch_radial_sides[side] );
++	return Touch_FindButtonNoPattern( &touch.list_user, name, true );
++}
++
++static void Touch_RadialShow( const touch_button_t *trigger, qboolean show )
++{
++	string pattern;
++
++	Q_snprintf( pattern, sizeof( pattern ), "%s*", trigger->command );
++	Touch_HideButtons( pattern, !show, true );
++
++	for( int i = 0; i < 4; i++ )
++	{
++		touch_button_t *item = Touch_RadialItem( trigger, i );
++
++		if( item )
++			item->finger = -1;
++	}
++}
++
++static void Touch_RadialOpen( touch_button_t *button, int fingerID, float x, float y )
++{
++	Touch_RadialClose( true );
++
++	touch.radial = button;
++	touch.radial_pick = NULL;
++	touch.radial_finger = fingerID;
++	touch.radial_x = x;
++	touch.radial_y = y;
++
++	Touch_RadialShow( button, true );
++}
++
++static void Touch_RadialMove( float x, float y )
++{
++	// in pixels, so the distance feels the same sideways and up and down
++	float dx = ( x - touch.radial_x ) * touch.view_width;
++	float dy = ( y - touch.radial_y ) * touch.view_height;
++	float need = touch.view_height * 0.06f;
++	touch_button_t *pick = NULL;
++
++	if( !touch.radial )
++		return;
++
++	if( dx * dx + dy * dy >= need * need )
++	{
++		int side;
++
++		if( fabsf( dx ) > fabsf( dy ))
++			side = dx < 0 ? 2 : 3;
++		else
++			side = dy < 0 ? 0 : 1;
++
++		pick = Touch_RadialItem( touch.radial, side );
++	}
++
++	if( pick == touch.radial_pick )
++		return;
++
++	if( touch.radial_pick )
++		touch.radial_pick->finger = -1;
++
++	touch.radial_pick = pick;
++
++	if( pick )
++		pick->finger = touch.radial_finger;
++}
++
++// cancel: close without using the item
++static void Touch_RadialClose( qboolean cancel )
++{
++	touch_button_t *trigger = touch.radial;
++	touch_button_t *pick = touch.radial_pick;
++
++	if( !trigger )
++		return;
++
++	touch.radial = NULL;
++	touch.radial_pick = NULL;
++	touch.radial_finger = -1;
++
++	Touch_RadialShow( trigger, false );
++
++	if( pick && !cancel && pick->command[0] )
++	{
++		char command[256];
++
++		Q_snprintf( command, sizeof( command ), "%s\n", pick->command );
++		Touch_AddButtonCommand( pick, command );
++	}
++}
++
+ static void Touch_ReleaseLatch( touch_button_t *button )
+ {
+ 	char command[256];
+@@ -659,6 +781,7 @@ static void Touch_ResetSticks( void )
+ 	for( touch_button_t *button = touch.list_user.first; button; button = button->next )
+ 		Touch_ReleaseStick( button );
+ 	touch.move_stick = false;
++	Touch_RadialClose( true );
+ }
+ 
+ static qboolean Touch_IsMenuButton( const touch_button_t *button )
+@@ -822,6 +945,25 @@ static void Touch_Show_f( void )
  	Touch_HideButtons( Cmd_Argv( 1 ), false, Cmd_CurrentCommandIsPrivileged( ));
  }
  
@@ -17495,7 +17636,7 @@ index 0e65249e..bdefe82b 100644
  static void Touch_FadeButtons( touchbuttonlist_t *list, const char *name, float speed, float end, float start, qboolean privileged )
  {
  	for( touch_button_t *b = Touch_FindFirst( list, name, privileged ); b != NULL; b = Touch_FindNext( b->next, name, privileged ))
-@@ -986,6 +1009,14 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
+@@ -986,6 +1128,14 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
  
  static void Touch_LoadDefaults_f( void )
  {
@@ -17510,7 +17651,7 @@ index 0e65249e..bdefe82b 100644
  	for( int i = 0; i < g_DefaultButtonsLength; i++ )
  	{
  		touch_button_t *button;
-@@ -1249,6 +1280,7 @@ void Touch_Init( void )
+@@ -1249,6 +1399,7 @@ void Touch_Init( void )
  	Cmd_AddCommand( "touch_setflags", Touch_SetFlags_f, "change button flags (be careful)" );
  	Cmd_AddCommand( "touch_show", Touch_Show_f, "show button" );
  	Cmd_AddCommand( "touch_hide", Touch_Hide_f, "hide button" );
@@ -17518,7 +17659,7 @@ index 0e65249e..bdefe82b 100644
  	Cmd_AddRestrictedCommand( "touch_list", Touch_ListButtons_f, "list buttons" );
  	Cmd_AddRestrictedCommand( "touch_removeall", Touch_RemoveAll_f, "remove all buttons" );
  	Cmd_AddRestrictedCommand( "touch_loaddefaults", Touch_LoadDefaults_f, "generate config from defaults" );
-@@ -1283,6 +1315,7 @@ void Touch_Init( void )
+@@ -1283,6 +1434,7 @@ void Touch_Init( void )
  	Cvar_RegisterVariable( &touch_grid_count );
  	Cvar_RegisterVariable( &touch_grid_enable );
  	Cvar_RegisterVariable( &touch_config_file );
@@ -17526,7 +17667,7 @@ index 0e65249e..bdefe82b 100644
  	Cvar_RegisterVariable( &touch_precise_amount );
  	Cvar_RegisterVariable( &touch_highlight_r );
  	Cvar_RegisterVariable( &touch_highlight_g );
-@@ -1347,6 +1380,52 @@ static qboolean Touch_IsCfgMenuButton( const touch_button_t *button )
+@@ -1347,11 +1499,61 @@ static qboolean Touch_IsCfgMenuButton( const touch_button_t *button )
  	return !Q_strncmp( button->name, "_menu_", 6 );
  }
  
@@ -17579,7 +17720,32 @@ index 0e65249e..bdefe82b 100644
  static qboolean Touch_IsVisible( touch_button_t *button )
  {
  	if( touch.clientonly && !FBitSet( button->flags, TOUCH_FL_CLIENT ) && !Touch_IsCfgMenuButton( button ))
-@@ -1863,8 +1942,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+ 		return false; // skip nonclient buttons in clientonly mode
+ 
++	// items of a radial menu are not part of the layout
++	if( FBitSet( button->flags, TOUCH_FL_RADIAL_ITEM ) && touch.state >= state_edit )
++		return false;
++
+ 	if( touch.state >= state_edit )
+ 		return true; // draw when editor is open
+ 
+@@ -1852,6 +2054,15 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+ 				color[3] = bound( 0, color[3] * touch_highlight_a.value, 255 );
+ 			}
+ 
++			// the item the finger points to
++			if( FBitSet( b->flags, TOUCH_FL_RADIAL_ITEM ) && b->finger != -1 )
++			{
++				color[0] = 255;
++				color[1] = 196;
++				color[2] = 64;
++				color[3] = 255;
++			}
++
+ 			color[3] *= b->fade;
+ 
+ 			if( b->texture[0] == '#' )
+@@ -1863,8 +2074,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  			}
  			else if( b->texture[0] )
  			{
@@ -17600,7 +17766,15 @@ index 0e65249e..bdefe82b 100644
  
  				if( FBitSet( b->flags, TOUCH_FL_DRAW_ADDITIVE ))
  					ref.dllFuncs.GL_SetRenderMode( kRenderTransAdd );
-@@ -2225,6 +2315,16 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+@@ -2221,10 +2443,24 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+ 
+ 		if( type == event_down )
+ 		{
++			// the items are chosen by dragging from the button that opened them
++			if( FBitSet( button->flags, TOUCH_FL_RADIAL_ITEM ))
++				continue;
++
+ 			// button bounds check
  			if( x < button->x1 || x > button->x2 || y < button->y1 || y > button->y2 )
  				continue;
  
@@ -17617,7 +17791,47 @@ index 0e65249e..bdefe82b 100644
  			if( FBitSet( button->flags, TOUCH_FL_STICK ) && button->type == touch_joy)
  			{
  				float rx = ( x - ( button->x1 + button->x2 ) * 0.5f ) / Q_max( ( button->x2 - button->x1 ) * 0.5f, 0.0001f );
-@@ -2783,6 +2883,7 @@ void Touch_Shutdown( void )
+@@ -2236,7 +2472,12 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+ 				continue;
+ 			button->finger = fingerID;
+ 
+-			if( button->type == touch_command )
++			if( FBitSet( button->flags, TOUCH_FL_RADIAL ) && button->type == touch_command )
++			{
++				Touch_RadialOpen( button, fingerID, x, y );
++				result = true;
++			}
++			else if( button->type == touch_command )
+ 			{
+ 				char command[256];
+ 
+@@ -2389,7 +2630,12 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+ 
+ 			button->finger = -1;
+ 
+-			if( button->type == touch_command )
++			if( FBitSet( button->flags, TOUCH_FL_RADIAL ) && button->type == touch_command )
++			{
++				Touch_RadialClose( false );
++				result = true;
++			}
++			else if( button->type == touch_command )
+ 			{
+ 				// latched command stays down until the next press
+ 				if( button->command[0] == '+' && !FBitSet( button->flags, TOUCH_FL_COMMAND_LATCH ))
+@@ -2523,6 +2769,11 @@ static int Touch_ControlsEvent( touchEventType type, int fingerID, float x, floa
+ 		return true;
+ 	if( Touch_ButtonPress( &touch.list_user, type, fingerID, x, y ))
+ 		return true;
++	if( type == event_motion && touch.radial && fingerID == touch.radial_finger )
++	{
++		Touch_RadialMove( x, y );
++		return true;
++	}
+ 	if( type == event_motion )
+ 		Touch_Motion( fingerID, x, y, dx, dy );
+ 	return true;
+@@ -2783,6 +3034,7 @@ void Touch_Shutdown( void )
  	Cmd_RemoveCommand( "touch_setflags" );
  	Cmd_RemoveCommand( "touch_show" );
  	Cmd_RemoveCommand( "touch_hide" );
@@ -17641,10 +17855,10 @@ index 74d1a445..7a2c52a1 100644
  	{
  		clgame.msg[i].func( clgame.msg[i].name, iSize, pbuf );
 diff --git a/engine/mobility_int.h b/engine/mobility_int.h
-index 932e8b37..c0c70cf7 100644
+index 932e8b37..784d4d44 100644
 --- a/engine/mobility_int.h
 +++ b/engine/mobility_int.h
-@@ -57,6 +57,13 @@ extern "C" {
+@@ -57,6 +57,22 @@ extern "C" {
  // +command alternates between +command and -command on each press
  #define TOUCH_FL_COMMAND_LATCH	(1U << 12)
  
@@ -17654,6 +17868,15 @@ index 932e8b37..c0c70cf7 100644
 +// the texture is a prefix, the name of the weapon in hands is added to it
 +// ("touch_hud/wpn_" + "ak47"). Needs the CurWeapon message of Counter-Strike
 +#define TOUCH_FL_WEAPON_ICON	(1U << 14)
++
++// radial menu: holding the button shows the items, a drag up/down/left/right
++// picks one, the item is used when the finger is released. The command of the
++// button is the prefix of the items: "wpn_" -> wpn_up, wpn_down, wpn_left, wpn_right
++#define TOUCH_FL_RADIAL			(1U << 15)
++
++// item of a radial menu: only drawn while the menu is open, not in the editor,
++// and it never gets a touch on its own
++#define TOUCH_FL_RADIAL_ITEM	(1U << 16)
 +
  // flags for COM_ParseFileSafe
  #define PFILE_IGNOREBRACKET (1<<0)
