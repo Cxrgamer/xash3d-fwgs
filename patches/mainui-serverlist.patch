@@ -7047,7 +7047,7 @@ index 1ed8bbd..6ba3c31 100644
  	GetConfig();
  }
 diff --git a/menus/Main.cpp b/menus/Main.cpp
-index 843aa9f..253d2ca 100644
+index 843aa9f..2490ac7 100644
 --- a/menus/Main.cpp
 +++ b/menus/Main.cpp
 @@ -71,6 +71,7 @@ private:
@@ -7058,7 +7058,24 @@ index 843aa9f..253d2ca 100644
  	CMenuPicButton	customGame;
  	CMenuPicButton	previews;
  	CMenuPicButton	quit;
-@@ -207,6 +208,15 @@ void CMenuMain::_Init( void )
+@@ -84,6 +85,7 @@ private:
+ 
+ 	bool bTrainMap;
+ 	bool bCustomGame;
++	bool bCounterStrike; // Counter-Strike 1.6: Training Room, Load Game and Previews are not shown (their place stays empty)
+ 
+ 	// visibility of singleplayer-related buttons
+ 	bool bShowNewGame;
+@@ -170,6 +172,8 @@ void CMenuMain::_Init( void )
+ 		bCustomGame = true;
+ 	else bCustomGame = false;
+ 
++	bCounterStrike = !stricmp( gMenu.m_gameinfo.gamefolder, "cstrike" );
++
+ 	// console
+ 	console.SetNameAndStatus( L( "GameUI_Console" ), L( "Show console" ) );
+ 	console.iFlags |= QMF_NOTIFY;
+@@ -207,6 +211,15 @@ void CMenuMain::_Init( void )
  	multiPlayer.iFlags |= QMF_NOTIFY;
  	multiPlayer.onReleased = UI_MultiPlayer_Menu;
  
@@ -7074,7 +7091,7 @@ index 843aa9f..253d2ca 100644
  	configuration.SetNameAndStatus( L( "GameUI_Options" ), L( "StringsList_193" ) );
  	configuration.SetPicture( PC_CONFIG );
  	configuration.iFlags |= QMF_NOTIFY;
-@@ -269,6 +279,7 @@ void CMenuMain::_Init( void )
+@@ -269,6 +282,7 @@ void CMenuMain::_Init( void )
  	// server.dll needs for reading savefiles or startup newgame
  	if( !EngFuncs::CheckGameDll( ))
  	{
@@ -7082,7 +7099,19 @@ index 843aa9f..253d2ca 100644
  		saveRestore.SetGrayed( true );
  		hazardCourse.SetGrayed( true );
  		newGame.SetGrayed( true );
-@@ -306,6 +317,7 @@ void CMenuMain::_Init( void )
+@@ -297,20 +311,24 @@ void CMenuMain::_Init( void )
+ 	if( UI_IsCZDS( ))
+ 		AddItem( worldMap );
+ 
+-	if ( bShowHazardCourse )
++	// in Counter-Strike these buttons don't exist, but the layout keeps their place
++	if ( bShowHazardCourse && !bCounterStrike )
+ 		AddItem( hazardCourse );
+ 
+ 	AddItem( configuration );
+ 
+-	if ( bShowSaveRestore )
++	if ( bShowSaveRestore && !bCounterStrike )
  		AddItem( saveRestore );
  
  	AddItem( multiPlayer );
@@ -7090,7 +7119,15 @@ index 843aa9f..253d2ca 100644
  
  	if ( bCustomGame )
  		AddItem( customGame );
-@@ -347,6 +359,9 @@ void CMenuMain::VidInit( bool connected )
+ 
+-	AddItem( previews );
++	if( !bCounterStrike )
++		AddItem( previews );
++
+ 	AddItem( quit );
+ 	AddItem( minimizeBtn );
+ 	AddItem( quitButton );
+@@ -347,6 +365,9 @@ void CMenuMain::VidInit( bool connected )
  		yoffset -= ygap;
  	}
  
@@ -7101,10 +7138,10 @@ index 843aa9f..253d2ca 100644
  	yoffset -= ygap;
  
 diff --git a/menus/Multiplayer.cpp b/menus/Multiplayer.cpp
-index a4dd599..2264383 100644
+index a4dd599..d624a8d 100644
 --- a/menus/Multiplayer.cpp
 +++ b/menus/Multiplayer.cpp
-@@ -60,7 +60,7 @@ void CMenuMultiplayer::_Init( void )
+@@ -60,10 +60,9 @@ void CMenuMultiplayer::_Init( void )
  	banner.SetPicture( ART_BANNER );
  	AddItem( banner );
  
@@ -7112,7 +7149,10 @@ index a4dd599..2264383 100644
 +	AddButton( L( "Find servers" ), L( "View list of a game internet servers and join the one of your choice" ), PC_INET_GAME, UI_InternetGames_Menu, QMF_NOTIFY );
  	// AddButton( L( "Spectate game" ), L( "Spectate internet games" ), PC_SPECTATE_GAMES, NoopCb, QMF_GRAYED | QMF_NOTIFY );
  	AddButton( L( "LAN game" ), L( "Set up the game on the local area network" ), PC_LAN_GAME, UI_LanGame_Menu, QMF_NOTIFY );
- 	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
+-	AddButton( L( "GameUI_GameMenu_Customize" ), L( "Choose your player name, and select visual options for your character" ), PC_CUSTOMIZE, UI_PlayerSetup_Menu, QMF_NOTIFY );
+ 	AddButton( L( "Controls" ), L( "Change keyboard and mouse settings" ), PC_CONTROLS, UI_Controls_Menu, QMF_NOTIFY );
+ 	AddButton( L( "Done" ), L( "Go back to the Main menu" ), PC_DONE, VoidCb( &CMenuMultiplayer::Hide ), QMF_NOTIFY );
+ }
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
 index 0000000..442cf57
