@@ -28,6 +28,10 @@ jobs:
       run: |
         git apply --check patches/xash-hud.patch
         git apply patches/xash-hud.patch
+    - name: Apply touch HUD fixes
+      run: |
+        git apply --check patches/xash-hud-fix.patch
+        git apply patches/xash-hud-fix.patch
     - name: Apply SILK voice patch
       run: |
         git apply --check patches/xash3d-fwgs-steam-silk-voice.patch
