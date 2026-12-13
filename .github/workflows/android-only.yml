@@ -20,6 +20,14 @@ jobs:
         cd 3rdparty/mainui
         git apply --check ../../patches/mainui-serverlist.patch
         git apply ../../patches/mainui-serverlist.patch
+    - name: Apply xash-rework patch
+      run: |
+        git apply --check patches/xash-rework.patch
+        git apply patches/xash-rework.patch
+    - name: Apply touch HUD patch
+      run: |
+        git apply --check patches/xash-hud.patch
+        git apply patches/xash-hud.patch
     - name: Apply SILK voice patch
       run: |
         git apply --check patches/xash3d-fwgs-steam-silk-voice.patch
