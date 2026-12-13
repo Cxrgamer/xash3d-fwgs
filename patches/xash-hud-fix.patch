@@ -1,0 +1,97 @@
+diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
+index a0f7234..8dfcfcc 100644
+--- a/engine/client/input/in_touch.c
++++ b/engine/client/input/in_touch.c
+@@ -132,6 +132,7 @@ static struct touch_s
+ 	touch_button_t *selection;
+ 	touch_button_t *hidebutton;
+ 	int resize_finger;
++	int edit_finger; // finger that moves the button of the editor
+ 	qboolean showeditbuttons;
+ 
+ 	// other features
+@@ -180,6 +181,8 @@ static CVAR_DEFINE_AUTO( touch_highlight_r, "1.0", 0, "highlight r color" );
+ static CVAR_DEFINE_AUTO( touch_highlight_g, "1.0", 0, "highlight g color" );
+ static CVAR_DEFINE_AUTO( touch_highlight_b, "1.0", 0, "highlight b color" );
+ static CVAR_DEFINE_AUTO( touch_highlight_a, "1.0", 0, "highlight alpha" );
++static CVAR_DEFINE_AUTO( touch_radial_alpha, "0.55", FCVAR_ARCHIVE, "opacity of the items of the radial menus (weapons, grenades)" );
++static CVAR_DEFINE_AUTO( touch_radial_scale, "1.15", FCVAR_ARCHIVE, "size multiplier of the items of the radial menus" );
+ static CVAR_DEFINE_AUTO( touch_dpad_radius, "1.0", FCVAR_FILTERABLE, "dpad radius multiplier" );
+ static CVAR_DEFINE_AUTO( touch_joy_radius, "1.0", FCVAR_FILTERABLE, "joy radius multiplier" );
+ static CVAR_DEFINE_AUTO( touch_move_indicator, "0.0", FCVAR_FILTERABLE, "indicate move events (0 to disable)" );
+@@ -1440,6 +1443,8 @@ void Touch_Init( void )
+ 	Cvar_RegisterVariable( &touch_highlight_g );
+ 	Cvar_RegisterVariable( &touch_highlight_b );
+ 	Cvar_RegisterVariable( &touch_highlight_a );
++	Cvar_RegisterVariable( &touch_radial_alpha );
++	Cvar_RegisterVariable( &touch_radial_scale );
+ 	Cvar_RegisterVariable( &touch_dpad_radius );
+ 	Cvar_RegisterVariable( &touch_joy_radius );
+ 	Cvar_RegisterVariable( &touch_move_indicator );
+@@ -2063,6 +2068,10 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+ 				color[3] = 255;
+ 			}
+ 
++			// the items of the radial menus are see-through, the game stays visible behind them
++			if( FBitSet( b->flags, TOUCH_FL_RADIAL_ITEM ) && b->finger == -1 )
++				color[3] *= bound( 0.0f, touch_radial_alpha.value, 1.0f );
++
+ 			color[3] *= b->fade;
+ 
+ 			if( b->texture[0] == '#' )
+@@ -2093,7 +2102,17 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+ 				else
+ 					ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
+ 
+-				Touch_DrawTexture( b->x1, b->y1, b->x2, b->y2, b->gl_texturenum, color );
++				if( FBitSet( b->flags, TOUCH_FL_RADIAL_ITEM ) && touch_radial_scale.value > 0.0f )
++				{
++					// bigger than the box of the layout, around its center
++					float cx = ( b->x1 + b->x2 ) * 0.5f, cy = ( b->y1 + b->y2 ) * 0.5f;
++					float hw = ( b->x2 - b->x1 ) * 0.5f * touch_radial_scale.value;
++					float hh = ( b->y2 - b->y1 ) * 0.5f * touch_radial_scale.value;
++
++					Touch_DrawTexture( cx - hw, cy - hh, cx + hw, cy + hh, b->gl_texturenum, color );
++				}
++				else
++					Touch_DrawTexture( b->x1, b->y1, b->x2, b->y2, b->gl_texturenum, color );
+ 				if( FBitSet( b->flags, TOUCH_FL_STICK ) && b->type == touch_joy)
+ 					Touch_DrawStickThumb( b, color );
+ 			}
+@@ -2248,13 +2267,16 @@ static void IN_TouchEditClear( void )
+ 		touch.edit->finger = -1;
+ 
+ 	touch.resize_finger = -1;
++	touch.edit_finger = -1;
+ 	touch.edit = NULL;
+ 	touch.selection = NULL;
+ }
+ 
+ static void Touch_EditMove( touchEventType type, int fingerID, float x, float y, float dx, float dy )
+ {
+-	if( touch.edit->finger == fingerID )
++	// button->finger can't be used here: Touch_ResetSticks clears it every frame
++	// for the joystick while the editor is open, and the button became impossible to move
++	if( touch.edit_finger == fingerID )
+ 	{
+ 		if( type == event_up ) // shutdown button move
+ 		{
+@@ -2708,6 +2730,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+ 	{
+ 		if( type == event_down )
+ 		{
++			// the items of a radial menu are not drawn in the editor, they can't take the touch
++			if( FBitSet( button->flags, TOUCH_FL_RADIAL_ITEM ))
++				continue;
++
+ 			if( x > button->x1 && x < button->x2 && y > button->y1 && y < button->y2 )
+ 			{
+ 				button->finger = fingerID;
+@@ -2717,6 +2743,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+ 					continue;
+ 
+ 				touch.edit = button;
++				touch.edit_finger = fingerID;
+ 				touch.selection = NULL;
+ 
+ 				// make button last to bring it up
