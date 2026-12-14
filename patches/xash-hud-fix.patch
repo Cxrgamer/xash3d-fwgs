@@ -7091,7 +7091,7 @@ index b873fb9..8b88413 100644
  touch_addbutton "gren_left" "touch_hud/d_flash" "use weapon_flashbang" 0.707317 0.356481 0.804878 0.578704 255 255 255 255 73795 1
  touch_addbutton "gren_right" "touch_hud/d_smoke" "use weapon_smokegrenade" 0.813008 0.356481 0.910569 0.578704 255 255 255 255 73795 1
 diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
-index a0f7234..34917d5 100644
+index a0f7234..1d869a3 100644
 --- a/engine/client/input/in_touch.c
 +++ b/engine/client/input/in_touch.c
 @@ -99,6 +99,7 @@ static struct touch_s
@@ -7123,7 +7123,7 @@ index a0f7234..34917d5 100644
  static CVAR_DEFINE_AUTO( touch_dpad_radius, "1.0", FCVAR_FILTERABLE, "dpad radius multiplier" );
  static CVAR_DEFINE_AUTO( touch_joy_radius, "1.0", FCVAR_FILTERABLE, "joy radius multiplier" );
  static CVAR_DEFINE_AUTO( touch_move_indicator, "0.0", FCVAR_FILTERABLE, "indicate move events (0 to disable)" );
-@@ -263,6 +271,15 @@ static inline float Touch_AspectRatio( void )
+@@ -263,6 +271,26 @@ static inline float Touch_AspectRatio( void )
  	return ratio;
  }
  
@@ -7136,28 +7136,39 @@ index a0f7234..34917d5 100644
 +	return Touch_ProfileAspectRatio();
 +}
 +
++// the buttons of the game menus (buy menu...) keep the old sizes, the changes of the HUD are not for them
++static inline qboolean Touch_IsGameMenuButton( const touch_button_t *button )
++{
++	return FBitSet( button->flags, TOUCH_FL_CLIENT ) || !Q_strncmp( button->name, "_menu_", 6 );
++}
++
++static inline float Touch_ButtonSquareRatio( const touch_button_t *button )
++{
++	return Touch_IsGameMenuButton( button ) ? Touch_AspectRatio() : Touch_SquareRatio();
++}
++
  static void Touch_ConfigAspectRatio_f( void )
  {
  	touch.config_aspect_ratio = Q_atof( Cmd_Argv( 1 ));
-@@ -300,7 +317,7 @@ static void Touch_ExportButtonToConfig( file_t *f, const touch_button_t *button,
+@@ -300,7 +328,7 @@ static void Touch_ExportButtonToConfig( file_t *f, const touch_button_t *button,
  
  	if( keepAspect )
  	{
 -		float aspect = ( button->y2 - button->y1 ) / (( button->x2 - button->x1 ) / Touch_AspectRatio( ));
-+		float aspect = ( button->y2 - button->y1 ) / (( button->x2 - button->x1 ) / Touch_SquareRatio( ));
++		float aspect = ( button->y2 - button->y1 ) / (( button->x2 - button->x1 ) / Touch_ButtonSquareRatio( button ));
  		FS_Printf( f, " %g\n", aspect );
  	}
  	else FS_Printf( f, "\n" );
-@@ -468,7 +485,7 @@ static void Touch_GenerateCode_f( void )
+@@ -468,7 +496,7 @@ static void Touch_GenerateCode_f( void )
  		if( FBitSet( flags, TOUCH_FL_DEF_HIDE ))
  			SetBits( flags, TOUCH_FL_HIDE );
  
 -		float aspect = ( button->y2 - button->y1 ) / (( button->x2 - button->x1 ) / Touch_AspectRatio( ));
-+		float aspect = ( button->y2 - button->y1 ) / (( button->x2 - button->x1 ) / Touch_SquareRatio( ));
++		float aspect = ( button->y2 - button->y1 ) / (( button->x2 - button->x1 ) / Touch_ButtonSquareRatio( button ));
  
  		if( memcmp( c, button->color, sizeof( c )))
  		{
-@@ -668,6 +685,8 @@ nothing is used.
+@@ -668,6 +696,8 @@ nothing is used.
  */
  static const char *const touch_radial_sides[4] = { "up", "down", "left", "right" };
  
@@ -7166,7 +7177,7 @@ index a0f7234..34917d5 100644
  static touch_button_t *Touch_RadialItem( const touch_button_t *trigger, int side )
  {
  	string name;
-@@ -726,6 +745,15 @@ static void Touch_RadialMove( float x, float y )
+@@ -726,6 +756,15 @@ static void Touch_RadialMove( float x, float y )
  			side = dy < 0 ? 0 : 1;
  
  		pick = Touch_RadialItem( touch.radial, side );
@@ -7182,16 +7193,16 @@ index a0f7234..34917d5 100644
  	}
  
  	if( pick == touch.radial_pick )
-@@ -1119,7 +1147,7 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
+@@ -1119,7 +1158,7 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
  	IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
  
  	if( round == round_aspect )
 -		y2 = y1 + ( x2 - x1 ) / (Touch_AspectRatio()) * aspect;
-+		y2 = y1 + ( x2 - x1 ) / (Touch_SquareRatio()) * aspect;
++		y2 = y1 + ( x2 - x1 ) / (Touch_AspectRatio()) * aspect; // menu buttons
  
  	touch_button_t *button = Touch_AddButton( &touch.list_user, name, texture, command, x1, y1, x2, y2, color, true );
  	SetBits( button->flags, TOUCH_FL_CLIENT | TOUCH_FL_NOEDIT );
-@@ -1151,7 +1179,7 @@ static void Touch_LoadDefaults_f( void )
+@@ -1151,7 +1190,7 @@ static void Touch_LoadDefaults_f( void )
  			if( g_DefaultButtons[i].texture[0] == '#' )
  				y2 = y1 + ( (float)clgame.scrInfo.iCharHeight / (float)clgame.scrInfo.iHeight ) * g_DefaultButtons[i].aspect + touch.swidth * 2.0f / refState.height;
  			else
@@ -7200,16 +7211,16 @@ index a0f7234..34917d5 100644
  		}
  
  		IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
-@@ -1255,7 +1283,7 @@ static void Touch_AddButton_f( void )
+@@ -1255,7 +1294,7 @@ static void Touch_AddButton_f( void )
  		if( aspect )
  		{
  			if( button->texture[0] != '#' )
 -				button->y2 = button->y1 + (( button->x2 - button->x1 ) / Touch_AspectRatio( )) * aspect;
-+				button->y2 = button->y1 + (( button->x2 - button->x1 ) / Touch_SquareRatio( )) * aspect;
++				button->y2 = button->y1 + (( button->x2 - button->x1 ) / Touch_ButtonSquareRatio( button )) * aspect;
  			button->aspect = aspect;
  		}
  	}
-@@ -1440,6 +1468,12 @@ void Touch_Init( void )
+@@ -1440,6 +1479,12 @@ void Touch_Init( void )
  	Cvar_RegisterVariable( &touch_highlight_g );
  	Cvar_RegisterVariable( &touch_highlight_b );
  	Cvar_RegisterVariable( &touch_highlight_a );
@@ -7222,7 +7233,7 @@ index a0f7234..34917d5 100644
  	Cvar_RegisterVariable( &touch_dpad_radius );
  	Cvar_RegisterVariable( &touch_joy_radius );
  	Cvar_RegisterVariable( &touch_move_indicator );
-@@ -1453,9 +1487,97 @@ void Touch_Init( void )
+@@ -1453,9 +1498,97 @@ void Touch_Init( void )
  	touch.initialized = true;
  }
  
@@ -7291,7 +7302,7 @@ index a0f7234..34917d5 100644
 +		float w = b->x2 - b->x1, h = b->y2 - b->y1;
 +		float old_aspect, y2;
 +
-+		if( b->texture[0] == '#' || w <= 0.0f || h <= 0.0f )
++		if( b->texture[0] == '#' || w <= 0.0f || h <= 0.0f || Touch_IsGameMenuButton( b ))
 +			continue;
 +
 +		old_aspect = h / ( w / Touch_AspectRatio( ));
@@ -7320,7 +7331,7 @@ index a0f7234..34917d5 100644
  	if( !touch.initialized || !host.config_executed || touch.config_loaded )
  		return;
  
-@@ -1465,13 +1587,24 @@ static void Touch_InitConfig( void )
+@@ -1465,13 +1598,24 @@ static void Touch_InitConfig( void )
  	{
  		Cbuf_AddTextf( "exec \"%s\"\n", touch_config_file.string );
  		Cbuf_Execute();
@@ -7347,7 +7358,7 @@ index a0f7234..34917d5 100644
  	touch.config_loaded = true;
  }
  
-@@ -1543,6 +1676,99 @@ static int Touch_LoadWeaponIcon( const char *prefix, int id )
+@@ -1543,6 +1687,99 @@ static int Touch_LoadWeaponIcon( const char *prefix, int id )
  void Touch_SetCurrentWeapon( int id )
  {
  	touch.weapon_id = id;
@@ -7447,7 +7458,7 @@ index a0f7234..34917d5 100644
  }
  
  static qboolean Touch_IsVisible( touch_button_t *button )
-@@ -2022,6 +2248,76 @@ static void Touch_DrawEditorPanel( void )
+@@ -2022,6 +2259,76 @@ static void Touch_DrawEditorPanel( void )
  		Touch_DrawFittedText( x + pad, y + pad + th * i, maxw, lines[i], i == 0 ? orange : white );
  }
  
@@ -7524,20 +7535,20 @@ index a0f7234..34917d5 100644
  static void Touch_DrawButtons( touchbuttonlist_t *list )
  {
  	for( touch_button_t *b = list->first; b; b = b->next )
-@@ -2063,6 +2359,12 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2063,6 +2370,12 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  				color[3] = 255;
  			}
  
 +			// the items of the radial menus are see-through, the game stays visible behind them
 +			if( FBitSet( b->flags, TOUCH_FL_RADIAL_ITEM ) && b->finger == -1 )
 +				color[3] *= bound( 0.0f, touch_radial_alpha.value, 1.0f );
-+			else if( !FBitSet( b->flags, TOUCH_FL_RADIAL_ITEM ) && b->finger == -1 )
++			else if( !FBitSet( b->flags, TOUCH_FL_RADIAL_ITEM ) && b->finger == -1 && !Touch_IsGameMenuButton( b ))
 +				color[3] *= bound( 0.0f, touch_button_alpha.value, 1.0f );
 +
  			color[3] *= b->fade;
  
  			if( b->texture[0] == '#' )
-@@ -2074,18 +2376,32 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2074,18 +2387,32 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  			}
  			else if( b->texture[0] )
  			{
@@ -7579,7 +7590,7 @@ index a0f7234..34917d5 100644
  				}
  
  				if( FBitSet( b->flags, TOUCH_FL_DRAW_ADDITIVE ))
-@@ -2093,7 +2409,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2093,7 +2420,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  				else
  					ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
  
@@ -7600,7 +7611,7 @@ index a0f7234..34917d5 100644
  				if( FBitSet( b->flags, TOUCH_FL_STICK ) && b->type == touch_joy)
  					Touch_DrawStickThumb( b, color );
  			}
-@@ -2248,13 +2576,16 @@ static void IN_TouchEditClear( void )
+@@ -2248,13 +2587,16 @@ static void IN_TouchEditClear( void )
  		touch.edit->finger = -1;
  
  	touch.resize_finger = -1;
@@ -7618,7 +7629,7 @@ index a0f7234..34917d5 100644
  	{
  		if( type == event_up ) // shutdown button move
  		{
-@@ -2708,6 +3039,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+@@ -2708,6 +3050,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
  	{
  		if( type == event_down )
  		{
@@ -7629,7 +7640,7 @@ index a0f7234..34917d5 100644
  			if( x > button->x1 && x < button->x2 && y > button->y1 && y < button->y2 )
  			{
  				button->finger = fingerID;
-@@ -2717,6 +3052,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+@@ -2717,6 +3063,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
  					continue;
  
  				touch.edit = button;
