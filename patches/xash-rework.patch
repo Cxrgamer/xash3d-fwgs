@@ -861,3 +861,167 @@ index 3bf32ac9..3dc42bcb 100644
  
  		// write host last so we can try to cut off too long hostnames
  		// TODO: value size limit for infostrings
+diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
+index 74220429..60bb40a0 100644
+--- a/engine/client/cl_scrn.c
++++ b/engine/client/cl_scrn.c
+@@ -711,6 +711,31 @@ SCR_LoadCreditsFont
+ INTERNAL RESOURCE
+ ================
+ */
++static qboolean scr_creditsfont_shared; // the texture belongs to the console font
++
++void SCR_FreeCreditsFont( void )
++{
++	// a shared font must not free the texture, the console owns it
++	if( scr_creditsfont_shared )
++		memset( &cls.creditsFont, 0, sizeof( cls.creditsFont ));
++	else CL_FreeFont( &cls.creditsFont );
++
++	scr_creditsfont_shared = false;
++}
++
++// console fonts were (re)loaded, update the HUD font that copies them
++void SCR_ReloadCreditsFont( void )
++{
++	if( !cls.creditsFont.valid )
++		return; // not loaded yet, SCR_LoadCreditsFont will do it
++
++	if( !scr_creditsfont_shared && !con_netfont.value )
++		return;
++
++	SCR_FreeCreditsFont();
++	SCR_LoadCreditsFont();
++}
++
+ void SCR_LoadCreditsFont( void )
+ {
+ 	cl_font_t *const font = &cls.creditsFont;
+@@ -718,8 +743,15 @@ void SCR_LoadCreditsFont( void )
+ 	float scale = hud_fontscale.value;
+ 	dword crc = 0;
+ 
++	// same font as the net graph: font 0 of fonts.wad
++	if( Con_CopyNetGraphFont( font ))
++	{
++		scr_creditsfont_shared = true;
++		success = true;
++	}
++
+ 	// replace default gfx.wad textures by current charset's font
+-	if( !CRC32_File( &crc, "gfx.wad" ) || crc == 0x49eb9f16 )
++	if( !success && ( !CRC32_File( &crc, "gfx.wad" ) || crc == 0x49eb9f16 ))
+ 	{
+ 		string charsetFnt;
+ 
+diff --git a/engine/client/client.h b/engine/client/client.h
+index dab15169..81af9bd3 100644
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -738,6 +738,7 @@ extern convar_t	cl_levelshot_name;
+ extern convar_t	cl_draw_beams;
+ extern convar_t	cl_clockreset;
+ extern convar_t	hud_fontscale;
++extern convar_t	con_netfont;
+ extern convar_t hud_fontrender;
+ extern convar_t	hud_scale;
+ extern convar_t hud_scale_minimal_width;
+@@ -1000,6 +1001,9 @@ void SCR_EndLoadingPlaque( void );
+ int SCR_LoadPauseIcon( void );
+ void SCR_RegisterTextures( void );
+ void SCR_LoadCreditsFont( void );
++void SCR_FreeCreditsFont( void );
++void SCR_ReloadCreditsFont( void );
++qboolean Con_CopyNetGraphFont( cl_font_t *dst );
+ void SCR_MakeScreenShot( void );
+ void SCR_MakeLevelShot( void );
+ void SCR_NetSpeeds( void );
+diff --git a/engine/client/console.c b/engine/client/console.c
+index 8afd70bd..449ce66d 100644
+--- a/engine/client/console.c
++++ b/engine/client/console.c
+@@ -30,6 +30,7 @@ static CVAR_DEFINE_AUTO( con_fontrender, "2", FCVAR_ARCHIVE, "console font rende
+ static CVAR_DEFINE_AUTO( con_charset, "cp1251", FCVAR_ARCHIVE, "console font charset (only cp1251 supported now)" );
+ static CVAR_DEFINE_AUTO( con_fontscale, "1.0", FCVAR_ARCHIVE, "scale font texture" );
+ static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number (0, 1 or 2), -1 for autoselect" );
++CVAR_DEFINE_AUTO( con_netfont, "1", FCVAR_ARCHIVE, "use the net graph font (font 0 of fonts.wad) for the console, chat, kill feed and HUD text" );
+ static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
+ static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
+ static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
+@@ -711,7 +712,9 @@ static void Con_LoadConchars( void )
+ 
+ 	// select properly fontsize
+ 	int fontSize;
+-	if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
++	if( con_netfont.value ) // same font as the net graph
++		fontSize = 0;
++	else if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
+ 		fontSize = con_fontnum.value;
+ 	else if( refState.width <= 640 )
+ 		fontSize = 0;
+@@ -724,6 +727,27 @@ static void Con_LoadConchars( void )
+ 
+ 	// sets the current font
+ 	con.curFont = &con.chars[fontSize];
++
++	// HUD text is drawn with a copy of this font, keep it up to date
++	SCR_ReloadCreditsFont();
++}
++
++/*
++================
++Con_CopyNetGraphFont
++
++HUD text (chat, kill feed...) shares the texture of the net graph font
++================
++*/
++qboolean Con_CopyNetGraphFont( cl_font_t *dst )
++{
++	const cl_font_t *src = &con.chars[0];
++
++	if( !con_netfont.value || !src->valid )
++		return false;
++
++	*dst = *src;
++	return true;
+ }
+ 
+ /*
+@@ -891,6 +915,7 @@ void Con_Init( void )
+ 	Cvar_RegisterVariable( &con_fontscale );
+ 	Cvar_RegisterVariable( &con_fontrender );
+ 	Cvar_RegisterVariable( &con_fontnum );
++	Cvar_RegisterVariable( &con_netfont );
+ 	Cvar_RegisterVariable( &con_color );
+ 	Cvar_RegisterVariable( &scr_drawversion );
+ 	Cvar_RegisterVariable( &con_oldfont );
+@@ -2626,7 +2651,7 @@ void Con_RunConsole( void )
+ 			con.vislines = con.showlines;
+ 	}
+ 
+-	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags, FCVAR_CHANGED ))
++	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags|con_netfont.flags, FCVAR_CHANGED ))
+ 	{
+ 		if( con_fontscale.value < 1.0f )
+ 			Cvar_DirectSet( &con_fontscale, "1" );
+@@ -2653,6 +2678,7 @@ void Con_RunConsole( void )
+ 		ClearBits( con_fontscale.flags, FCVAR_CHANGED );
+ 		ClearBits( cl_charset.flags,    FCVAR_CHANGED );
+ 		ClearBits( con_oldfont.flags,   FCVAR_CHANGED );
++		ClearBits( con_netfont.flags,   FCVAR_CHANGED );
+ 	}
+ }
+ 
+diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
+index 522373f5..acd1800b 100644
+--- a/engine/client/dll_int/cl_game.c
++++ b/engine/client/dll_int/cl_game.c
+@@ -1652,7 +1652,7 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
+ 
+ 	if( FBitSet( hud_fontscale.flags, FCVAR_CHANGED ))
+ 	{
+-		CL_FreeFont( &cls.creditsFont );
++		SCR_FreeCreditsFont();
+ 		SCR_LoadCreditsFont();
+ 
+ 		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
