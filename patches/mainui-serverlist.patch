@@ -138,6 +138,18 @@ index 5a0c3e1..4f0f293 100644
  #define PC_GYRO          "gfx/shell/btn_gyro"
  
  #define BUTTON_NOFOCUS	0
+diff --git a/Utils.h b/Utils.h
+index e764f12..ef7842a 100644
+--- a/Utils.h
++++ b/Utils.h
+@@ -48,6 +48,7 @@ void UI_ConnectionWarning_f( void );
+ void UI_ShowMessageBox( const char *text );
+ void UI_UpdateDialog( int preferStore );
+ void UI_ConnectionProgress_Disconnect( void );
++void UI_ConnectionProgress_Dismiss( void );
+ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszServerName, int iCurrent, int iTotal, const char *comment );
+ void UI_ConnectionProgress_DownloadEnd( void );
+ void UI_ConnectionProgress_Precache( void );
 diff --git a/controls/Action.cpp b/controls/Action.cpp
 index 067b43a..86d0488 100644
 --- a/controls/Action.cpp
@@ -805,6 +817,87 @@ index 7a7f822..93c5d42 100644
  		}
  	}
  
+diff --git a/controls/ProgressBar.cpp b/controls/ProgressBar.cpp
+index e6675b4..fc76eb8 100644
+--- a/controls/ProgressBar.cpp
++++ b/controls/ProgressBar.cpp
+@@ -16,6 +16,7 @@ GNU General Public License for more details.
+ #include "extdll_menu.h"
+ #include "BaseMenu.h"
+ #include "ProgressBar.h"
++#include "CS16Style.h"
+ 
+ CMenuProgressBar::CMenuProgressBar() : BaseClass()
+ {
+@@ -23,6 +24,7 @@ CMenuProgressBar::CMenuProgressBar() : BaseClass()
+ 	m_flMax = 100.0f;
+ 	m_flValue = 0.0f;
+ 	m_szCvarName = NULL;
++	m_bMarquee = false;
+ }
+ 
+ void CMenuProgressBar::LinkCvar( const char *cvName, float flMin, float flMax )
+@@ -55,11 +57,38 @@ void CMenuProgressBar::Draw( void )
+ 		flProgress = m_flValue;
+ 	}
+ 
+-	// draw the background
+-	UI_FillRect( m_scPos, m_scSize, uiInputBgColor );
++	// CS 1.6 style: sunken box filled with yellow blocks
++	const int t = cs16::Px();
++	const int pad = t * 3;
++	const int x = m_scPos.x + pad, y = m_scPos.y + pad;
++	const int w = m_scSize.w - pad * 2, h = m_scSize.h - pad * 2;
+ 
+-	UI_FillRect( m_scPos.x, m_scPos.y, m_scSize.w * flProgress, m_scSize.h, colorBase );
++	cs16::Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, cs16::CS_LIST, false );
+ 
+-	// draw the rectangle
+-	UI_DrawRectangle( m_scPos, m_scSize, uiInputFgColor );
++	if( w <= 0 || h <= 0 )
++		return;
++
++	const int bw = Q_max( t * 4, (int)( h * 0.6f ));
++	const int gap = Q_max( t * 2, bw / 4 );
++	const int count = Q_max( 1, ( w + gap ) / ( bw + gap ));
++
++	if( m_bMarquee && flProgress <= 0.001f )
++	{
++		// three blocks running from left to right
++		const int period = count + 3;
++		const int head = ( uiStatic.realTime / 90 ) % period;
++
++		for( int i = 0; i < 3; i++ )
++		{
++			int n = head - i;
++			if( n < 0 || n >= count )
++				continue;
++			UI_FillRect( x + n * ( bw + gap ), y, bw, h, cs16::CS_YEL );
++		}
++		return;
++	}
++
++	const int filled = (int)( count * flProgress + 0.5f );
++	for( int i = 0; i < filled; i++ )
++		UI_FillRect( x + i * ( bw + gap ), y, bw, h, cs16::CS_YEL );
+ }
+diff --git a/controls/ProgressBar.h b/controls/ProgressBar.h
+index c0cc6df..b733f4b 100644
+--- a/controls/ProgressBar.h
++++ b/controls/ProgressBar.h
+@@ -26,10 +26,12 @@ public:
+ 	void Draw( void ) override;
+ 	void LinkCvar( const char *cvName, float flMin, float flMax );
+ 	void SetValue( float flValue );
++	void SetMarquee( bool marquee ) { m_bMarquee = marquee; } // moving blocks while progress is zero
+ 
+ private:
+ 	float m_flMin, m_flMax, m_flValue;
+ 	const char *m_szCvarName;
++	bool m_bMarquee;
+ };
+ 
+ #endif // CMENUPROGRESSBAR_H
 diff --git a/controls/SpinControl.h b/controls/SpinControl.h
 index 7e9b130..5b57185 100644
 --- a/controls/SpinControl.h
@@ -893,7 +986,7 @@ index e38f09d..dbecb41 100644
  private:
  	float Step( void );
 diff --git a/controls/YesNoMessageBox.cpp b/controls/YesNoMessageBox.cpp
-index 6489702..4c75120 100644
+index 6489702..1bf5e10 100644
 --- a/controls/YesNoMessageBox.cpp
 +++ b/controls/YesNoMessageBox.cpp
 @@ -19,6 +19,7 @@ GNU General Public License for more details.
@@ -904,13 +997,109 @@ index 6489702..4c75120 100644
  
  static void ToggleInactiveInternalCb( CMenuBaseItem *pSelf, void *pExtra );
  
-@@ -119,10 +120,23 @@ CMenuYesNoMessageBox::Draw
+@@ -65,6 +66,24 @@ CMenuYesNoMessageBox::CMenuYesNoMessageBox( bool alert ) : BaseClass( "YesNoMess
+ 
+ 	m_bSetYes = m_bSetNo = false;
+ 	m_bIsAlert = alert;
++	m_szTitle[0] = m_szBody[0] = '\0';
++	m_iAlertHeight = 190;
++
++	if( m_bIsAlert )
++	{
++		dlgMessage1.eTextAlignment = QM_TOP | QM_LEFT;
++		dlgMessage1.bIgnoreColorstring = true;
++		dlgMessage1.colorBase = 0xFFFFFFFF;
++
++		alertTitle.col = 0xFFFFFFFF;
++		alertTitle.align = QM_LEFT;
++		alertTitle.szName = m_szTitle;
++
++		alertClose.szName = "X";
++		alertOk.szName = "Cerrar";
++		alertClose.onReleased = CEventCallback( AlertCb, this );
++		alertOk.onReleased = CEventCallback( AlertCb, this );
++	}
+ 
+ 	szName = "CMenuYesNoMessageBox";
+ }
+@@ -78,6 +97,21 @@ void CMenuYesNoMessageBox::_Init()
+ {
+ 	SetRect( DLG_X + 192, 256, 640, 256 );
+ 
++	if( m_bIsAlert )
++	{
++		if( !(bool)onNegative )
++			onNegative = CEventCallback::NoopCb;
++
++		if( !(bool)onPositive )
++			onPositive = CEventCallback::NoopCb;
++
++		AddItem( alertTitle );
++		AddItem( dlgMessage1 );
++		AddItem( alertOk );
++		AddItem( alertClose );
++		return;
++	}
++
+ 	if( !m_bSetYes )
+ 		SetPositiveButton( L( "GameUI_OK" ), PC_OK );
+ 
+@@ -105,6 +139,32 @@ CMenuYesNoMessageBox::VidInit
+ */
+ void CMenuYesNoMessageBox::_VidInit()
+ {
++	if( m_bIsAlert )
++	{
++		const int w = 560, m = 16;
++		const int h = m_iAlertHeight;
++		const int x = ( uiStatic.width - w ) / 2;
++		const int y = 768 / 2 - h / 2 - 40;
++
++		SetRect( x, y, w, h );
++		pos.x += uiStatic.xOffset;
++		pos.y += uiStatic.yOffset;
++
++		alertTitle.SetCharSize( QM_DEFAULTFONT );
++		alertTitle.SetRect( m, 6, w - m * 2 - 40, 30 );
++
++		alertClose.SetRect( w - 6 - 30, 6, 30, 30 );
++
++		dlgMessage1.SetCharSize( QM_DEFAULTFONT );
++		dlgMessage1.SetRect( m, 52, w - m * 2, h - 52 - 60 );
++
++		alertOk.SetRect( w - m - 110, h - 16 - 32, 110, 32 );
++
++		CalcPosition();
++		CalcSizes();
++		return;
++	}
++
+ 	SetRect( DLG_X + 192, 256, 640, 256 );
+ 	pos.x += uiStatic.xOffset;
+ 	pos.y += uiStatic.yOffset;
+@@ -119,10 +179,39 @@ CMenuYesNoMessageBox::Draw
  */
  void CMenuYesNoMessageBox::Draw()
  {
 -	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0x40000000 );
 +	// CS 1.6 window with flat bevel buttons
 +	const int t = cs16::Px();
++
++	if( m_bIsAlert )
++	{
++		UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0xA0000000 );
++		cs16::Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, cs16::CS_BG, true );
++		cs16::Outline( m_scPos.x + t, m_scPos.y + t, m_scSize.w - t * 2, m_scSize.h - t * 2, cs16::CS_BG, t );
++
++		// sunken area with the message
++		const Point p = dlgMessage1.GetRenderPosition();
++		const Size sz = dlgMessage1.GetRenderSize();
++		const int pad = 8 * uiStatic.scaleX;
++		cs16::Bevel( p.x - pad, p.y - pad, sz.w + pad * 2, sz.h + pad * 2, cs16::CS_LIST, false );
++
++		CMenuBaseWindow::Draw();
++		return;
++	}
  
 -	EngFuncs::FillRGBA( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, 20, 20, 20, 235 );
 -	UI_DrawRectangle( m_scPos, m_scSize, uiInputFgColor );
@@ -931,6 +1120,181 @@ index 6489702..4c75120 100644
  
  	CMenuBaseWindow::Draw();
  }
+@@ -171,7 +260,132 @@ CMenuYesNoMessageBox::SetMessage
+ */
+ void CMenuYesNoMessageBox::SetMessage( const char *msg )
+ {
+-	dlgMessage1.szName = ( msg );
++	if( !m_bIsAlert )
++	{
++		dlgMessage1.szName = ( msg );
++		return;
++	}
++
++	// "^3Title^7\nbody": the first line is the title of the window
++	char title[128];
++	const char *body = msg;
++	int len = 0;
++
++	title[0] = '\0';
++
++	if( msg[0] == '^' )
++	{
++		const char *nl = strchr( msg, '\n' );
++
++		if( nl )
++		{
++			for( const char *c = msg; c < nl && len < (int)sizeof( title ) - 1; c++ )
++			{
++				if( *c == '^' && c[1] >= '0' && c[1] <= '9' )
++				{
++					c++;
++					continue;
++				}
++				title[len++] = *c;
++			}
++			title[len] = '\0';
++			body = nl + 1;
++		}
++	}
++
++	Q_strncpy( m_szTitle, title[0] ? title : "Aviso", sizeof( m_szTitle ));
++	WrapMessage( body, 560 - 32 - 16 );
++	dlgMessage1.szName = m_szBody;
++}
++
++/*
++==============
++CMenuYesNoMessageBox::WrapMessage
++
++word wrap into m_szBody and pick a window height for it
++==============
++*/
++void CMenuYesNoMessageBox::WrapMessage( const char *body, int widthVirtual )
++{
++	const int chH = UI_MED_CHAR_HEIGHT * uiStatic.scaleY;
++	const int maxW = widthVirtual * uiStatic.scaleX;
++	int out = 0, lines = 1;
++	char word[256], line[512];
++	int llen = 0;
++
++	line[0] = '\0';
++	m_szBody[0] = '\0';
++
++	// skip color codes of the body, the text is drawn in plain white
++	char clean[1024];
++	int ci = 0;
++	for( const char *c = body; *c && ci < (int)sizeof( clean ) - 1; c++ )
++	{
++		if( *c == '^' && c[1] >= '0' && c[1] <= '9' ) { c++; continue; }
++		if( *c == '\r' ) continue;
++		clean[ci++] = *c;
++	}
++	while( ci > 0 && ( clean[ci-1] == '\n' || clean[ci-1] == ' ' )) ci--;
++	clean[ci] = '\0';
++
++	const char *p = clean;
++	while( true )
++	{
++		int wl = 0;
++		while( *p && *p != ' ' && *p != '\n' && wl < (int)sizeof( word ) - 1 )
++			word[wl++] = *p++;
++		word[wl] = '\0';
++
++		bool newline = ( *p == '\n' );
++		bool end = ( *p == '\0' );
++
++		if( wl )
++		{
++			char test[768];
++			snprintf( test, sizeof( test ), "%s%s%s", line, llen ? " " : "", word );
++
++			if( llen && g_FontMgr->GetTextWideScaled( dlgMessage1.font, test, chH ) > maxW )
++			{
++				// flush current line
++				int n = Q_min( llen, (int)sizeof( m_szBody ) - out - 2 );
++				memcpy( m_szBody + out, line, n ); out += n;
++				m_szBody[out++] = '\n'; lines++;
++				Q_strncpy( line, word, sizeof( line ));
++				llen = (int)strlen( line );
++			}
++			else
++			{
++				Q_strncpy( line, test, sizeof( line ));
++				llen = (int)strlen( line );
++			}
++		}
++
++		if( newline || end )
++		{
++			int n = Q_min( llen, (int)sizeof( m_szBody ) - out - 2 );
++			memcpy( m_szBody + out, line, n ); out += n;
++			line[0] = '\0'; llen = 0;
++
++			if( end ) break;
++
++			m_szBody[out++] = '\n'; lines++;
++		}
++
++		if( *p ) p++; // skip the separator
++	}
++	m_szBody[out] = '\0';
++
++	const int lineH = UI_MED_CHAR_HEIGHT + 4;
++	m_iAlertHeight = Q_max( 170, 52 + 16 + lines * lineH + 16 + 60 );
++	if( m_iAlertHeight > 700 ) m_iAlertHeight = 700;
++}
++
++void CMenuYesNoMessageBox::AlertCb( CMenuBaseItem *, void *pExtra )
++{
++	CMenuYesNoMessageBox *msgBox = (CMenuYesNoMessageBox*)pExtra;
++
++	if( msgBox->bAutoHide ) msgBox->Hide();
++	msgBox->onPositive( msgBox );
+ }
+ 
+ /*
+@@ -251,6 +465,9 @@ void UI_ShowMessageBox( const char *text )
+ 
+ 	Q_strncpy( msg, text, sizeof( msg ));
+ 
++	// the loading window must not stay under the message
++	UI_ConnectionProgress_Dismiss();
++
+ 	if( !UI_IsVisible() )
+ 	{
+ 		UI_Main_Menu();
+diff --git a/controls/YesNoMessageBox.h b/controls/YesNoMessageBox.h
+index c764db8..39f3d70 100644
+--- a/controls/YesNoMessageBox.h
++++ b/controls/YesNoMessageBox.h
+@@ -20,6 +20,7 @@ GNU General Public License for more details.
+ #include "Action.h"
+ #include "ItemsHolder.h"
+ #include "BaseWindow.h"
++#include "CS16Style.h"
+ 
+ class CMenuYesNoMessageBox : public CMenuBaseWindow
+ {
+@@ -54,7 +55,18 @@ public:
+ 	CMenuPicButton	yes;
+ 	CMenuPicButton	no;
+ 
++	// alert variant (CS 1.6 style window with a title)
++	cs16::CSLabel	alertTitle;
++	cs16::CSButton	alertClose;  // X in the title bar
++	cs16::CSButton	alertOk;     // "Cerrar"
++
+ private:
++	static void AlertCb( CMenuBaseItem *pSelf, void *pExtra );
++	void WrapMessage( const char *body, int widthVirtual );
++
++	char m_szTitle[128];
++	char m_szBody[1024];
++	int m_iAlertHeight;
+ 	static void OpenCb( CMenuBaseItem *, void *pExtra );
+ 
+ 	bool m_bSetYes, m_bSetNo;
 diff --git a/font/BaseFontBackend.cpp b/font/BaseFontBackend.cpp
 index abf987c..6837896 100644
 --- a/font/BaseFontBackend.cpp
@@ -5115,6 +5479,431 @@ index 6e0a981..b0ff255 100644
  
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
+diff --git a/menus/ConnectionProgress.cpp b/menus/ConnectionProgress.cpp
+index 3581908..9b4ecf7 100644
+--- a/menus/ConnectionProgress.cpp
++++ b/menus/ConnectionProgress.cpp
+@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "ProgressBar.h"
+ #include "PicButton.h"
+ #include "YesNoMessageBox.h"
++#include "CS16Style.h"
+ 
+ enum EState
+ {
+@@ -54,10 +55,13 @@ public:
+ 	bool KeyDown( int key ) override;
+ 	void Disconnect();
+ 	void HandleDisconnect( void );
++	void Open( void );   // show the window (once)
++	void Close( void );  // hide the window and forget the state
+ 	void HandlePrecache( void )
+ 	{
+ 		SetCommonText( L( "GameUI_PrecachingResources" ) );
+ 		commonProgress.LinkCvar( "scr_loading", 0, 100 );
++		commonProgress.SetMarquee( false );
+ 		m_iState = STATE_CONNECTING;
+ 	}
+ 	void HandleStufftext( float flProgress, const char *pszText )
+@@ -91,6 +95,7 @@ public:
+ 		}
+ 
+ 		commonProgress.LinkCvar( "scr_loading", 0, 100 );
++		commonProgress.SetMarquee( true );
+ 	}
+ 
+ 	void SetCommonText( const char *pszText )
+@@ -98,46 +103,31 @@ public:
+ 		Q_strncpy( sCommonString, pszText, sizeof( sCommonString ) );
+ 		// snprintf( sCommonString, sizeof( sCommonString ) - 1, "%s", pszText );
+ 	}
+-	void SetServer( const char *pszName )
++	void SetServer( const char * )
+ 	{
+-		if( m_iSource == SOURCE_CREATEGAME )
+-		{
+-			Q_strncpy( sTitleString, L( "GameUI_StartingServer" ), sizeof( sTitleString ) );
+-		}
+-		else if( !pszName[0] )
+-		{
+-			Q_strncpy( sTitleString, L( "GameUI_StartingServer" ), sizeof( sTitleString ) );
+-		}
+-		else
+-		{
+-			snprintf( sTitleString, sizeof( sTitleString ) - 1,
+-				"%s %s", L( "GameUI_EstablishingConnection" ), pszName );
+-		}
+-
++		// the address is never shown (hide server IP), only reset the bar
+ 		commonProgress.SetValue( 0 );
+ 	}
+ 
+ 	EState m_iState;
+ 	ESource m_iSource;
+ private:
+-	CMenuBackgroundBitmap background;
++	cs16::CSLabel title;
++	cs16::CSLabel commonText;
++	cs16::CSLabel downloadText;
+ 	CMenuProgressBar commonProgress;
+ 	CMenuProgressBar downloadProgress;
+-	CMenuPicButton consoleButton;
+-	CMenuPicButton disconnectButton;
+-	CMenuPicButton skipButton;
+-	CMenuYesNoMessageBox dialog;
+-	CMenuAction title;
+-	CMenuAction downloadText;
+-	CMenuAction commonText;
+-	char sTitleString[256];
++	cs16::CSButton disconnectButton; // "Cancel"
++	cs16::CSButton skipButton;
++	bool m_bOpen;
+ 	char sDownloadString[512];
+ 	char sCommonString[512];
+ };
+ 
+ CMenuConnectionProgress::CMenuConnectionProgress() : CMenuBaseWindow( "ConnectionProgress" )
+ {
+-	sDownloadString[0] = sCommonString[0] = sTitleString[0] = '\0';
++	sDownloadString[0] = sCommonString[0] = '\0';
++	m_bOpen = false;
+ 	m_iSource = SOURCE_CONSOLE;
+ 	m_iState = STATE_NONE;
+ 	szName = "ConnectionProgress";
+@@ -147,22 +137,29 @@ bool CMenuConnectionProgress::KeyDown( int key )
+ {
+ 	if( UI::Key::IsEscape( key ))
+ 	{
+-		dialog.Show();
+ 		PlayLocalSound( uiStatic.sounds[SND_OUT] );
+-	}
+-	else if( UI::Key::IsConsole( key ))
+-	{
+-		consoleButton.onReleased( &consoleButton );
+-		PlayLocalSound( uiStatic.sounds[SND_LAUNCH] );
+-	}
+-	else if( key == 'A' )
+-	{
+-		HandleDisconnect();
++		Disconnect();
++		return true;
+ 	}
+ 
+ 	return CMenuItemsHolder::KeyDown( key );
+ }
+ 
++void CMenuConnectionProgress::Open( void )
++{
++	m_bOpen = true;
++	Show();
++}
++
++void CMenuConnectionProgress::Close( void )
++{
++	if( !m_bOpen )
++		return;
++
++	m_bOpen = false;
++	Hide();
++}
++
+ void CMenuConnectionProgress::HandleDisconnect( void )
+ {
+ 	if( m_iState == STATE_NONE )
+@@ -174,29 +171,18 @@ void CMenuConnectionProgress::HandleDisconnect( void )
+ 		return;
+ 	}
+ 
+-	if( UI_IsVisible() && m_pStack->Current() == this )
+-	{
+-		Hide();
+-		if( m_iSource != SOURCE_CONSOLE && m_iState != STATE_MENU )
+-		{
+-			UI_CloseMenu();
+-			UI_SetActiveMenu( true );
+-			UI_Main_Menu();
+-			UI_ServerBrowser_Menu();
+-			if( m_iSource == SOURCE_CREATEGAME )
+-				UI_CreateGame_Menu();
+-			if( m_iState == STATE_DOWNLOAD )
+-			{
+-				Show();
+-				return;
+-			}
+-			m_iSource = SOURCE_CONSOLE;
+-		}
+-	}
+-	
++	// the engine reconnects after the download is over, keep the window
++	if( m_iState == STATE_DOWNLOAD )
++		return;
++
++	// only close the window: error messages are shown by a message box,
++	// so we must not open (and cover it with) other menus here
++	Close();
++
+ 	SetCommonText( L( "GameUI_Disconnected" ) );
+ 
+ 	m_iState = STATE_NONE;
++	m_iSource = SOURCE_CONSOLE;
+ 	VidInit();
+ }
+ 
+@@ -206,111 +192,93 @@ void CMenuConnectionProgress::Disconnect()
+ 	{
+ 		EngFuncs::ClientCmd( true, "http_clear\n" );
+ 		m_iState = STATE_CONNECTING;
+-		HandleDisconnect();
+ 	}
+ 
+ 	EngFuncs::ClientCmd( false, "disconnect\n");
++	HandleDisconnect();
+ }
+ 
+ void CMenuConnectionProgress::_Init( void )
+ {
+ 	iFlags |= QMF_DIALOG;
+ 
+-	background.bForceColor = true;
+-	background.colorBase = uiPromptBgColor;
++	title.szName = "Loading...";
+ 
+-	consoleButton.SetPicture( PC_CONSOLE );
+-	consoleButton.szName = L( "GameUI_Console" );
+-	SET_EVENT_MULTI( consoleButton.onReleased,
+-	{
+-		CMenuConnectionProgress *parent = (CMenuConnectionProgress *)pSelf->Parent();
+-		EngFuncs::KEY_SetDest( KEY_CONSOLE );
+-		parent->m_iState = STATE_CONSOLE;
+-		parent->m_iSource = SOURCE_CONSOLE;
+-		UI_CloseMenu();
+-		UI_SetActiveMenu( false );
+-	});
+-	consoleButton.bEnableTransitions = false;
+-
+-	disconnectButton.SetPicture( PC_DISCONNECT );
+-	disconnectButton.szName = L( "GameUI_GameMenu_Disconnect" );
++	disconnectButton.szName = L( "GameUI_Cancel" );
+ 	disconnectButton.onReleased = VoidCb( &CMenuConnectionProgress::Disconnect );
+-	disconnectButton.bEnableTransitions = false;
+-
+-	dialog.SetMessage( L( "Really disconnect?" ) );
+-	dialog.Link( this );
+-	dialog.onPositive = VoidCb( &CMenuConnectionProgress::Disconnect );
+-
+-	title.iFlags = QMF_INACTIVE|QMF_DROPSHADOW;
+-	title.eTextAlignment = QM_CENTER;
+-	title.szName = sTitleString;
+ 
+ 	skipButton.szName = L( "Skip" );
+ 	skipButton.onReleased.SetCommand( true, "http_skip\n" );
+-	skipButton.bEnableTransitions = false;
+ 
+-	downloadText.iFlags = commonText.iFlags = QMF_INACTIVE;
++	commonText.col = downloadText.col = cs16::CS_DIM;
++	commonText.align = downloadText.align = QM_TOP | QM_LEFT;
+ 	downloadText.szName = sDownloadString;
+ 	commonText.szName = sCommonString;
+ 
+ 	downloadProgress.LinkCvar( "scr_download", 0.0f, 100.0f );
++	commonProgress.LinkCvar( "scr_loading", 0.0f, 100.0f );
++	commonProgress.SetMarquee( true );
+ 
+-	AddItem( background );
+-	AddItem( consoleButton );
+-	AddItem( disconnectButton );
++	AddItem( title );
++	AddItem( commonText );
++	AddItem( downloadText );
+ 	AddItem( downloadProgress );
+ 	AddItem( commonProgress );
+-	AddItem( title );
+ 	AddItem( skipButton );
+-	AddItem( downloadText );
+-	AddItem( commonText );
++	AddItem( disconnectButton );
+ }
+ 
+ void CMenuConnectionProgress::_VidInit( void )
+ {
+-	int dlg_h = ( m_iState == STATE_DOWNLOAD )?256:192;
+-	int dlg_y = 768 / 2 - dlg_h / 2;
+-	int cursor = dlg_h;
+-
+-	SetRect( DLG_X + 192, dlg_y, 640, dlg_h );
++	const int dlg_w = 640;
++	const int dlg_h = ( m_iState == STATE_DOWNLOAD ) ? 214 : 150;
++	const int dlg_x = ( uiStatic.width - dlg_w ) / 2;
++	const int dlg_y = 768 / 2 - dlg_h / 2;
++	const int m = 14; // margin
++	int cursor = 10;
++
++	SetRect( dlg_x, dlg_y, dlg_w, dlg_h );
+ 	pos.x += uiStatic.xOffset;
+ 	pos.y += uiStatic.yOffset;
+ 
+ 	title.SetCharSize( QM_DEFAULTFONT );
+-	title.SetRect( 0, 16, 640, 20 );
++	title.SetRect( m, cursor, dlg_w - m * 2, 24 );
++	cursor += 32;
+ 
+-	cursor -= 44;
+-	consoleButton.SetRect( 188, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
+-	disconnectButton.SetRect( 338, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
+-
+-	if( gpGlobals->developer )
+-		consoleButton.Hide();
++	if( m_iState == STATE_DOWNLOAD )
++	{
++		downloadText.Show();
++		downloadText.SetCharSize( QM_SMALLFONT );
++		downloadText.SetRect( m, cursor, dlg_w - m * 2, 40 );
++		cursor += 44;
+ 
+-	cursor -= 30;
+-	commonProgress.SetRect( 20, cursor, 600, 20 );
++		downloadProgress.Show();
++		downloadProgress.SetRect( m, cursor, dlg_w - m * 2, 20 );
++		cursor += 28;
++	}
++	else
++	{
++		downloadProgress.Hide();
++		downloadText.Hide();
++	}
+ 
+-	cursor -= 50;
+ 	commonText.SetCharSize( QM_SMALLFONT );
+-	commonText.SetRect( 20, cursor, 500, 40 );
++	commonText.SetRect( m, cursor, dlg_w - m * 2, 22 );
++	cursor += 26;
++
++	commonProgress.SetRect( m, cursor, dlg_w - m * 2, 22 );
++	cursor += 22 + 12;
+ 
++	const int btn_w = 110, btn_h = 30;
++	disconnectButton.SetRect( dlg_w - m - btn_w, cursor, btn_w, btn_h );
+ 	if( m_iState == STATE_DOWNLOAD )
+ 	{
+-		cursor -= 30;
+-		downloadProgress.Show();
+-		downloadProgress.SetRect( 20, cursor, 500, 20 );
+-		skipButton.SetRect( 540, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
+ 		skipButton.Show();
+-
+-		cursor -= 50;
+-		downloadText.Show();
+-		downloadText.SetCharSize( QM_SMALLFONT );
+-		downloadText.SetRect( 20, cursor, 500, 40 );
++		skipButton.SetRect( dlg_w - m - btn_w * 2 - 8, cursor, btn_w, btn_h );
+ 	}
+ 	else
+ 	{
+-		downloadProgress.Hide();
+ 		skipButton.Hide();
+-		downloadText.Hide();
+ 	}
+ 
+ 	CalcPosition();
+@@ -325,13 +293,19 @@ bool CMenuConnectionProgress::DrawAnimation()
+ 
+ void CMenuConnectionProgress::Draw( void )
+ {
+-	if( ( m_iState != STATE_MENU && CL_IsActive() ) || ( m_iState == STATE_NONE && m_pStack->Current() == this ) )
++	if( m_iState == STATE_NONE || ( m_iState != STATE_MENU && CL_IsActive() ) )
+ 	{
+ 		m_iState = STATE_NONE;
+-		Hide();
++		Close();
+ 		return;
+ 	}
+-	UI_FillRect( 0,0, gpGlobals->scrWidth, gpGlobals->scrHeight, m_iState == STATE_NONE ? 0xFF000000 : 0x40000000 );
++
++	const int t = cs16::Px();
++
++	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0x40000000 );
++	cs16::Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, cs16::CS_BG, true );
++	cs16::Outline( m_scPos.x + t, m_scPos.y + t, m_scSize.w - t * 2, m_scSize.h - t * 2, cs16::CS_BG, t );
++
+ 	CMenuBaseWindow::Draw();
+ }
+ 
+@@ -349,7 +323,7 @@ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszSer
+ 		return;
+ 
+ 	menu_connectionprogress->HandleDownload( pszFileName, pszServerName, iCurrent, iTotal, comment );
+-	menu_connectionprogress->Show();
++	menu_connectionprogress->Open();
+ }
+ 
+ void UI_ConnectionProgress_DownloadEnd( void )
+@@ -357,9 +331,10 @@ void UI_ConnectionProgress_DownloadEnd( void )
+ 	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
+ 		return;
+ 
++	// the engine reconnects now
+ 	menu_connectionprogress->m_iState = STATE_CONNECTING;
+-	menu_connectionprogress->HandleDisconnect();
+-	menu_connectionprogress->Show();
++	menu_connectionprogress->HandleConnect( "" );
++	menu_connectionprogress->Open();
+ }
+ 
+ void UI_ConnectionProgress_Precache( void )
+@@ -368,7 +343,7 @@ void UI_ConnectionProgress_Precache( void )
+ 		return;
+ 
+ 	menu_connectionprogress->HandlePrecache();
+-	menu_connectionprogress->Show();
++	menu_connectionprogress->Open();
+ }
+ 
+ void UI_ConnectionProgress_Connect( const char *server ) // NULL for local server
+@@ -376,9 +351,15 @@ void UI_ConnectionProgress_Connect( const char *server ) // NULL for local serve
+ 	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
+ 		return;
+ 
++	// the window needs something to be drawn over, the main menu is
++	// opened first, otherwise it would cover the loading window
++	if( !uiStatic.menu.IsActive() )
++		UI_Main_Menu();
++	UI_SetActiveMenu( true );
++
+ 	menu_connectionprogress->m_iState = STATE_MENU;
+ 	menu_connectionprogress->HandleConnect( server );
+-	menu_connectionprogress->Show();
++	menu_connectionprogress->Open();
+ }
+ 
+ void UI_ConnectionProgress_ChangeLevel( void )
+@@ -388,7 +369,7 @@ void UI_ConnectionProgress_ChangeLevel( void )
+ 
+ 	menu_connectionprogress->m_iState = STATE_MENU;
+ 	menu_connectionprogress->SetCommonText( L( "Changing level on server" ) );
+-	menu_connectionprogress->Show();
++	menu_connectionprogress->Open();
+ }
+ 
+ void UI_ConnectionProgress_ParseServerInfo( const char *server )
+@@ -399,7 +380,17 @@ void UI_ConnectionProgress_ParseServerInfo( const char *server )
+ 	menu_connectionprogress->SetServer( server );
+ 	menu_connectionprogress->m_iState = STATE_CONNECTING;
+ 	menu_connectionprogress->SetCommonText( L( "GameUI_ParseServerInfo" ) );
+-	menu_connectionprogress->Show();
++	menu_connectionprogress->Open();
++}
++
++// message boxes are shown on top of everything, the loading window must go away
++void UI_ConnectionProgress_Dismiss( void )
++{
++	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
++		return;
++
++	menu_connectionprogress->m_iState = STATE_CONNECTING; // not a download anymore
++	menu_connectionprogress->HandleDisconnect();
+ }
+ 
+ void UI_ConnectionProgress_f( void )
 diff --git a/menus/Controls.cpp b/menus/Controls.cpp
 index b4f1aac..618c793 100644
 --- a/menus/Controls.cpp
