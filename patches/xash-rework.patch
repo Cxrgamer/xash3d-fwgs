@@ -20,10 +20,20 @@ index c9db1efb..8c82c50b 100644
  		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P)
  			return;
 diff --git a/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java b/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
-index 81b07eb0..00d00512 100644
+index 81b07eb0..337e90ff 100644
 --- a/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
 +++ b/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
-@@ -16,7 +16,26 @@ public class SoftKeyboardPan {
+@@ -2,7 +2,9 @@ package su.xash.engine.util;
+ 
+ import android.app.Activity;
+ import android.graphics.Rect;
++import android.os.Build;
+ import android.view.View;
++import android.view.WindowInsets;
+ import android.widget.FrameLayout;
+ 
+ public class SoftKeyboardPan {
+@@ -16,7 +18,34 @@ public class SoftKeyboardPan {
  	// To use this class, simply invoke assistActivity() on an Activity that already has its content view set.
  
  	public static void assistActivity(Activity activity) {
@@ -36,7 +46,15 @@ index 81b07eb0..00d00512 100644
 +	private static volatile float sKeyboardFraction = 0.0f;
 +
 +	// how much of the screen the keyboard covers, 0 when it's hidden. Read from the engine thread
++	//
++	// The layout listener doesn't fire on every device when the keyboard shows up over a
++	// fullscreen window, so every poll also asks the UI thread to measure it again
 +	public static float getKeyboardFraction() {
++		final SoftKeyboardPan self = sInstance;
++		if (self != null) {
++			self.mChildOfContent.post(self::panChildOfContent);
++		}
++
 +		return sKeyboardFraction;
 +	}
 +
@@ -51,9 +69,21 @@ index 81b07eb0..00d00512 100644
  	}
  
  	private final View mChildOfContent;
-@@ -34,7 +53,10 @@ public class SoftKeyboardPan {
+@@ -33,8 +62,22 @@ public class SoftKeyboardPan {
+ 		int keyboardHeight = fullHeight - usableHeight;
  		int offset = 0;
  
++		// Android 11+ tells the keyboard height directly, even when the window isn't resized
++		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++			WindowInsets insets = mChildOfContent.getRootWindowInsets();
++
++			if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
++				int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
++				keyboardHeight = Math.max(keyboardHeight, ime);
++				usableHeight = Math.min(usableHeight, fullHeight - ime);
++			}
++		}
++
  		// keyboard probably just became visible, if it covers more than a quarter of the screen
 -		if (keyboardHeight > (fullHeight / 4)) {
 +		boolean visible = keyboardHeight > (fullHeight / 4);
@@ -1751,16 +1781,19 @@ index 7103b84a..50d0c091 100644
  			break;
  		case svc_event:
 diff --git a/engine/client/vid_common.c b/engine/client/vid_common.c
-index aea8bb4a..fd220c36 100644
+index aea8bb4a..25c26dd3 100644
 --- a/engine/client/vid_common.c
 +++ b/engine/client/vid_common.c
-@@ -247,6 +247,11 @@ void VID_UpdateWindowInsets( void )
+@@ -247,6 +247,14 @@ void VID_UpdateWindowInsets( void )
  	}
  
  	VID_ValidateWindowInsets( host.window_insets );
 +
 +	// the keyboard only matters while some text is being typed
-+	host.keyboard_height = host.textmode ? Platform_GetKeyboardHeight() : 0.0f;
++	// polled even when the text input is off, that is what keeps the screen shift up to date
++	host.keyboard_height = Platform_GetKeyboardHeight();
++	if( !host.textmode )
++		host.keyboard_height = 0.0f;
 +	if( IS_NAN( host.keyboard_height ) || host.keyboard_height < 0.0f || host.keyboard_height > 0.8f )
 +		host.keyboard_height = 0.0f;
  }
