@@ -1599,7 +1599,7 @@ index dab15169..dd1a8bed 100644
  void Con_DrawVersion( void );
  int Con_UtfProcessChar( int in );
 diff --git a/engine/client/console.c b/engine/client/console.c
-index 8afd70bd..5bad94c8 100644
+index 8afd70bd..36b95166 100644
 --- a/engine/client/console.c
 +++ b/engine/client/console.c
 @@ -21,6 +21,7 @@ GNU General Public License for more details.
@@ -1614,7 +1614,7 @@ index 8afd70bd..5bad94c8 100644
  static CVAR_DEFINE_AUTO( con_charset, "cp1251", FCVAR_ARCHIVE, "console font charset (only cp1251 supported now)" );
  static CVAR_DEFINE_AUTO( con_fontscale, "1.0", FCVAR_ARCHIVE, "scale font texture" );
  static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number (0, 1 or 2), -1 for autoselect" );
-+CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, with a bar at its bottom edge to change its height" );
++CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, with a bar at its top left corner to change its height" );
 +static CVAR_DEFINE_AUTO( con_winbottom, "0.89", FCVAR_ARCHIVE, "bottom edge of the console window as a fraction of the screen height (drag the bar of the window to change it)" );
 +CVAR_DEFINE_AUTO( con_netfont, "1", FCVAR_ARCHIVE, "use the net graph font (font 0 of fonts.wad) for the console, chat, kill feed and HUD text" );
  static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
@@ -1630,7 +1630,7 @@ index 8afd70bd..5bad94c8 100644
 +	CON_BUTTON_SB_UP,
 +	CON_BUTTON_SB_DOWN,
 +	CON_BUTTON_SB_TRACK,
-+	CON_BUTTON_RESIZE, // bar at the bottom edge of the window, drag it to change the height
++	CON_BUTTON_RESIZE, // bar at the top left of the window, drag it to change the height
  	CON_BUTTON_COUNT
  };
  
@@ -1675,12 +1675,12 @@ index 8afd70bd..5bad94c8 100644
 +
 +	// dragging the bar of the window
 +	qboolean resizing;
-+	int resize_grab; // finger position below the bottom edge of the window
++	int resize_grab; // distance from the finger to the bottom edge of the window
 +	int resize_backscroll; // scrolling the finger motion would have caused
  } console_t;
  
  static console_t		con;
-@@ -521,6 +561,124 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
+@@ -521,6 +561,122 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
  	rc->bottom = Q_min( lines, refState.height - (int)( refState.height * host.window_insets[3] ));
  }
  
@@ -1709,7 +1709,7 @@ index 8afd70bd..5bad94c8 100644
 +	const int charH = con.curFont->charHeight;
 +	const int charW = con.curFont->charWidths[' '];
 +	wrect_t safe;
-+	int marginX, marginY, top, bottom, maxBottom, minBottom, grip, size, x;
++	int marginX, marginY, top, bottom, maxBottom, minBottom, size, x;
 +
 +	Con_GetSafeArea( refState.height, &safe );
 +
@@ -1721,14 +1721,11 @@ index 8afd70bd..5bad94c8 100644
 +
 +	top = safe.top + marginY;
 +
-+	// the bar at the bottom edge of the window
-+	grip = charH + w->px * 4;
-+
 +	// the bottom left corner closes the console on touch screens, keep it free
 +	maxBottom = Q_min( safe.bottom - marginY, (int)( refState.height * 0.89f ));
 +
 +	// never too small to be useful
-+	minBottom = Q_min( maxBottom, top + charH * 12 + grip + w->pad * 3 );
++	minBottom = Q_min( maxBottom, top + charH * 12 + w->pad * 3 );
 +
 +	bottom = bound( minBottom, (int)( refState.height * con_winbottom.value ), maxBottom );
 +
@@ -1749,13 +1746,14 @@ index 8afd70bd..5bad94c8 100644
 +	con.buttons[CON_BUTTON_CLOSE].top = w->title.top + w->px;
 +	con.buttons[CON_BUTTON_CLOSE].bottom = con.buttons[CON_BUTTON_CLOSE].top + size;
 +
-+	// bottom row: text field and buttons
-+	con.buttons[CON_BUTTON_RESIZE].left = w->window.left + w->pad;
-+	con.buttons[CON_BUTTON_RESIZE].right = w->window.right - w->pad;
-+	con.buttons[CON_BUTTON_RESIZE].bottom = w->window.bottom - w->pad;
-+	con.buttons[CON_BUTTON_RESIZE].top = con.buttons[CON_BUTTON_RESIZE].bottom - grip;
++	// the bar that changes the height is at the top left, the on-screen keyboard can't cover it
++	con.buttons[CON_BUTTON_RESIZE].left = w->title.left + w->px;
++	con.buttons[CON_BUTTON_RESIZE].right = con.buttons[CON_BUTTON_RESIZE].left + size * 3;
++	con.buttons[CON_BUTTON_RESIZE].top = w->title.top + w->px;
++	con.buttons[CON_BUTTON_RESIZE].bottom = con.buttons[CON_BUTTON_RESIZE].top + size;
 +
-+	w->input.bottom = con.buttons[CON_BUTTON_RESIZE].top - w->pad;
++	// bottom row: text field and buttons
++	w->input.bottom = w->window.bottom - w->pad;
 +	w->input.top = w->input.bottom - ( charH + w->px * 6 );
 +
 +	// from the right: submit, paste, copy, select all
@@ -1805,7 +1803,7 @@ index 8afd70bd..5bad94c8 100644
  /*
  ================
  Con_LayoutButtons
-@@ -529,12 +687,22 @@ Con_LayoutButtons
+@@ -529,12 +685,22 @@ Con_LayoutButtons
  */
  static void Con_LayoutButtons( const wrect_t *safe )
  {
@@ -1829,7 +1827,7 @@ index 8afd70bd..5bad94c8 100644
  	{
  		wrect_t *rc = &con.buttons[i];
  		int width;
-@@ -574,10 +742,19 @@ static void Con_CheckResize( void )
+@@ -574,10 +740,19 @@ static void Con_CheckResize( void )
  	if( con.curFont )
  	{
  		Con_LayoutButtons( &safe );
@@ -1852,7 +1850,7 @@ index 8afd70bd..5bad94c8 100644
  
  	if( width == con.linewidth )
  		return;
-@@ -711,7 +888,9 @@ static void Con_LoadConchars( void )
+@@ -711,7 +886,9 @@ static void Con_LoadConchars( void )
  
  	// select properly fontsize
  	int fontSize;
@@ -1863,7 +1861,7 @@ index 8afd70bd..5bad94c8 100644
  		fontSize = con_fontnum.value;
  	else if( refState.width <= 640 )
  		fontSize = 0;
-@@ -724,6 +903,27 @@ static void Con_LoadConchars( void )
+@@ -724,6 +901,27 @@ static void Con_LoadConchars( void )
  
  	// sets the current font
  	con.curFont = &con.chars[fontSize];
@@ -1891,7 +1889,7 @@ index 8afd70bd..5bad94c8 100644
  }
  
  /*
-@@ -891,6 +1091,9 @@ void Con_Init( void )
+@@ -891,6 +1089,9 @@ void Con_Init( void )
  	Cvar_RegisterVariable( &con_fontscale );
  	Cvar_RegisterVariable( &con_fontrender );
  	Cvar_RegisterVariable( &con_fontnum );
@@ -1901,7 +1899,7 @@ index 8afd70bd..5bad94c8 100644
  	Cvar_RegisterVariable( &con_color );
  	Cvar_RegisterVariable( &scr_drawversion );
  	Cvar_RegisterVariable( &con_oldfont );
-@@ -1808,7 +2011,42 @@ Con_IsButtonAt
+@@ -1808,7 +2009,42 @@ Con_IsButtonAt
  */
  qboolean Con_IsButtonAt( int x, int y )
  {
@@ -1945,7 +1943,7 @@ index 8afd70bd..5bad94c8 100644
  }
  
  /*
-@@ -1831,6 +2069,40 @@ void Con_MouseMove( int x, int y )
+@@ -1831,6 +2067,40 @@ void Con_MouseMove( int x, int y )
  		con.sel.dragging = false;
  }
  
@@ -1986,7 +1984,7 @@ index 8afd70bd..5bad94c8 100644
  /*
  ================
  Con_MouseClick
-@@ -1851,6 +2123,26 @@ static void Con_MouseClick( void )
+@@ -1851,6 +2121,26 @@ static void Con_MouseClick( void )
  		Field_Paste( &con.input );
  		Con_InputCompletion();
  		return;
@@ -2013,7 +2011,7 @@ index 8afd70bd..5bad94c8 100644
  	}
  
  	Con_ClearSelection();
-@@ -2316,6 +2608,301 @@ static void Con_LastVisibleLine( int *lastline )
+@@ -2316,6 +2606,295 @@ static void Con_LastVisibleLine( int *lastline )
  	con.backscroll = lines_seen - 1;
  }
  
@@ -2106,32 +2104,26 @@ index 8afd70bd..5bad94c8 100644
 +================
 +Con_DrawResizeBar
 +
-+the bar at the bottom of the window with three grip lines and an arrow on each side
++the bar at the top left of the window, with an up and a down arrow
 +================
 +*/
 +static void Con_DrawResizeBar( void )
 +{
 +	const wrect_t *rc = &con.buttons[CON_BUTTON_RESIZE];
 +	const int t = con.win.px;
-+	const int cx = ( rc->left + rc->right ) / 2;
-+	const int cy = ( rc->top + rc->bottom ) / 2;
-+	const int half = Q_max( ( rc->right - rc->left ) / 8, t * 8 );
-+	const int arrow = rc->bottom - rc->top;
++	const int h = rc->bottom - rc->top;
 +	wrect_t box;
 +
 +	Con_BevelARGB( rc, con.resizing ? CON_CS_THUMB : CON_CS_BG, !con.resizing );
 +
-+	for( int i = -1; i <= 1; i++ )
-+		Con_FillARGB( cx - half, cy + i * t * 2 - t / 2, half * 2, t, con.resizing ? 0xFFFFFFFF : CON_CS_HI );
-+
-+	// up arrow on the left, down arrow on the right
++	// up arrow shrinks the window, down arrow makes it longer
 +	box = *rc;
-+	box.left = cx - half - arrow * 2;
-+	box.right = box.left + arrow;
++	box.left = rc->left + t * 2;
++	box.right = box.left + h;
 +	Con_DrawArrow( &box, true );
 +
-+	box.left = cx + half + arrow;
-+	box.right = box.left + arrow;
++	box.right = rc->right - t * 2;
++	box.left = box.right - h;
 +	Con_DrawArrow( &box, false );
 +}
 +
@@ -2226,7 +2218,7 @@ index 8afd70bd..5bad94c8 100644
 +		Con_FillARGB( inner.left, inner.top, inner.right - inner.left, w->px, CON_CS_BG );
 +	}
 +
-+	CL_DrawString( w->title.left + w->pad, w->title.top + ( w->title.bottom - w->title.top - charH ) / 2, "Console", white, con.curFont, 0 );
++	CL_DrawString( con.buttons[CON_BUTTON_RESIZE].right + w->pad, w->title.top + ( w->title.bottom - w->title.top - charH ) / 2, "Console", white, con.curFont, 0 );
 +
 +	Con_BevelARGB( &con.buttons[CON_BUTTON_CLOSE], CON_CS_BG, true );
 +	Con_DrawCross( &con.buttons[CON_BUTTON_CLOSE] );
@@ -2315,7 +2307,7 @@ index 8afd70bd..5bad94c8 100644
  /*
  ================
  Con_DrawConsole
-@@ -2334,6 +2921,22 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2334,6 +2913,22 @@ static void Con_DrawSolidConsole( int lines )
  
  	if( lines <= 0 ) return;
  
@@ -2338,7 +2330,7 @@ index 8afd70bd..5bad94c8 100644
  	// draw the background
  	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
  	ref.dllFuncs.Color4ub( 255, 255, 255, 255 ); // to prevent grab color from screenfade
-@@ -2344,6 +2947,12 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2344,6 +2939,12 @@ static void Con_DrawSolidConsole( int lines )
  	if( !con.curFont || !host.allow_console )
  		return; // nothing to draw
  
@@ -2351,7 +2343,7 @@ index 8afd70bd..5bad94c8 100644
  	wrect_t safe;
  	Con_GetSafeArea( lines, &safe );
  
-@@ -2433,7 +3042,8 @@ void Con_DrawConsole( void )
+@@ -2433,7 +3034,8 @@ void Con_DrawConsole( void )
  	{
  		if( !cl_allow_levelshots.value && !cls.timedemo )
  		{
@@ -2361,7 +2353,7 @@ index 8afd70bd..5bad94c8 100644
  				con.vislines = con.showlines = 0;
  			else con.vislines = con.showlines = refState.height;
  		}
-@@ -2566,6 +3176,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
+@@ -2566,6 +3168,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
  			return false;
  
  		wrect_t safe;
@@ -2380,7 +2372,7 @@ index 8afd70bd..5bad94c8 100644
  		Con_GetSafeArea( lines, &safe );
  
  		*x = safe.left + con.curFont->charWidths[' '];
-@@ -2626,7 +3248,7 @@ void Con_RunConsole( void )
+@@ -2626,7 +3240,7 @@ void Con_RunConsole( void )
  			con.vislines = con.showlines;
  	}
  
@@ -2389,7 +2381,7 @@ index 8afd70bd..5bad94c8 100644
  	{
  		if( con_fontscale.value < 1.0f )
  			Cvar_DirectSet( &con_fontscale, "1" );
-@@ -2653,6 +3275,7 @@ void Con_RunConsole( void )
+@@ -2653,6 +3267,7 @@ void Con_RunConsole( void )
  		ClearBits( con_fontscale.flags, FCVAR_CHANGED );
  		ClearBits( cl_charset.flags,    FCVAR_CHANGED );
  		ClearBits( con_oldfont.flags,   FCVAR_CHANGED );
