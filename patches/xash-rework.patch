@@ -14,6 +14,564 @@ index 143b9bac..0e508b3d 100644
  		<receiver
  			android:name=".model.InstallStatusReceiver"
  			android:exported="false">
+diff --git a/android/app/src/main/assets/fonts.wad b/android/app/src/main/assets/fonts.wad
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e0d67c04852ad2f2db8e27eade2d2decaccd29f
+GIT binary patch
+literal 202338
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/java/su/xash/engine/XashActivity.java b/android/app/src/main/java/su/xash/engine/XashActivity.java
+index c9db1efb..72045f80 100644
+--- a/android/app/src/main/java/su/xash/engine/XashActivity.java
++++ b/android/app/src/main/java/su/xash/engine/XashActivity.java
+@@ -28,6 +28,10 @@ import su.xash.engine.util.Prefs;
+ import su.xash.engine.util.SoftKeyboardPan;
+ 
+ import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.List;
+@@ -382,6 +386,38 @@ public class XashActivity extends SDLActivity {
+ 	}
+ 
+ 	// TODO: REMOVE LATER, temporary launchers support?
++	// fonts.wad comes inside the APK, the engine reads it from a real file
++	private String installBundledFontsWad() {
++		File out = new File(getFilesDir(), "extras/fonts.wad");
++		File tmp = new File(getFilesDir(), "extras/fonts.wad.tmp");
++
++		try (InputStream in = getAssets().open("fonts.wad")) {
++			if (out.isFile() && out.length() == in.available())
++				return out.getAbsolutePath();
++
++			File dir = out.getParentFile();
++			if (dir != null) dir.mkdirs();
++
++			try (OutputStream os = new FileOutputStream(tmp)) {
++				byte[] buf = new byte[32768];
++				int n;
++				while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
++			}
++
++			if (!tmp.renameTo(out)) {
++				// renameTo doesn't replace an existing file on some devices
++				out.delete();
++				if (!tmp.renameTo(out)) return null;
++			}
++
++			return out.getAbsolutePath();
++		} catch (IOException e) {
++			Log.e(TAG, "can't install the bundled fonts.wad", e);
++			tmp.delete();
++			return null;
++		}
++	}
++
+ 	@Override
+ 	protected String[] getArguments() {
+ 		File crashDir = new File(getFilesDir(), "crashes");
+@@ -408,6 +444,9 @@ public class XashActivity extends SDLActivity {
+ 		String pakfile = getIntent().getStringExtra("pakfile");
+ 		if (pakfile != null) nativeSetenv("XASH3D_EXTRAS_PAK2", pakfile);
+ 
++		String fontsWad = installBundledFontsWad();
++		if (fontsWad != null) nativeSetenv("XASH3D_EXTRAS_WAD", fontsWad);
++
+ 		// Not started from the library, use the location from settings
+ 		String basedir = getIntent().getStringExtra("basedir");
+ 		if (basedir == null) {
 diff --git a/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt b/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt
 new file mode 100644
 index 00000000..bfaa97d2
@@ -66,10 +624,18 @@ index 00000000..bfaa97d2
 +	}
 +}
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
-index cda1fd94..ace762c1 100644
+index cda1fd94..76ff65df 100644
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
-@@ -83,6 +83,8 @@ CVAR_DEFINE_AUTO( cl_trace_stufftext, "0", 0, "enable stufftext (server-to-clien
+@@ -64,6 +64,7 @@ CVAR_DEFINE_AUTO( cl_clockreset, "0.1", 0, "frametime delta maximum value before
+ static CVAR_DEFINE_AUTO( cl_fixtimerate, "7.5", 0, "time in msec to client clock adjusting" );
+ CVAR_DEFINE_AUTO( hud_fontscale, "1.0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud font texture" );
+ CVAR_DEFINE_AUTO( hud_fontrender, "0", FCVAR_ARCHIVE, "hud font render mode (0: additive, 1: holes, 2: trans)" );
++CVAR_DEFINE_AUTO( hud_legacyfont, "0", 0, "set by the client while it draws menus and messages, they use the original HUD font instead of the net graph one" );
+ CVAR_DEFINE_AUTO( hud_scale, "0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud at current resolution" );
+ CVAR_DEFINE_AUTO( hud_scale_minimal_width, "640", FCVAR_ARCHIVE|FCVAR_LATCH, "if hud_scale results in a HUD virtual screen smaller than this value, it won't be applied" );
+ CVAR_DEFINE_AUTO( cl_solid_players, "1", 0, "Make all players not solid (can't traceline them)" );
+@@ -83,6 +84,8 @@ CVAR_DEFINE_AUTO( cl_trace_stufftext, "0", 0, "enable stufftext (server-to-clien
  CVAR_DEFINE_AUTO( cl_trace_messages, "0", FCVAR_CHEAT, "enable message names tracing (good for developers)" );
  CVAR_DEFINE_AUTO( cl_trace_events, "0", FCVAR_CHEAT, "enable events tracing (good for developers)" );
  static CVAR_DEFINE_AUTO( cl_nat, "0", 0, "show servers running under NAT" );
@@ -78,7 +644,7 @@ index cda1fd94..ace762c1 100644
  CVAR_DEFINE_AUTO( hud_utf8, "0", FCVAR_ARCHIVE, "Use utf-8 encoding for hud text" );
  CVAR_DEFINE_AUTO( ui_renderworld, "0", FCVAR_ARCHIVE, "render world when UI is visible" );
  static CVAR_DEFINE_AUTO( cl_maxframetime, "0", 0, "set deadline timer for client rendering to catch freezes" );
-@@ -1190,6 +1192,92 @@ void CL_Drop( void )
+@@ -1190,6 +1193,92 @@ void CL_Drop( void )
  	CL_Disconnect();
  }
  
@@ -171,7 +737,7 @@ index cda1fd94..ace762c1 100644
  static void CL_GetCDKey( char *protinfo, size_t protinfosize )
  {
  	byte hash[16] = { 0 };
-@@ -1392,7 +1480,7 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
+@@ -1392,7 +1481,7 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
  
  	cls.max_fragment_size = CL_GetTestFragmentSize();
  	Con_Printf( "Connecting to %s... (retry #%i, test #%i)\n",
@@ -180,7 +746,7 @@ index cda1fd94..ace762c1 100644
  
  	Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_BANDWIDTHTEST " %i %i %i\n",
  	    PROTOCOL_VERSION, cls.max_fragment_size, cls.bandwidth_test.challenge );
-@@ -1408,7 +1496,9 @@ static void CL_SendGetChallenge( netadr_t to )
+@@ -1408,7 +1497,9 @@ static void CL_SendGetChallenge( netadr_t to )
  
  static void CL_MasterPoolFrame( void );
  static qboolean CL_MasterCacheReplay( void );
@@ -191,7 +757,7 @@ index cda1fd94..ace762c1 100644
  static void CL_QueryQueueReset( void );
  
  /*
-@@ -1464,7 +1554,7 @@ static void CL_CheckForResend( void )
+@@ -1464,7 +1555,7 @@ static void CL_CheckForResend( void )
  
  	if( res == NET_EAI_NONAME )
  	{
@@ -200,7 +766,7 @@ index cda1fd94..ace762c1 100644
  		return;
  	}
  
-@@ -1481,7 +1571,7 @@ static void CL_CheckForResend( void )
+@@ -1481,7 +1572,7 @@ static void CL_CheckForResend( void )
  		if( cls.bandwidth_test.retry >= CL_TEST_RETRIES )
  		{
  			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
@@ -209,7 +775,7 @@ index cda1fd94..ace762c1 100644
  			return;
  		}
  
-@@ -1493,7 +1583,7 @@ static void CL_CheckForResend( void )
+@@ -1493,7 +1584,7 @@ static void CL_CheckForResend( void )
  		if( cls.connect_retry >= CL_CONNECTION_RETRIES )
  		{
  			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
@@ -218,7 +784,7 @@ index cda1fd94..ace762c1 100644
  			return;
  		}
  
-@@ -1516,7 +1606,7 @@ static void CL_CheckForResend( void )
+@@ -1516,7 +1607,7 @@ static void CL_CheckForResend( void )
  	}
  	else if( !cls.broker_wait )
  	{
@@ -227,7 +793,7 @@ index cda1fd94..ace762c1 100644
  		CL_SendGetChallenge( adr );
  	}
  }
-@@ -1568,9 +1658,8 @@ static void CL_Connect_f( void )
+@@ -1568,9 +1659,8 @@ static void CL_Connect_f( void )
  	Con_Printf( "server %s\n", server );
  	CL_Disconnect();
  
@@ -239,7 +805,7 @@ index cda1fd94..ace762c1 100644
  
  	cls.state = ca_connecting;
  	cls.net_protocol = proto;
-@@ -1843,6 +1932,9 @@ void CL_Disconnect( void )
+@@ -1843,6 +1933,9 @@ void CL_Disconnect( void )
  	cls.signon = 0;
  	cls.net_protocol = PROTO_CURRENT;
  
@@ -249,7 +815,7 @@ index cda1fd94..ace762c1 100644
  	// back to menu in non-developer mode
  	if( host_developer.value || cls.key_dest == key_menu )
  		return;
-@@ -1922,18 +2014,36 @@ static void CL_InternetServers_f( void )
+@@ -1922,18 +2015,36 @@ static void CL_InternetServers_f( void )
  	Q_strncpy( cls.internetservers_customfilter, Cmd_Argv( 1 ), sizeof( cls.internetservers_customfilter ));
  
  	CL_QueryQueueReset();
@@ -294,7 +860,7 @@ index cda1fd94..ace762c1 100644
  	}
  
  	// the key is dead extension, keep for compatibility until we use UDP based master server protocol
-@@ -2029,11 +2139,10 @@ static void CL_Retry_f( void )
+@@ -2029,11 +2140,10 @@ static void CL_Retry_f( void )
  
  	NET_Config( true, !cl_nat.value ); // allow remote
  
@@ -308,7 +874,7 @@ index cda1fd94..ace762c1 100644
  
  	cls.state = ca_connecting;
  	cls.connect_time = MAX_HEARTBEAT; // CL_CheckForResend() will fire immediately
-@@ -2530,6 +2639,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
+@@ -2530,6 +2640,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
  
  	// tell mainui about server
  	UI_AddServerToList( from, s );
@@ -316,7 +882,7 @@ index cda1fd94..ace762c1 100644
  	CL_ServerQueryComplete( from );
  
  	// now process NetAPI requst
-@@ -3025,18 +3135,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
+@@ -3025,18 +3136,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
  	if( msg != NULL && !Q_strcmp( c, S2C_ERRORMSG ))
  	{
  		const char *s = MSG_ReadString( msg );
@@ -339,7 +905,7 @@ index cda1fd94..ace762c1 100644
  	}
  
  	// in case we're in console or it's classic mainui which doesn't support messageboxes
-@@ -3057,11 +3167,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
+@@ -3057,11 +3168,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
  	if( !CL_IsFromConnectingServer( from ))
  		return;
  
@@ -354,7 +920,7 @@ index cda1fd94..ace762c1 100644
  }
  
  /*
-@@ -3124,37 +3235,75 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
+@@ -3124,37 +3236,75 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
  =================
  Server cache
  
@@ -445,7 +1011,7 @@ index cda1fd94..ace762c1 100644
  
  		list[n++] = list[i];
  	}
-@@ -3162,88 +3311,204 @@ static int CL_MasterDedupe( netadr_t *list, int count )
+@@ -3162,88 +3312,204 @@ static int CL_MasterDedupe( netadr_t *list, int count )
  	return n;
  }
  
@@ -690,7 +1256,7 @@ index cda1fd94..ace762c1 100644
  }
  
  /*
-@@ -3255,45 +3520,120 @@ Query the remembered servers again. Returns false if there are none.
+@@ -3255,45 +3521,120 @@ Query the remembered servers again. Returns false if there are none.
  */
  static qboolean CL_MasterCacheReplay( void )
  {
@@ -829,7 +1395,7 @@ index cda1fd94..ace762c1 100644
  }
  
  /*
-@@ -3310,15 +3650,20 @@ static void CL_MasterPoolFrame( void )
+@@ -3310,15 +3651,20 @@ static void CL_MasterPoolFrame( void )
  
  	CL_ServerQueryRetry();
  
@@ -856,7 +1422,7 @@ index cda1fd94..ace762c1 100644
  
  	if( !cl_master_pool.started )
  	{
-@@ -3333,6 +3678,8 @@ static void CL_MasterPoolFrame( void )
+@@ -3333,6 +3679,8 @@ static void CL_MasterPoolFrame( void )
  	budget = (int)( CL_QUERY_RATE * host.frametime ) + 1;
  	budget = Q_min( Q_max( budget, 10 ), 80 );
  
@@ -865,7 +1431,7 @@ index cda1fd94..ace762c1 100644
  	while( budget-- > 0 && cl_master_pool.pos < cl_master_pool.count )
  		NET_QueryServerByAddress( cl_master_pool.list[cl_master_pool.pos++], PROTO_GOLDSRC );
  }
-@@ -3719,7 +4066,7 @@ static void CL_ReadPackets( void )
+@@ -3719,7 +4067,7 @@ static void CL_ReadPackets( void )
  		if( host.realtime - cls.netchan.last_received > cl_timeout.value )
  		{
  			Con_Printf( "\nServer connection timed out.\n" );
@@ -874,7 +1440,7 @@ index cda1fd94..ace762c1 100644
  			return;
  		}
  	}
-@@ -4350,6 +4697,7 @@ static void CL_InitLocal( void )
+@@ -4350,6 +4698,7 @@ static void CL_InitLocal( void )
  	Cvar_RegisterVariable( &cl_dlmax );
  	Cvar_RegisterVariable( &cl_upmax );
  	Cvar_RegisterVariable( &cl_nat );
@@ -882,14 +1448,23 @@ index cda1fd94..ace762c1 100644
  	Cvar_RegisterVariable( &rate );
  	Cvar_RegisterVariable( &topcolor );
  	Cvar_RegisterVariable( &bottomcolor );
+@@ -4374,6 +4723,7 @@ static void CL_InitLocal( void )
+ 	Cvar_RegisterVariable( &cl_fixtimerate );
+ 	Cvar_RegisterVariable( &hud_fontscale );
+ 	Cvar_RegisterVariable( &hud_fontrender );
++	Cvar_RegisterVariable( &hud_legacyfont );
+ 	Cvar_RegisterVariable( &hud_scale );
+ 	Cvar_RegisterVariable( &hud_scale_minimal_width );
+ 	Cvar_RegisterVariable( &cl_showevents );
 diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
-index 74220429..60bb40a0 100644
+index 74220429..3c64da41 100644
 --- a/engine/client/cl_scrn.c
 +++ b/engine/client/cl_scrn.c
-@@ -711,6 +711,31 @@ SCR_LoadCreditsFont
+@@ -711,9 +711,56 @@ SCR_LoadCreditsFont
  INTERNAL RESOURCE
  ================
  */
+-void SCR_LoadCreditsFont( void )
 +static qboolean scr_creditsfont_shared; // the texture belongs to the console font
 +
 +void SCR_FreeCreditsFont( void )
@@ -899,6 +1474,7 @@ index 74220429..60bb40a0 100644
 +		memset( &cls.creditsFont, 0, sizeof( cls.creditsFont ));
 +	else CL_FreeFont( &cls.creditsFont );
 +
++	CL_FreeFont( &cls.menuFont );
 +	scr_creditsfont_shared = false;
 +}
 +
@@ -915,39 +1491,86 @@ index 74220429..60bb40a0 100644
 +	SCR_LoadCreditsFont();
 +}
 +
- void SCR_LoadCreditsFont( void )
++/*
++================
++CL_HudFont
++
++font for the text the client draws with pfnDrawCharacter and pfnDrawString
++================
++*/
++cl_font_t *CL_HudFont( void )
++{
++	if( hud_legacyfont.value && cls.menuFont.valid )
++		return &cls.menuFont;
++
++	return &cls.creditsFont;
++}
++
++/*
++================
++SCR_LoadLegacyHudFont
++
++the original HUD font (creditsfont), loads it into any font structure
++================
++*/
++static qboolean SCR_LoadLegacyHudFont( cl_font_t *font )
  {
- 	cl_font_t *const font = &cls.creditsFont;
-@@ -718,8 +743,15 @@ void SCR_LoadCreditsFont( void )
+-	cl_font_t *const font = &cls.creditsFont;
+ 	qboolean success = false;
  	float scale = hud_fontscale.value;
  	dword crc = 0;
+@@ -738,6 +785,28 @@ void SCR_LoadCreditsFont( void )
+ 	if( !success )
+ 		success = Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &hud_fontrender, TF_FONT|TF_NEAREST|TF_KEEP_SOURCE );
  
++	return success;
++}
++
++void SCR_LoadCreditsFont( void )
++{
++	cl_font_t *const font = &cls.creditsFont;
++	qboolean success = false;
++
 +	// same font as the net graph: font 0 of fonts.wad
 +	if( Con_CopyNetGraphFont( font ))
 +	{
 +		scr_creditsfont_shared = true;
 +		success = true;
++
++		// menus and HUD messages keep the original font, the client asks for it with hud_legacyfont
++		if( !SCR_LoadLegacyHudFont( &cls.menuFont ))
++			memset( &cls.menuFont, 0, sizeof( cls.menuFont ));
 +	}
 +
- 	// replace default gfx.wad textures by current charset's font
--	if( !CRC32_File( &crc, "gfx.wad" ) || crc == 0x49eb9f16 )
-+	if( !success && ( !CRC32_File( &crc, "gfx.wad" ) || crc == 0x49eb9f16 ))
++	if( !success )
++		success = SCR_LoadLegacyHudFont( font );
++
+ 	// copy font size for client.dll
+ 	if( success )
  	{
- 		string charsetFnt;
- 
 diff --git a/engine/client/client.h b/engine/client/client.h
-index dab15169..8f45c102 100644
+index dab15169..dd1a8bed 100644
 --- a/engine/client/client.h
 +++ b/engine/client/client.h
-@@ -738,6 +738,7 @@ extern convar_t	cl_levelshot_name;
+@@ -623,6 +623,7 @@ typedef struct
+ 	int		tileImage;		// for draw any areas not covered by the refresh
+ 	int		loadingBar;		// 'loading' progress bar
+ 	cl_font_t		creditsFont;		// shared creditsfont
++	cl_font_t		menuFont;		// original creditsfont for menus and HUD messages, used when the net graph font replaces the HUD font
+ 
+ 	float		latency;			// rolling average of frame latencey (receivedtime - senttime) values.
+ 
+@@ -738,7 +739,9 @@ extern convar_t	cl_levelshot_name;
  extern convar_t	cl_draw_beams;
  extern convar_t	cl_clockreset;
  extern convar_t	hud_fontscale;
 +extern convar_t	con_netfont;
  extern convar_t hud_fontrender;
++extern convar_t hud_legacyfont;
  extern convar_t	hud_scale;
  extern convar_t hud_scale_minimal_width;
-@@ -813,6 +814,8 @@ void CL_Particle( const vec3_t org, int color, float life, int zpos, int zvel );
+ extern convar_t	r_showtextures;
+@@ -813,6 +816,8 @@ void CL_Particle( const vec3_t org, int color, float life, int zpos, int zvel );
  //
  void CL_Init( void );
  void CL_Disconnect_f( void );
@@ -956,17 +1579,18 @@ index dab15169..8f45c102 100644
  void CL_ProcessFile( qboolean successfully_received, const char *filename );
  void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to );
  float CL_GetInterpolationTime( void );
-@@ -1000,6 +1003,9 @@ void SCR_EndLoadingPlaque( void );
+@@ -1000,6 +1005,10 @@ void SCR_EndLoadingPlaque( void );
  int SCR_LoadPauseIcon( void );
  void SCR_RegisterTextures( void );
  void SCR_LoadCreditsFont( void );
 +void SCR_FreeCreditsFont( void );
 +void SCR_ReloadCreditsFont( void );
++cl_font_t *CL_HudFont( void );
 +qboolean Con_CopyNetGraphFont( cl_font_t *dst );
  void SCR_MakeScreenShot( void );
  void SCR_MakeLevelShot( void );
  void SCR_NetSpeeds( void );
-@@ -1157,6 +1163,7 @@ void Con_RunConsole( void );
+@@ -1157,6 +1166,7 @@ void Con_RunConsole( void );
  qboolean Con_GetInputRect( int *x, int *y, int *w, int *h );
  qboolean Con_IsButtonAt( int x, int y );
  void Con_MouseMove( int x, int y );
@@ -1774,7 +2398,7 @@ index 8afd70bd..5bad94c8 100644
  }
  
 diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
-index 522373f5..acd1800b 100644
+index 522373f5..a52bf467 100644
 --- a/engine/client/dll_int/cl_game.c
 +++ b/engine/client/dll_int/cl_game.c
 @@ -1652,7 +1652,7 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
@@ -1786,6 +2410,54 @@ index 522373f5..acd1800b 100644
  		SCR_LoadCreditsFont();
  
  		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
+@@ -1695,6 +1695,15 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
+ 	// copy screeninfo out
+ 	memcpy( pscrinfo, &clgame.scrInfo, clgame.scrInfo.iSize );
+ 
++	// the client is drawing a menu or a message, it measures text with the font it draws with
++	if( hud_legacyfont.value && cls.menuFont.valid )
++	{
++		pscrinfo->iCharHeight = cls.menuFont.charHeight;
++
++		for( int i = 0; i < ARRAYSIZE( cls.menuFont.charWidths ); i++ )
++			pscrinfo->charWidths[i] = cls.menuFont.charWidths[i];
++	}
++
+ 	return 1;
+ }
+ 
+@@ -1945,7 +1954,7 @@ static int GAME_EXPORT pfnDrawCharacter( int x, int y, int number, int r, int g,
+ 	if( hud_utf8.value )
+ 		flags |= FONT_DRAW_UTF8;
+ 
+-	return CL_DrawCharacter( x, y, number, color, &cls.creditsFont, flags );
++	return CL_DrawCharacter( x, y, number, color, CL_HudFont(), flags );
+ }
+ 
+ /*
+@@ -3011,7 +3020,7 @@ static int GAME_EXPORT pfnDrawString( int x, int y, const char *str, int r, int
+ 	if( hud_utf8.value )
+ 		SetBits( flags, FONT_DRAW_UTF8 );
+ 
+-	return CL_DrawString( x, y, str, color, &cls.creditsFont, flags );
++	return CL_DrawString( x, y, str, color, CL_HudFont(), flags );
+ }
+ 
+ /*
+@@ -3029,11 +3038,11 @@ static int GAME_EXPORT pfnDrawStringReverse( int x, int y, const char *str, int
+ 		SetBits( flags, FONT_DRAW_UTF8 );
+ 
+ 	int width;
+-	CL_DrawStringLen( &cls.creditsFont, str, &width, NULL, flags );
++	CL_DrawStringLen( CL_HudFont(), str, &width, NULL, flags );
+ 
+ 	x -= width;
+ 
+-	return CL_DrawString( x, y, str, color, &cls.creditsFont, flags );
++	return CL_DrawString( x, y, str, color, CL_HudFont(), flags );
+ }
+ 
+ /*
 diff --git a/engine/client/dll_int/cl_gameui.c b/engine/client/dll_int/cl_gameui.c
 index 5d9d8a77..96ac3157 100644
 --- a/engine/client/dll_int/cl_gameui.c
@@ -1800,6 +2472,25 @@ index 5d9d8a77..96ac3157 100644
  	if( !gameui.hInstance ) return;
  	gameui.dllFuncs.pfnMouseMove( x, y );
  }
+diff --git a/engine/client/dll_int/cl_mobile.c b/engine/client/dll_int/cl_mobile.c
+index 73d6c562..e606e50b 100644
+--- a/engine/client/dll_int/cl_mobile.c
++++ b/engine/client/dll_int/cl_mobile.c
+@@ -94,10 +94,12 @@ static int pfnDrawScaledCharacter( int x, int y, int number, int r, int g, int b
+ 	if( hud_utf8.value )
+ 		SetBits( flags, FONT_DRAW_UTF8 );
+ 
++	const cl_font_t *src = CL_HudFont();
++
+ 	if( fabs( g_font_scale - scale ) > 0.1f ||
+-		g_scaled_font.hFontTexture != cls.creditsFont.hFontTexture )
++		g_scaled_font.hFontTexture != src->hFontTexture )
+ 	{
+-		g_scaled_font = cls.creditsFont;
++		g_scaled_font = *src;
+ 		g_scaled_font.scale *= scale;
+ 		g_scaled_font.charHeight *= scale;
+ 		for( int i = 0; i < ARRAYSIZE( g_scaled_font.charWidths ); i++ )
 diff --git a/engine/client/gamma.c b/engine/client/gamma.c
 index 65d340ce..119c951c 100644
 --- a/engine/client/gamma.c
@@ -2436,6 +3127,23 @@ index 3bf32ac9..3dc42bcb 100644
  
  		// write host last so we can try to cut off too long hostnames
  		// TODO: value size limit for infostrings
+diff --git a/filesystem/searchpath.c b/filesystem/searchpath.c
+index 260dae5a..a48062ed 100644
+--- a/filesystem/searchpath.c
++++ b/filesystem/searchpath.c
+@@ -459,6 +459,12 @@ void FS_Rescan( uint32_t flags, const char *language )
+ 
+ 	((gameinfo_t *)GI)->added = true; // getting rid of const here, as this modifier only for the engine
+ 	FS_AddGameHierarchy( GI->gamefolder, FS_GAMEDIR_PATH | flags );
++
++	// fonts.wad bundled with the engine, mounted above the game folders
++	// so the fonts don't depend on a file that has to be copied by hand
++	str = getenv( "XASH3D_EXTRAS_WAD" );
++	if( !COM_StringEmptyOrNULL( str ))
++		FS_MountArchive_Fullpath( str, FS_NOWRITE_PATH | FS_CUSTOM_PATH );
+ }
+ 
+ /*
 diff --git a/ref/common/ref_light.c b/ref/common/ref_light.c
 index dd01c0fa..9d9c94ab 100644
 --- a/ref/common/ref_light.c
