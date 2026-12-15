@@ -1744,6 +1744,106 @@ index 522373f5..acd1800b 100644
  		SCR_LoadCreditsFont();
  
  		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
+diff --git a/engine/client/gamma.c b/engine/client/gamma.c
+index 65d340ce..c23d7f7d 100644
+--- a/engine/client/gamma.c
++++ b/engine/client/gamma.c
+@@ -27,11 +27,25 @@ static uint16_t lightgammatable[1024];
+ static uint16_t lineargammatable[1024];
+ static uint16_t screengammatable[1024];
+ static CVAR_DEFINE( v_direct, "direct", "0.9", 0, "direct studio lighting" );
+-static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", 0, "texgamma amount" );
+-static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", 0, "lightgamma amount" );
++static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", FCVAR_ARCHIVE, "texgamma amount, brightness of the textures (lower is brighter)" );
++static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", FCVAR_ARCHIVE, "lightgamma amount, brightness of the lightmaps (lower is brighter)" );
+ static CVAR_DEFINE( v_brightness, "brightness", "0.0", FCVAR_ARCHIVE, "brightness factor" );
+ static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount" );
+ 
++// player models get their own lighting rules, see R_EntityDynamicLight
++static CVAR_DEFINE( v_playerlight_min, "r_playerlight_min", "80", FCVAR_ARCHIVE, "minimum amount of light on player models (0-255), so they don't vanish in dark places" );
++static CVAR_DEFINE( v_playerlight_contrast, "r_playerlight_contrast", "1.4", FCVAR_ARCHIVE, "shading contrast of player models, makes their shape easier to read (1 is the original look)" );
++static CVAR_DEFINE( v_playerlight_tint, "r_playerlight_tint", "0.5", FCVAR_ARCHIVE, "how much of the colored light of the map shows on player models (0 none, 1 all)" );
++
++// limits of the gamma cvars, the original ones were 3.0
++#define GAMMA_MIN       1.8f
++#define GAMMA_MAX       6.0f
++#define TEXGAMMA_MIN    1.0f
++#define TEXGAMMA_MAX    6.0f
++#define LIGHTGAMMA_MIN  1.0f
++#define LIGHTGAMMA_MAX  6.0f
++#define BRIGHTNESS_MAX  8.0f
++
+ static void BuildGammaTable( const float gamma, const float brightness, const float texgamma, const float lightgamma )
+ {
+ 	float g1, g2, g3;
+@@ -79,42 +93,30 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
+ 	}
+ }
+ 
++static void V_ClampGammaCvar( convar_t *cv, float min, float max )
++{
++	if( cv->value < min )
++		Cvar_DirectSetValue( cv, min );
++	else if( cv->value > max )
++		Cvar_DirectSetValue( cv, max );
++}
++
+ static void V_ValidateGammaCvars( void )
+ {
+-	if( v_gamma.value < 1.8f )
+-		Cvar_DirectSet( &v_gamma, "1.8" );
+-	else if( v_gamma.value > 3.0f )
+-		Cvar_DirectSet( &v_gamma, "3" );
+-
+-	if( v_texgamma.value < 1.8f )
+-		Cvar_DirectSet( &v_texgamma, "1.8" );
+-	else if( v_texgamma.value > 3.0f )
+-		Cvar_DirectSet( &v_texgamma, "3" );
+-
+-	if( v_lightgamma.value < 1.8f )
+-		Cvar_DirectSet( &v_lightgamma, "1.8" );
+-	else if( v_lightgamma.value > 3.0f )
+-		Cvar_DirectSet( &v_lightgamma, "3" );
+-
+-	if( v_brightness.value < 0.0f )
+-		Cvar_DirectSet( &v_brightness, "0" );
+-	else if( v_brightness.value > 3.0f )
+-		Cvar_DirectSet( &v_brightness, "3" );
++	V_ClampGammaCvar( &v_gamma, GAMMA_MIN, GAMMA_MAX );
++	V_ClampGammaCvar( &v_texgamma, TEXGAMMA_MIN, TEXGAMMA_MAX );
++	V_ClampGammaCvar( &v_lightgamma, LIGHTGAMMA_MIN, LIGHTGAMMA_MAX );
++	V_ClampGammaCvar( &v_brightness, 0.0f, BRIGHTNESS_MAX );
+ }
+ 
+ void V_CheckGamma( void )
+ {
+ 	static qboolean dirty = false;
+ 
+-	// because these cvars were defined as archive
+-	// but wasn't doing anything useful
+-	// reset them into default values
+-	// this might be removed after a while
+-	if( v_direct.value == 1.0f || v_lightgamma.value == 1.0f )
+-	{
++	// "direct" was defined as archive but wasn't doing anything useful,
++	// reset it into the default value. lightgamma is a real setting again
++	if( v_direct.value == 1.0f )
+ 		Cvar_DirectSet( &v_direct, "0.9" );
+-		Cvar_DirectSet( &v_lightgamma, "2.5" );
+-	}
+ 
+ 	if( cls.scrshot_action == scrshot_envshot || cls.scrshot_action == scrshot_skyshot )
+ 	{
+@@ -166,6 +168,9 @@ void V_Init( void )
+ 	Cvar_RegisterVariable( &v_brightness );
+ 	Cvar_RegisterVariable( &v_gamma );
+ 	Cvar_RegisterVariable( &v_direct );
++	Cvar_RegisterVariable( &v_playerlight_min );
++	Cvar_RegisterVariable( &v_playerlight_contrast );
++	Cvar_RegisterVariable( &v_playerlight_tint );
+ 
+ 	// force gamma init
+ 	SetBits( v_gamma.flags, FCVAR_CHANGED );
 diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
 index 74d1a445..896da078 100644
 --- a/engine/client/parse/cl_parse.c
@@ -2195,6 +2295,20 @@ index 88141ad8..66daf558 100644
 +}
 +
  #endif // PLATFORM_H
+diff --git a/engine/ref_api.h b/engine/ref_api.h
+index da6e558b..89825bd5 100644
+--- a/engine/ref_api.h
++++ b/engine/ref_api.h
+@@ -689,6 +689,9 @@ typedef int (*REFAPI)( int version, ref_interface_t *pFunctionTable, ref_api_t*
+ 	ENGINE_SHARED_CVAR_NAME( f, vid_brightness, brightness ) \
+ 	ENGINE_SHARED_CVAR_NAME( f, v_lightgamma, lightgamma ) \
+ 	ENGINE_SHARED_CVAR_NAME( f, v_direct, direct ) \
++	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_min, r_playerlight_min ) \
++	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_contrast, r_playerlight_contrast ) \
++	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_tint, r_playerlight_tint ) \
+ 	ENGINE_SHARED_CVAR( f, r_showtextures ) \
+ 	ENGINE_SHARED_CVAR( f, r_showtextures_zoom ) \
+ 	ENGINE_SHARED_CVAR( f, r_speeds ) \
 diff --git a/engine/server/sv_client.c b/engine/server/sv_client.c
 index 3bf32ac9..3dc42bcb 100644
 --- a/engine/server/sv_client.c
@@ -2207,3 +2321,108 @@ index 3bf32ac9..3dc42bcb 100644
  
  		// write host last so we can try to cut off too long hostnames
  		// TODO: value size limit for infostrings
+diff --git a/ref/common/ref_light.c b/ref/common/ref_light.c
+index dd01c0fa..9d9c94ab 100644
+--- a/ref/common/ref_light.c
++++ b/ref/common/ref_light.c
+@@ -14,6 +14,7 @@ GNU General Public License for more details.
+ */
+ 
+ #include "ref_common.h"
++#include "crtlib.h"
+ #include "xash3d_mathlib.h"
+ #include "enginefeatures.h"
+ #include "pm_local.h"
+@@ -489,6 +490,82 @@ void R_GatherPlayerLight( cl_entity_t *view )
+ 	gEngfuncs.SetLocalLightLevel(( c.r + c.g + c.b ) / 3 );
+ }
+ 
++/*
++===============
++R_IsPlayerModel
++
++players and the weapons they hold
++===============
++*/
++static qboolean R_IsPlayerModel( const cl_entity_t *ent )
++{
++	if( ent->player )
++		return true;
++
++	if( ent->model && ent->model->type == mod_studio && Q_stristr( ent->model->name, "models/player/" ))
++		return true;
++
++	return false;
++}
++
++/*
++===============
++R_AdjustPlayerLight
++
++Players in dark or colored places melt into the map, because they are lit with
++the light of the floor below them. Keep a minimum of light on them, give the
++shading more contrast and let only a part of the colored light through
++===============
++*/
++static void R_AdjustPlayerLight( alight_t *plight )
++{
++	const float minlight = bound( 0.0f, v_playerlight_min->value, 255.0f );
++	const float contrast = bound( 1.0f, v_playerlight_contrast->value, 4.0f );
++	const float tint = bound( 0.0f, v_playerlight_tint->value, 1.0f );
++	float ambient = plight->ambientlight;
++	float shade = plight->shadelight;
++	float total = ambient + shade;
++
++	// more contrast: move light from the ambient to the directional part, keeping the total
++	if( contrast > 1.0f && ambient > 0.0f && shade > 0.0f && total > 0.0f )
++	{
++		float ratio = ( shade / ambient ) * contrast;
++
++		shade = total * ratio / ( 1.0f + ratio );
++		ambient = total - shade;
++	}
++
++	// not darker than the minimum, keep the proportions
++	if( total < minlight )
++	{
++		if( total > 1.0f )
++		{
++			float k = minlight / total;
++			ambient *= k;
++			shade *= k;
++		}
++		else
++		{
++			ambient = minlight * 0.6f;
++			shade = minlight * 0.4f;
++		}
++	}
++
++	// the same limits as in the entity light
++	if( ambient > 128.0f )
++		ambient = 128.0f;
++
++	if( ambient + shade > 255.0f )
++		shade = 255.0f - ambient;
++
++	plight->ambientlight = ambient;
++	plight->shadelight = shade;
++
++	// color: from white (neutral) up to the color of the light
++	for( int i = 0; i < 3; i++ )
++		plight->color[i] = 1.0f + ( plight->color[i] - 1.0f ) * tint;
++}
++
+ /*
+ ===============
+ R_EntityDynamicLight
+@@ -682,6 +759,9 @@ void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_wor
+ 		plight->shadelight = 255 - plight->ambientlight;
+ 
+ 	VectorNormalize2( lightDir, plight->plightvec );
++
++	if( R_IsPlayerModel( ent ))
++		R_AdjustPlayerLight( plight );
+ }
+ 
+ /*

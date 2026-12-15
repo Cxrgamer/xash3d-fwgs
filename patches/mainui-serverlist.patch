@@ -7976,10 +7976,10 @@ index a4dd599..d624a8d 100644
  }
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..442cf57
+index 0000000..5bf33f2
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1573 @@
+@@ -0,0 +1,1592 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -8688,6 +8688,7 @@ index 0000000..442cf57
 +		PAGE_MOUSE,
 +		PAGE_AUDIO,
 +		PAGE_VIDEO,
++		PAGE_LIGHT,
 +		PAGE_VOICE,
 +		PAGE_TOUCH,
 +		PAGE_MISC,
@@ -9258,8 +9259,8 @@ index 0000000..442cf57
 +{
 +	static const struct { const char *name; int w; } tabs[PAGE_COUNT] =
 +	{
-+		{ "Multijugador", 150 }, { "Teclado", 100 }, { "Ratón", 90 }, { "Audio", 90 },
-+		{ "Vídeo", 90 }, { "Voces", 90 }, { "Táctil", 90 }, { "Misc", 80 }
++		{ "Multijugador", 140 }, { "Teclado", 90 }, { "Ratón", 80 }, { "Audio", 80 },
++		{ "Vídeo", 80 }, { "Luz", 70 }, { "Voces", 80 }, { "Táctil", 80 }, { "Misc", 70 }
 +	};
 +
 +	m_pane = NULL;
@@ -9459,26 +9460,44 @@ index 0000000..442cf57
 +
 +		const int IY = Y0 + 114;
 +
-+		Group( P, "Imagen", L0, IY, W0, 262 );
-+		Slider( P, "Gamma", "gamma", 1.8f, 3.0f, 0.05f, CSSlider::FMT_2, L0 + 20, IY + 36, W0 - 40, 250 );
-+		Slider( P, "Brillo", "brightness", 0.0f, 3.0f, 0.1f, CSSlider::FMT_1, L0 + 20, IY + 80, W0 - 40, 250 );
++		Group( P, "Imagen", L0, IY, W0, 174 );
++		Label( P, "Gamma, brillo y luz: pestaña Luz.", L0 + 20, IY + 32, W0 - 40 )->col = CS_DIM;
 +
-+		CSCheck *hud = Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, IY + 134, HALF - 40 );
++		CSCheck *hud = Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, IY + 62, HALF - 40 );
 +		hud->onCvarGet = HudScaleGet;
 +		hud->onCvarWrite = HudScaleWrite;
 +		hud->UpdateCvar( true );
 +
-+		m_glOnly.AddToTail( Check( P, "Texturas de detalle", "r_detailtextures", L0 + 20, IY + 176, HALF - 40 ));
-+		m_vbo = Check( P, "Usar VBO", "gl_vbo", L0 + 20, IY + 218, HALF - 40 );
++		m_glOnly.AddToTail( Check( P, "Texturas de detalle", "r_detailtextures", L0 + 20, IY + 104, HALF - 40 ));
++		m_vbo = Check( P, "Usar VBO", "gl_vbo", L0 + 20, IY + 146, HALF - 40 );
 +		m_glOnly.AddToTail( m_vbo );
 +
-+		m_glOnly.AddToTail( Check( P, "Ondas en el agua", "r_ripple", R0 + 20, IY + 134, HALF - 40 ));
-+		m_glOnly.AddToTail( Check( P, "Overbrights", "gl_overbright", R0 + 20, IY + 176, HALF - 40 ));
++		m_glOnly.AddToTail( Check( P, "Ondas en el agua", "r_ripple", R0 + 20, IY + 62, HALF - 40 ));
++		m_glOnly.AddToTail( Check( P, "Overbrights", "gl_overbright", R0 + 20, IY + 104, HALF - 40 ));
 +
-+		m_filtering = Check( P, "Filtrado de texturas", "gl_texture_nearest", R0 + 20, IY + 218, HALF - 40 );
++		m_filtering = Check( P, "Filtrado de texturas", "gl_texture_nearest", R0 + 20, IY + 146, HALF - 40 );
 +		m_filtering->onCvarGet = TexFilterGet;
 +		m_filtering->onCvarWrite = TexFilterWrite;
 +		m_filtering->UpdateCvar( true );
++	}
++
++	// =====================================================================
++	// Luz: gamma, brillo y la luz de los jugadores
++	// =====================================================================
++	{
++		const int P = PAGE_LIGHT;
++
++		Group( P, "Imagen", L0, Y0, W0, 232 );
++		Slider( P, "Gamma", "gamma", 1.8f, 6.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 36, W0 - 40, 250 );
++		Slider( P, "Brillo", "brightness", 0.0f, 8.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 84, W0 - 40, 250 );
++		Slider( P, "Texgamma (texturas)", "texgamma", 1.0f, 6.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 132, W0 - 40, 250 );
++		Slider( P, "Lightgamma (luz del mapa)", "lightgamma", 1.0f, 6.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 180, W0 - 40, 250 );
++
++		Group( P, "Jugadores (CT / TT)", L0, Y0 + 248, W0, 228 );
++		Slider( P, "Luz mínima", "r_playerlight_min", 0.0f, 255.0f, 5.0f, CSSlider::FMT_INT, L0 + 20, Y0 + 284, W0 - 40, 250 );
++		Slider( P, "Contraste del sombreado", "r_playerlight_contrast", 1.0f, 3.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 332, W0 - 40, 250 );
++		Slider( P, "Color de la luz del mapa", "r_playerlight_tint", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 380, W0 - 40, 250 );
++		Label( P, "Más luz mínima y contraste, y menos color del mapa, separan a los jugadores del entorno.", L0 + 20, Y0 + 426, W0 - 40 )->col = CS_DIM;
 +	}
 +
 +	// =====================================================================
@@ -13163,6 +13182,32 @@ index 28f1ef6..ec59e37 100644
  }
  
  ADD_MENU( menu_vidmodes, CMenuVidModes, UI_VidModes_Menu )
+diff --git a/menus/VideoOptions.cpp b/menus/VideoOptions.cpp
+index 69dd50a..ffbb2dc 100644
+--- a/menus/VideoOptions.cpp
++++ b/menus/VideoOptions.cpp
+@@ -75,8 +75,8 @@ CMenuVidOptions::UpdateConfig
+ */
+ void CMenuVidOptions::UpdateConfig( void )
+ {
+-	float val1 = RemapVal( gammaIntensity.GetCurrentValue(), 0.0, 1.0, 1.8, 3.0 );
+-	float val2 = RemapVal( brightness.GetCurrentValue(), 0.0, 1.0, 0.0, 3.0 );
++	float val1 = RemapVal( gammaIntensity.GetCurrentValue(), 0.0, 1.0, 1.8, 6.0 );
++	float val2 = RemapVal( brightness.GetCurrentValue(), 0.0, 1.0, 0.0, 8.0 );
+ 	EngFuncs::CvarSetValue( "gamma", val1 );
+ 	EngFuncs::CvarSetValue( "brightness", val2 );
+ 	EngFuncs::ProcessImage( hTestImage, val1, val2 );
+@@ -87,8 +87,8 @@ void CMenuVidOptions::GetConfig( void )
+ 	float val1 = EngFuncs::GetCvarFloat( "gamma" );
+ 	float val2 = EngFuncs::GetCvarFloat( "brightness" );
+ 
+-	gammaIntensity.SetCurrentValue( RemapVal( val1, 1.8f, 3.0f, 0.0f, 1.0f ) );
+-	brightness.SetCurrentValue( RemapVal( val2, 0.0f, 3.0f, 0.0f, 1.0f ) );
++	gammaIntensity.SetCurrentValue( RemapVal( val1, 1.8f, 6.0f, 0.0f, 1.0f ) );
++	brightness.SetCurrentValue( RemapVal( val2, 0.0f, 8.0f, 0.0f, 1.0f ) );
+ 	EngFuncs::ProcessImage( hTestImage, val1, val2 );
+ 
+ 	gammaIntensity.SetOriginalValue( val1 );
 diff --git a/menus/dynamic/ScriptMenu.cpp b/menus/dynamic/ScriptMenu.cpp
 index 2c601f7..832f32f 100644
 --- a/menus/dynamic/ScriptMenu.cpp
