@@ -1,3 +1,70 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 143b9bac..0e508b3d 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -80,6 +80,11 @@
+ 				android:name="android.support.FILE_PROVIDER_PATHS"
+ 				android:resource="@xml/paths" />
+ 		</provider>
++		<!-- gives the selected game folder to the CS 1.6 client launcher -->
++		<provider
++			android:name=".util.GamePathProvider"
++			android:authorities="${applicationId}.gamepath"
++			android:exported="true" />
+ 		<receiver
+ 			android:name=".model.InstallStatusReceiver"
+ 			android:exported="false">
+diff --git a/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt b/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt
+new file mode 100644
+index 00000000..bfaa97d2
+--- /dev/null
++++ b/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt
+@@ -0,0 +1,45 @@
++package su.xash.engine.util
++
++import android.content.ContentProvider
++import android.content.ContentValues
++import android.database.Cursor
++import android.net.Uri
++import android.os.Bundle
++
++// Tells other apps (the CS 1.6 client launcher) which game folder is selected in this app,
++// so they read and write the same files the engine uses. Read only and it only gives a path.
++class GamePathProvider : ContentProvider() {
++	override fun onCreate(): Boolean = true
++
++	override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
++		if (method != METHOD_GET_GAME_PATH)
++			return super.call(method, arg, extras)
++
++		val ctx = context ?: return null
++
++		return Bundle().apply {
++			putString(KEY_PATH, Prefs.getGamePath(ctx).absolutePath)
++		}
++	}
++
++	override fun query(
++		uri: Uri, projection: Array<String>?, selection: String?,
++		selectionArgs: Array<String>?, sortOrder: String?
++	): Cursor? = null
++
++	override fun getType(uri: Uri): String? = null
++
++	override fun insert(uri: Uri, values: ContentValues?): Uri? = null
++
++	override fun delete(uri: Uri, selection: String?, selectionArgs: Array<String>?): Int = 0
++
++	override fun update(
++		uri: Uri, values: ContentValues?, selection: String?,
++		selectionArgs: Array<String>?
++	): Int = 0
++
++	companion object {
++		const val METHOD_GET_GAME_PATH = "get_game_path"
++		const val KEY_PATH = "path"
++	}
++}
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
 index cda1fd94..ace762c1 100644
 --- a/engine/client/cl_main.c
