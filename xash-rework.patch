@@ -1,0 +1,2428 @@
+diff --git a/android/app/src/main/java/su/xash/engine/XashActivity.java b/android/app/src/main/java/su/xash/engine/XashActivity.java
+index c9db1efb..8c82c50b 100644
+--- a/android/app/src/main/java/su/xash/engine/XashActivity.java
++++ b/android/app/src/main/java/su/xash/engine/XashActivity.java
+@@ -238,6 +238,16 @@ public class XashActivity extends SDLActivity {
+ 		return mWindowInsets;
+ 	}
+ 
++	// fraction of the window height the keyboard covers, the engine moves its console above it
++	private float getKeyboardHeight() {
++		return SoftKeyboardPan.getKeyboardFraction();
++	}
++
++	// the engine lays the keyboard out on its own, don't shift the screen as well
++	private void setKeyboardPan(boolean enable) {
++		SoftKeyboardPan.setPanEnabled(enable);
++	}
++
+ 	private void updateWindowInsets(View surface, WindowInsets insets) {
+ 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P)
+ 			return;
+diff --git a/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java b/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
+index 81b07eb0..337e90ff 100644
+--- a/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
++++ b/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
+@@ -2,7 +2,9 @@ package su.xash.engine.util;
+ 
+ import android.app.Activity;
+ import android.graphics.Rect;
++import android.os.Build;
+ import android.view.View;
++import android.view.WindowInsets;
+ import android.widget.FrameLayout;
+ 
+ public class SoftKeyboardPan {
+@@ -16,7 +18,34 @@ public class SoftKeyboardPan {
+ 	// To use this class, simply invoke assistActivity() on an Activity that already has its content view set.
+ 
+ 	public static void assistActivity(Activity activity) {
+-		new SoftKeyboardPan(activity);
++		sInstance = new SoftKeyboardPan(activity);
++	}
++
++	private static volatile SoftKeyboardPan sInstance;
++	private static volatile boolean sPanEnabled = true;
++	private static volatile float sKeyboardFraction = 0.0f;
++
++	// how much of the screen the keyboard covers, 0 when it's hidden. Read from the engine thread
++	//
++	// The layout listener doesn't fire on every device when the keyboard shows up over a
++	// fullscreen window, so every poll also asks the UI thread to measure it again
++	public static float getKeyboardFraction() {
++		final SoftKeyboardPan self = sInstance;
++		if (self != null) {
++			self.mChildOfContent.post(self::panChildOfContent);
++		}
++
++		return sKeyboardFraction;
++	}
++
++	// UI that places itself above the keyboard (the console) turns the shift off
++	public static void setPanEnabled(boolean enabled) {
++		sPanEnabled = enabled;
++
++		final SoftKeyboardPan self = sInstance;
++		if (self != null) {
++			self.mChildOfContent.post(self::panChildOfContent);
++		}
+ 	}
+ 
+ 	private final View mChildOfContent;
+@@ -33,8 +62,22 @@ public class SoftKeyboardPan {
+ 		int keyboardHeight = fullHeight - usableHeight;
+ 		int offset = 0;
+ 
++		// Android 11+ tells the keyboard height directly, even when the window isn't resized
++		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++			WindowInsets insets = mChildOfContent.getRootWindowInsets();
++
++			if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
++				int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
++				keyboardHeight = Math.max(keyboardHeight, ime);
++				usableHeight = Math.min(usableHeight, fullHeight - ime);
++			}
++		}
++
+ 		// keyboard probably just became visible, if it covers more than a quarter of the screen
+-		if (keyboardHeight > (fullHeight / 4)) {
++		boolean visible = keyboardHeight > (fullHeight / 4);
++		sKeyboardFraction = visible && fullHeight > 0 ? keyboardHeight / (float) fullHeight : 0.0f;
++
++		if (visible && sPanEnabled) {
+ 			offset = Math.max(getFocusBottom(fullHeight) - usableHeight, 0);
+ 			offset = Math.min(offset, keyboardHeight);
+ 		}
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index cda1fd94..ace762c1 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -83,6 +83,8 @@ CVAR_DEFINE_AUTO( cl_trace_stufftext, "0", 0, "enable stufftext (server-to-clien
+ CVAR_DEFINE_AUTO( cl_trace_messages, "0", FCVAR_CHEAT, "enable message names tracing (good for developers)" );
+ CVAR_DEFINE_AUTO( cl_trace_events, "0", FCVAR_CHEAT, "enable events tracing (good for developers)" );
+ static CVAR_DEFINE_AUTO( cl_nat, "0", 0, "show servers running under NAT" );
++static CVAR_DEFINE_AUTO( cl_hide_server_ip, "0", 0, "don't print the address of the server while connecting (set by the menu)" );
++#define CL_SERVERNAME_FOR_PRINT() ( cl_hide_server_ip.value ? "<hidden>" : cls.servername )
+ CVAR_DEFINE_AUTO( hud_utf8, "0", FCVAR_ARCHIVE, "Use utf-8 encoding for hud text" );
+ CVAR_DEFINE_AUTO( ui_renderworld, "0", FCVAR_ARCHIVE, "render world when UI is visible" );
+ static CVAR_DEFINE_AUTO( cl_maxframetime, "0", 0, "set deadline timer for client rendering to catch freezes" );
+@@ -1190,6 +1192,92 @@ void CL_Drop( void )
+ 	CL_Disconnect();
+ }
+ 
++qboolean CL_HasConnection( void )
++{
++	return cls.state != ca_disconnected;
++}
++
++/*
++=================
++CL_ShowErrorBox
++
++Tells the player why the connection ended, in a window of the menu.
++Returns false if the menu can't show it
++=================
++*/
++qboolean CL_ShowErrorBox( const char *title, const char *text )
++{
++	char msg[1024];
++	char reason[900];
++	size_t len;
++
++	if( !cls.initialized )
++		return false;
++
++	Q_strncpy( reason, text, sizeof( reason ));
++
++	// the servers end their messages with a new line
++	for( len = Q_strlen( reason ); len > 0 && ( reason[len - 1] == '\n' || reason[len - 1] == '\r' || reason[len - 1] == ' ' ); len-- )
++		reason[len - 1] = '\0';
++
++	Q_snprintf( msg, sizeof( msg ), "^3%s^7\n%s", title, reason );
++
++	return UI_ShowMessageBox( msg );
++}
++
++/*
++=================
++CL_DropWithReason
++
++Disconnects and shows the reason, the server gave it or the engine knows it
++=================
++*/
++void CL_DropWithReason( const char *reason )
++{
++	char text[900];
++
++	if( !cls.initialized )
++		return;
++
++	if( COM_StringEmptyOrNULL( reason ))
++		reason = "el servidor cerró la conexión.";
++
++	CL_Disconnect();
++
++	Q_snprintf( text, sizeof( text ), "Has sido desconectado del servidor.\nRazón: %s", reason );
++	CL_ShowErrorBox( "Desconectado", text );
++}
++
++/*
++=================
++CL_ConnectFailed
++
++The server doesn't answer, or its name is wrong
++=================
++*/
++static void CL_ConnectFailed( const char *reason )
++{
++	char text[512];
++
++	CL_Disconnect();
++
++	Q_snprintf( text, sizeof( text ), "No se pudo conectar con el servidor.\nRazón: %s", reason );
++	CL_ShowErrorBox( "Error de conexión", text );
++}
++
++/*
++=================
++CL_BeginConnectionUI
++
++Shows the loading window of the menu, instead of the console
++=================
++*/
++static void CL_BeginConnectionUI( const char *server )
++{
++	UI_SetActiveMenu( true );
++	UI_ConnectionProgress_Connect( cl_hide_server_ip.value ? "<hidden>" : server );
++}
++
+ static void CL_GetCDKey( char *protinfo, size_t protinfosize )
+ {
+ 	byte hash[16] = { 0 };
+@@ -1392,7 +1480,7 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
+ 
+ 	cls.max_fragment_size = CL_GetTestFragmentSize();
+ 	Con_Printf( "Connecting to %s... (retry #%i, test #%i)\n",
+-	    cls.servername, cls.connect_retry, cls.bandwidth_test.retry );
++	    CL_SERVERNAME_FOR_PRINT(), cls.connect_retry, cls.bandwidth_test.retry );
+ 
+ 	Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_BANDWIDTHTEST " %i %i %i\n",
+ 	    PROTOCOL_VERSION, cls.max_fragment_size, cls.bandwidth_test.challenge );
+@@ -1408,7 +1496,9 @@ static void CL_SendGetChallenge( netadr_t to )
+ 
+ static void CL_MasterPoolFrame( void );
+ static qboolean CL_MasterCacheReplay( void );
+-static void CL_MasterCacheRestart( void );
++static qboolean CL_MasterCacheHasServers( void );
++static void CL_MasterCacheBeginRound( void );
++static void CL_MasterCacheAlive( netadr_t from );
+ static void CL_QueryQueueReset( void );
+ 
+ /*
+@@ -1464,7 +1554,7 @@ static void CL_CheckForResend( void )
+ 
+ 	if( res == NET_EAI_NONAME )
+ 	{
+-		CL_Disconnect();
++		CL_ConnectFailed( "no se pudo encontrar la dirección del servidor." );
+ 		return;
+ 	}
+ 
+@@ -1481,7 +1571,7 @@ static void CL_CheckForResend( void )
+ 		if( cls.bandwidth_test.retry >= CL_TEST_RETRIES )
+ 		{
+ 			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
+-			CL_Disconnect();
++			CL_ConnectFailed( "el servidor no responde (tiempo de espera agotado)." );
+ 			return;
+ 		}
+ 
+@@ -1493,7 +1583,7 @@ static void CL_CheckForResend( void )
+ 		if( cls.connect_retry >= CL_CONNECTION_RETRIES )
+ 		{
+ 			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
+-			CL_Disconnect();
++			CL_ConnectFailed( "el servidor no responde (tiempo de espera agotado)." );
+ 			return;
+ 		}
+ 
+@@ -1516,7 +1606,7 @@ static void CL_CheckForResend( void )
+ 	}
+ 	else if( !cls.broker_wait )
+ 	{
+-		Con_Printf( "Connecting to %s... (retry #%i)\n", cls.servername, cls.connect_retry );
++		Con_Printf( "Connecting to %s... (retry #%i)\n", CL_SERVERNAME_FOR_PRINT(), cls.connect_retry );
+ 		CL_SendGetChallenge( adr );
+ 	}
+ }
+@@ -1568,9 +1658,8 @@ static void CL_Connect_f( void )
+ 	Con_Printf( "server %s\n", server );
+ 	CL_Disconnect();
+ 
+-	// TESTTEST: a see console during connection
+-	UI_SetActiveMenu( false );
+-	Key_SetKeyDest( key_console );
++	// the loading window of the menu replaces the console
++	CL_BeginConnectionUI( server );
+ 
+ 	cls.state = ca_connecting;
+ 	cls.net_protocol = proto;
+@@ -1843,6 +1932,9 @@ void CL_Disconnect( void )
+ 	cls.signon = 0;
+ 	cls.net_protocol = PROTO_CURRENT;
+ 
++	// close the loading window
++	UI_ConnectionProgress_Disconnect();
++
+ 	// back to menu in non-developer mode
+ 	if( host_developer.value || cls.key_dest == key_menu )
+ 		return;
+@@ -1922,18 +2014,36 @@ static void CL_InternetServers_f( void )
+ 	Q_strncpy( cls.internetservers_customfilter, Cmd_Argv( 1 ), sizeof( cls.internetservers_customfilter ));
+ 
+ 	CL_QueryQueueReset();
++	CL_MasterCacheBeginRound();
+ 
+-	// GoldSrc masters ignore clients that ask too often, so a refresh right after
+-	// another one shows the servers found last time instead of asking them again
+-	if( NET_MasterBeginRefresh( cls.internetservers_customfilter ))
++	if( cls.internetservers_nat )
+ 	{
+-		// show the old list while the masters answer, or if they never do
+-		CL_MasterCacheReplay();
+-		CL_MasterCacheRestart();
++		// NAT servers are only known by the Xash masters: the remembered list is of
++		// the servers that accept direct connections, it doesn't belong in this one
++		if( !NET_HasXashMaster( ))
++			Con_Printf( S_WARN "no master server for NAT servers, add one with addmaster <host:port>\n" );
+ 	}
+-	else if( !CL_MasterCacheReplay( ))
++	else
+ 	{
+-		Con_Printf( "Steam masters were asked a moment ago, wait %i seconds to ask them again\n", NET_MasterSecondsToRetry( ));
++		// the remembered servers are of the list without filters
++		qboolean use_cache = !cls.internetservers_customfilter[0];
++
++		// GoldSrc masters ignore clients that ask too often, so a refresh right after
++		// another one shows the servers found last time instead of asking them again.
++		// With nothing to show instead, the masters are always asked
++		if( !use_cache || !CL_MasterCacheHasServers( ))
++			NET_MasterResetThrottle();
++
++		if( NET_MasterBeginRefresh( cls.internetservers_customfilter ))
++		{
++			// show the old list while the masters answer, or if they never do
++			if( use_cache )
++				CL_MasterCacheReplay();
++		}
++		else if( !CL_MasterCacheReplay( ))
++		{
++			Con_Printf( "Steam masters were asked a moment ago, wait %i seconds to ask them again\n", NET_MasterSecondsToRetry( ));
++		}
+ 	}
+ 
+ 	// the key is dead extension, keep for compatibility until we use UDP based master server protocol
+@@ -2029,11 +2139,10 @@ static void CL_Retry_f( void )
+ 
+ 	NET_Config( true, !cl_nat.value ); // allow remote
+ 
+-	Con_Printf( "Commencing connection retry to %s\n", cls.servername );
++	Con_Printf( "Commencing connection retry to %s\n", CL_SERVERNAME_FOR_PRINT() );
+ 	CL_Disconnect();
+ 
+-	UI_SetActiveMenu( false );
+-	Key_SetKeyDest( key_console );
++	CL_BeginConnectionUI( cls.servername );
+ 
+ 	cls.state = ca_connecting;
+ 	cls.connect_time = MAX_HEARTBEAT; // CL_CheckForResend() will fire immediately
+@@ -2530,6 +2639,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
+ 
+ 	// tell mainui about server
+ 	UI_AddServerToList( from, s );
++	CL_MasterCacheAlive( from );
+ 	CL_ServerQueryComplete( from );
+ 
+ 	// now process NetAPI requst
+@@ -3025,18 +3135,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
+ 	if( msg != NULL && !Q_strcmp( c, S2C_ERRORMSG ))
+ 	{
+ 		const char *s = MSG_ReadString( msg );
+-		Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Server message^7\n%s", s );
++		Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Conexión rechazada^7\nEl servidor rechazó la conexión.\nRazón: %s", s );
+ 	}
+ 	else if( c[0] == S2C_GOLDSRC_REJECT )
+ 	{
+-		Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Server message^7\n%s", args + 1 );
++		Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Conexión rechazada^7\nEl servidor rechazó la conexión.\nRazón: %s", args + 1 );
+ 	}
+ 	else if( c[0] == S2C_GOLDSRC_REJECT_BADPASSWORD )
+ 	{
+ 		if( !Q_strnicmp( &c[1], "BADPASSWORD", 11 ))
+-			Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Server message^7\n%s", args + 12 );
++			Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Conexión rechazada^7\nEl servidor rechazó la conexión.\nRazón: %s", args + 12 );
+ 		else
+-			Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Server message^7\n%s", args + 1 );
++			Q_snprintf( formatted_msg, sizeof( formatted_msg ), "^3Conexión rechazada^7\nEl servidor rechazó la conexión.\nRazón: %s", args + 1 );
+ 	}
+ 
+ 	// in case we're in console or it's classic mainui which doesn't support messageboxes
+@@ -3057,11 +3167,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
+ 	if( !CL_IsFromConnectingServer( from ))
+ 		return;
+ 
+-	CL_ErrorMsg( c, args, from, NULL );
+-
+ 	// a disconnect message from the server, which will happen if the server
+ 	// dropped the connection but it is still getting packets from us
+ 	CL_Disconnect_f();
++
++	// after the disconnect, so the window stays on top of the menu
++	CL_ErrorMsg( c, args, from, NULL );
+ }
+ 
+ /*
+@@ -3124,37 +3235,75 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
+ =================
+ Server cache
+ 
+-The servers of the last answer of the GoldSrc masters are remembered, also
+-in a file. A refresh made right after another one, or while the masters do not
+-answer (they ignore clients that ask too often), shows these servers again,
+-and so does the first refresh after the game was started.
++The GoldSrc (Steam) masters ignore clients that ask too often, and sometimes
++they don't answer at all. So the servers they listed are remembered, in memory
++and in a file, and are shown again when the masters can't be asked or don't
++answer, and at the first refresh after the game was started.
++
++The cache only grows with what the masters say. A server leaves it when it
++didn't answer in CL_MASTER_CACHE_MISSES refreshes in a row, an incomplete
++answer of the masters never makes it smaller. If no server answered at all
++(no network), nothing is forgotten.
+ =================
+ */
+-#define CL_MASTER_CACHE_FILE    "gs_serverlist.cache"
+-#define CL_MASTER_CACHE_MAGIC   0x43534758 // 'XGSC'
+-#define CL_MASTER_CACHE_MAXAGE  (7 * 24 * 3600) // seconds, older files are not used
++#define CL_MASTER_CACHE_FILE      "gs_%s.cache"      // per game, one file for every gamedir
++#define CL_MASTER_CACHE_OLDFILE   "gs_serverlist.cache" // version 1, read once
++#define CL_MASTER_CACHE_MAGIC     0x43534758 // 'XGSC'
++#define CL_MASTER_CACHE_VERSION   2
++#define CL_MASTER_CACHE_MISSES    3          // refreshes without an answer before a server is forgotten
++#define CL_MASTER_CACHE_ENTRY     7          // bytes in the file: ip[4], port[2], misses
++#define CL_MASTER_CACHE_IDLE      12.0       // seconds without news before a refresh is finished
++
++typedef struct
++{
++	byte     ip[4];
++	uint16_t port; // network byte order, as received
++	byte     misses;
++} cl_cache_entry_t;
+ 
+ static struct
+ {
+-	netadr_t list[CL_MASTER_POOL_MAX];
++	cl_cache_entry_t list[CL_MASTER_POOL_MAX];
++	cl_cache_entry_t alive[CL_MASTER_POOL_MAX]; // answered in this refresh
+ 	int      count;
++	int      alive_count;
+ 	qboolean loaded;
+-	qboolean restart; // the next answer of the masters replaces the cache
+-	qboolean dirty;   // answers came after the last save
+-	double   last_add;
++	qboolean round;     // a refresh is running, it ends in CL_MasterCacheEndRound
++	qboolean dirty;     // changes that are not in the file
++	double   round_start;
++	double   last_add;  // last answer of a master
++	double   last_send; // last query sent to a server
+ } cl_master_cache;
+ 
+-static int CL_MasterDedupe( netadr_t *list, int count )
++static int CL_MasterCacheCompare( const void *_a, const void *_b )
++{
++	const cl_cache_entry_t *a = _a, *b = _b;
++	int diff = memcmp( a->ip, b->ip, sizeof( a->ip ));
++
++	if( diff )
++		return diff < 0 ? -1 : 1;
++
++	if( a->port != b->port )
++		return a->port < b->port ? -1 : 1;
++
++	return 0;
++}
++
++// sort and join the repeated servers, returns the new count
++static int CL_MasterCacheJoin( cl_cache_entry_t *list, int count )
+ {
+ 	int i, n = 0;
+ 
+-	// several masters list the same servers
+-	qsort( list, count, sizeof( list[0] ), NET_CompareAdrSort );
++	qsort( list, count, sizeof( list[0] ), CL_MasterCacheCompare );
+ 
+ 	for( i = 0; i < count; i++ )
+ 	{
+-		if( n && NET_CompareAdr( list[n - 1], list[i] ))
++		if( n && !CL_MasterCacheCompare( &list[n - 1], &list[i] ))
++		{
++			if( list[i].misses < list[n - 1].misses )
++				list[n - 1].misses = list[i].misses;
+ 			continue;
++		}
+ 
+ 		list[n++] = list[i];
+ 	}
+@@ -3162,88 +3311,204 @@ static int CL_MasterDedupe( netadr_t *list, int count )
+ 	return n;
+ }
+ 
++static qboolean CL_MasterCacheEntryFromAdr( netadr_t adr, cl_cache_entry_t *entry )
++{
++	// IPv6 is not remembered, the file has room for IPv4 only
++	if( NET_NetadrType( &adr ) != NA_IP || !adr.port )
++		return false;
++
++	memcpy( entry->ip, adr.ip, sizeof( entry->ip ));
++	entry->port = adr.port;
++	entry->misses = 0;
++	return true;
++}
++
++static uint32_t CL_MasterCacheChecksum( const byte *data, size_t size )
++{
++	uint32_t hash = 2166136261u; // FNV-1a
++
++	while( size-- )
++		hash = ( hash ^ *data++ ) * 16777619u;
++
++	return hash;
++}
++
++static void CL_MasterCacheFileName( char *name, size_t size )
++{
++	Q_snprintf( name, size, CL_MASTER_CACHE_FILE, GI ? GI->gamefolder : "valve" );
++}
++
+ static void CL_MasterCacheSave( void )
+ {
+-	static netadr_t tmp[CL_MASTER_POOL_MAX];
+-	uint32_t hdr[4];
++	char name[128], tmpname[144];
++	uint32_t hdr[4], sum;
+ 	byte *buf;
+-	int i, n;
++	int i;
+ 	size_t size;
+ 
++	cl_master_cache.dirty = false;
++
+ 	if( !cl_master_cache.count )
+ 		return;
+ 
+-	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
+-	n = CL_MasterDedupe( tmp, cl_master_cache.count );
++	cl_master_cache.count = CL_MasterCacheJoin( cl_master_cache.list, cl_master_cache.count );
+ 
+-	size = sizeof( hdr ) + n * 6;
++	size = sizeof( hdr ) + cl_master_cache.count * CL_MASTER_CACHE_ENTRY + sizeof( sum );
+ 	buf = Z_Malloc( size );
+ 
+ 	hdr[0] = CL_MASTER_CACHE_MAGIC;
+-	hdr[1] = 1;
++	hdr[1] = CL_MASTER_CACHE_VERSION;
+ 	hdr[2] = (uint32_t)time( NULL );
+-	hdr[3] = (uint32_t)n;
++	hdr[3] = (uint32_t)cl_master_cache.count;
+ 	memcpy( buf, hdr, sizeof( hdr ));
+ 
+-	for( i = 0; i < n; i++ )
++	for( i = 0; i < cl_master_cache.count; i++ )
+ 	{
+-		byte *p = buf + sizeof( hdr ) + i * 6;
++		byte *p = buf + sizeof( hdr ) + i * CL_MASTER_CACHE_ENTRY;
++		const cl_cache_entry_t *e = &cl_master_cache.list[i];
+ 
+-		memcpy( p, tmp[i].ip, 4 );
+-		memcpy( p + 4, &tmp[i].port, 2 );
++		memcpy( p, e->ip, 4 );
++		memcpy( p + 4, &e->port, 2 );
++		p[6] = e->misses;
++	}
++
++	sum = CL_MasterCacheChecksum( buf, size - sizeof( sum ));
++	memcpy( buf + size - sizeof( sum ), &sum, sizeof( sum ));
++
++	// write next to the file and rename: a game closed or killed while it
++	// writes (it happens on a phone) must not leave a broken cache behind
++	CL_MasterCacheFileName( name, sizeof( name ));
++	Q_snprintf( tmpname, sizeof( tmpname ), "%s.tmp", name );
++
++	if( FS_WriteFile( tmpname, buf, size ))
++	{
++		if( !FS_Rename( tmpname, name ))
++		{
++			FS_Delete( name );
++
++			if( !FS_Rename( tmpname, name ))
++			{
++				// can't replace it, write it in place then
++				FS_WriteFile( name, buf, size );
++				FS_Delete( tmpname );
++			}
++		}
+ 	}
+ 
+-	FS_WriteFile( CL_MASTER_CACHE_FILE, buf, size );
+ 	Mem_Free( buf );
+ }
+ 
++static qboolean CL_MasterCacheParse( const byte *buf, fs_offset_t size )
++{
++	uint32_t hdr[4];
++	size_t entry_size;
++	int i, n, version;
++
++	if( size < (fs_offset_t)sizeof( hdr ))
++		return false;
++
++	memcpy( hdr, buf, sizeof( hdr ));
++	version = (int)hdr[1];
++	n = (int)hdr[3];
++
++	if( hdr[0] != CL_MASTER_CACHE_MAGIC || n < 0 || n > CL_MASTER_POOL_MAX )
++		return false;
++
++	if( version == 1 )
++		entry_size = 6;
++	else if( version == CL_MASTER_CACHE_VERSION )
++		entry_size = CL_MASTER_CACHE_ENTRY;
++	else
++		return false;
++
++	if( size < (fs_offset_t)( sizeof( hdr ) + n * entry_size + ( version == 1 ? 0 : sizeof( uint32_t ))))
++		return false;
++
++	if( version != 1 )
++	{
++		uint32_t sum, stored;
++		size_t body = sizeof( hdr ) + n * entry_size;
++
++		sum = CL_MasterCacheChecksum( buf, body );
++		memcpy( &stored, buf + body, sizeof( stored ));
++
++		if( sum != stored )
++			return false;
++	}
++
++	for( i = 0; i < n && cl_master_cache.count < CL_MASTER_POOL_MAX; i++ )
++	{
++		const byte *p = buf + sizeof( hdr ) + i * entry_size;
++		cl_cache_entry_t e;
++
++		memcpy( e.ip, p, 4 );
++		memcpy( &e.port, p + 4, 2 );
++		e.misses = version == 1 ? 0 : Q_min( p[6], CL_MASTER_CACHE_MISSES );
++
++		if( e.port )
++			cl_master_cache.list[cl_master_cache.count++] = e;
++	}
++
++	return true;
++}
++
+ static void CL_MasterCacheLoad( void )
+ {
++	char name[128];
+ 	fs_offset_t size = 0;
+ 	byte *buf;
+-	uint32_t hdr[4];
+-	int i, n;
++	qboolean ok = false;
+ 
+ 	if( cl_master_cache.loaded )
+ 		return;
+ 
+ 	cl_master_cache.loaded = true;
+ 
+-	buf = FS_LoadFile( CL_MASTER_CACHE_FILE, &size, false );
+-	if( !buf )
+-		return;
++	CL_MasterCacheFileName( name, sizeof( name ));
+ 
+-	if( size < (fs_offset_t)sizeof( hdr ))
++	buf = FS_LoadFile( name, &size, false );
++	if( buf )
+ 	{
++		ok = CL_MasterCacheParse( buf, size );
+ 		Mem_Free( buf );
+-		return;
+-	}
+-
+-	memcpy( hdr, buf, sizeof( hdr ));
+-	n = (int)hdr[3];
+ 
+-	if( hdr[0] != CL_MASTER_CACHE_MAGIC || hdr[1] != 1 || n < 0 || n > CL_MASTER_POOL_MAX ||
+-		size < (fs_offset_t)( sizeof( hdr ) + n * 6 ) ||
+-		(int64_t)time( NULL ) - (int64_t)hdr[2] > CL_MASTER_CACHE_MAXAGE )
+-	{
+-		Mem_Free( buf );
+-		return;
++		if( !ok )
++		{
++			// broken file, it is replaced the next time the list is saved
++			Con_Reportf( S_WARN "%s: invalid server cache, ignored\n", name );
++			cl_master_cache.count = 0;
++		}
+ 	}
+ 
+-	for( i = 0; i < n; i++ )
++	// the file of older versions has the servers of every game, use it only once
++	if( !buf )
+ 	{
+-		const byte *p = buf + sizeof( hdr ) + i * 6;
+-		netadr_t adr = { 0 };
+-
+-		memcpy( adr.ip, p, 4 );
+-		memcpy( &adr.port, p + 4, 2 );
+-		NET_NetadrSetType( &adr, NA_IP );
++		buf = FS_LoadFile( CL_MASTER_CACHE_OLDFILE, &size, false );
++		if( buf )
++		{
++			if( CL_MasterCacheParse( buf, size ))
++				cl_master_cache.dirty = true; // write it in the new format
++			else
++				cl_master_cache.count = 0;
+ 
+-		if( adr.port )
+-			cl_master_cache.list[cl_master_cache.count++] = adr;
++			Mem_Free( buf );
++		}
+ 	}
+ 
+-	Mem_Free( buf );
++	if( cl_master_cache.count )
++		cl_master_cache.count = CL_MasterCacheJoin( cl_master_cache.list, cl_master_cache.count );
++}
++
++// is the answer of the masters going to the cache? (it is the list without filters)
++static qboolean CL_MasterCacheUsable( void )
++{
++	return !cls.internetservers_nat && !cls.internetservers_customfilter[0];
++}
++
++static qboolean CL_MasterCacheHasServers( void )
++{
++	CL_MasterCacheLoad();
++	return cl_master_cache.count > 0;
+ }
+ 
+ /*
+@@ -3255,45 +3520,120 @@ Query the remembered servers again. Returns false if there are none.
+ */
+ static qboolean CL_MasterCacheReplay( void )
+ {
+-	static netadr_t tmp[CL_MASTER_POOL_MAX];
+-	int i, n;
++	int i;
+ 
+ 	CL_MasterCacheLoad();
+ 
+ 	if( !cl_master_cache.count )
+ 		return false;
+ 
+-	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
+-	n = CL_MasterDedupe( tmp, cl_master_cache.count );
++	for( i = 0; i < cl_master_cache.count; i++ )
++	{
++		netadr_t adr = { 0 };
+ 
+-	for( i = 0; i < n; i++ )
+-		CL_QueryQueueAdd( tmp[i] );
++		memcpy( adr.ip, cl_master_cache.list[i].ip, sizeof( adr.ip ));
++		adr.port = cl_master_cache.list[i].port;
++		NET_NetadrSetType( &adr, NA_IP );
+ 
+-	Con_Printf( "Showing %i servers found last time\n", n );
++		CL_QueryQueueAdd( adr );
++	}
++
++	cl_master_cache.last_send = host.realtime;
++
++	Con_Printf( "Showing %i servers found last time\n", cl_master_cache.count );
+ 	return true;
+ }
+ 
+ static void CL_MasterPoolAdd( netadr_t adr )
+ {
+-	// the masters answered: what they say replaces what was remembered
+-	if( cl_master_cache.restart )
++	cl_cache_entry_t entry;
++
++	cl_master_cache.last_add = host.realtime;
++
++	if( CL_MasterCacheUsable() && CL_MasterCacheEntryFromAdr( adr, &entry ))
+ 	{
+-		cl_master_cache.restart = false;
+-		cl_master_cache.count = 0;
+-	}
++		CL_MasterCacheLoad();
+ 
+-	if( cl_master_cache.count < CL_MASTER_POOL_MAX )
+-		cl_master_cache.list[cl_master_cache.count++] = adr;
++		// full of repeated servers? join them before giving up on this one
++		if( cl_master_cache.count >= CL_MASTER_POOL_MAX )
++			cl_master_cache.count = CL_MasterCacheJoin( cl_master_cache.list, cl_master_cache.count );
+ 
+-	cl_master_cache.dirty = true;
+-	cl_master_cache.last_add = host.realtime;
++		if( cl_master_cache.count < CL_MASTER_POOL_MAX )
++		{
++			cl_master_cache.list[cl_master_cache.count++] = entry;
++			cl_master_cache.dirty = true;
++		}
++	}
+ 
+ 	CL_QueryQueueAdd( adr );
+ }
+ 
+-static void CL_MasterCacheRestart( void )
++// a server answered the query of the list, called for every answer
++static void CL_MasterCacheAlive( netadr_t from )
+ {
+-	cl_master_cache.restart = true;
++	cl_cache_entry_t entry;
++
++	if( !cl_master_cache.round || cl_master_cache.alive_count >= CL_MASTER_POOL_MAX )
++		return;
++
++	if( CL_MasterCacheEntryFromAdr( from, &entry ))
++		cl_master_cache.alive[cl_master_cache.alive_count++] = entry;
++}
++
++/*
++=================
++CL_MasterCacheBeginRound
++
++A new refresh of the list starts, the servers that answer are counted
++=================
++*/
++static void CL_MasterCacheBeginRound( void )
++{
++	cl_master_cache.alive_count = 0;
++	cl_master_cache.round = CL_MasterCacheUsable();
++	cl_master_cache.round_start = host.realtime;
++	cl_master_cache.last_add = host.realtime;
++	cl_master_cache.last_send = host.realtime;
++}
++
++/*
++=================
++CL_MasterCacheEndRound
++
++All the servers of the refresh were asked. The ones that didn't answer get a
++miss, the ones that did are good again. Then the list is saved.
++=================
++*/
++static void CL_MasterCacheEndRound( void )
++{
++	int i, n = 0;
++
++	cl_master_cache.round = false;
++
++	// nobody answered: it was probably the network, not the servers
++	if( cl_master_cache.alive_count > 0 )
++	{
++		cl_master_cache.alive_count = CL_MasterCacheJoin( cl_master_cache.alive, cl_master_cache.alive_count );
++		cl_master_cache.count = CL_MasterCacheJoin( cl_master_cache.list, cl_master_cache.count );
++
++		for( i = 0; i < cl_master_cache.count; i++ )
++		{
++			cl_cache_entry_t *e = &cl_master_cache.list[i];
++
++			if( bsearch( e, cl_master_cache.alive, cl_master_cache.alive_count, sizeof( e[0] ), CL_MasterCacheCompare ))
++				e->misses = 0;
++			else if( ++e->misses >= CL_MASTER_CACHE_MISSES )
++				continue; // gone for good
++
++			cl_master_cache.list[n++] = *e;
++		}
++
++		cl_master_cache.count = n;
++		cl_master_cache.dirty = true;
++	}
++
++	if( cl_master_cache.dirty )
++		CL_MasterCacheSave();
+ }
+ 
+ /*
+@@ -3310,15 +3650,20 @@ static void CL_MasterPoolFrame( void )
+ 
+ 	CL_ServerQueryRetry();
+ 
+-	if( cl_master_cache.dirty && ( host.realtime - cl_master_cache.last_add > 8.0 ||
+-		( host.realtime - cl_master_cache.last_add > 1.0 && !NET_MasterIsPaging( ))))
++	if( cl_master_pool.pos >= cl_master_pool.count )
+ 	{
+-		cl_master_cache.dirty = false;
+-		CL_MasterCacheSave();
+-	}
++		double idle = host.realtime - Q_max( cl_master_cache.last_add, cl_master_cache.last_send );
++
++		// nothing more is coming: the refresh is over
++		if( cl_master_cache.round && !cls.internetservers_wait && !NET_MasterIsPaging() &&
++			idle > SERVER_QUERY_TIMEOUT + 1.0 && host.realtime - cl_master_cache.round_start > CL_MASTER_CACHE_IDLE )
++			CL_MasterCacheEndRound();
++		// the masters are still answering, but keep what was found
++		else if( cl_master_cache.dirty && idle > 8.0 )
++			CL_MasterCacheSave();
+ 
+-	if( cl_master_pool.pos >= cl_master_pool.count )
+ 		return;
++	}
+ 
+ 	if( !cl_master_pool.started )
+ 	{
+@@ -3333,6 +3678,8 @@ static void CL_MasterPoolFrame( void )
+ 	budget = (int)( CL_QUERY_RATE * host.frametime ) + 1;
+ 	budget = Q_min( Q_max( budget, 10 ), 80 );
+ 
++	cl_master_cache.last_send = host.realtime;
++
+ 	while( budget-- > 0 && cl_master_pool.pos < cl_master_pool.count )
+ 		NET_QueryServerByAddress( cl_master_pool.list[cl_master_pool.pos++], PROTO_GOLDSRC );
+ }
+@@ -3719,7 +4066,7 @@ static void CL_ReadPackets( void )
+ 		if( host.realtime - cls.netchan.last_received > cl_timeout.value )
+ 		{
+ 			Con_Printf( "\nServer connection timed out.\n" );
+-			CL_Disconnect();
++			CL_DropWithReason( "se perdió la conexión con el servidor (tiempo de espera agotado)." );
+ 			return;
+ 		}
+ 	}
+@@ -4350,6 +4697,7 @@ static void CL_InitLocal( void )
+ 	Cvar_RegisterVariable( &cl_dlmax );
+ 	Cvar_RegisterVariable( &cl_upmax );
+ 	Cvar_RegisterVariable( &cl_nat );
++	Cvar_RegisterVariable( &cl_hide_server_ip );
+ 	Cvar_RegisterVariable( &rate );
+ 	Cvar_RegisterVariable( &topcolor );
+ 	Cvar_RegisterVariable( &bottomcolor );
+diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
+index 74220429..60bb40a0 100644
+--- a/engine/client/cl_scrn.c
++++ b/engine/client/cl_scrn.c
+@@ -711,6 +711,31 @@ SCR_LoadCreditsFont
+ INTERNAL RESOURCE
+ ================
+ */
++static qboolean scr_creditsfont_shared; // the texture belongs to the console font
++
++void SCR_FreeCreditsFont( void )
++{
++	// a shared font must not free the texture, the console owns it
++	if( scr_creditsfont_shared )
++		memset( &cls.creditsFont, 0, sizeof( cls.creditsFont ));
++	else CL_FreeFont( &cls.creditsFont );
++
++	scr_creditsfont_shared = false;
++}
++
++// console fonts were (re)loaded, update the HUD font that copies them
++void SCR_ReloadCreditsFont( void )
++{
++	if( !cls.creditsFont.valid )
++		return; // not loaded yet, SCR_LoadCreditsFont will do it
++
++	if( !scr_creditsfont_shared && !con_netfont.value )
++		return;
++
++	SCR_FreeCreditsFont();
++	SCR_LoadCreditsFont();
++}
++
+ void SCR_LoadCreditsFont( void )
+ {
+ 	cl_font_t *const font = &cls.creditsFont;
+@@ -718,8 +743,15 @@ void SCR_LoadCreditsFont( void )
+ 	float scale = hud_fontscale.value;
+ 	dword crc = 0;
+ 
++	// same font as the net graph: font 0 of fonts.wad
++	if( Con_CopyNetGraphFont( font ))
++	{
++		scr_creditsfont_shared = true;
++		success = true;
++	}
++
+ 	// replace default gfx.wad textures by current charset's font
+-	if( !CRC32_File( &crc, "gfx.wad" ) || crc == 0x49eb9f16 )
++	if( !success && ( !CRC32_File( &crc, "gfx.wad" ) || crc == 0x49eb9f16 ))
+ 	{
+ 		string charsetFnt;
+ 
+diff --git a/engine/client/client.h b/engine/client/client.h
+index dab15169..10677fd1 100644
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -738,6 +738,7 @@ extern convar_t	cl_levelshot_name;
+ extern convar_t	cl_draw_beams;
+ extern convar_t	cl_clockreset;
+ extern convar_t	hud_fontscale;
++extern convar_t	con_netfont;
+ extern convar_t hud_fontrender;
+ extern convar_t	hud_scale;
+ extern convar_t hud_scale_minimal_width;
+@@ -813,6 +814,8 @@ void CL_Particle( const vec3_t org, int color, float life, int zpos, int zvel );
+ //
+ void CL_Init( void );
+ void CL_Disconnect_f( void );
++void CL_DropWithReason( const char *reason );
++qboolean CL_ShowErrorBox( const char *title, const char *text );
+ void CL_ProcessFile( qboolean successfully_received, const char *filename );
+ void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to );
+ float CL_GetInterpolationTime( void );
+@@ -1000,6 +1003,9 @@ void SCR_EndLoadingPlaque( void );
+ int SCR_LoadPauseIcon( void );
+ void SCR_RegisterTextures( void );
+ void SCR_LoadCreditsFont( void );
++void SCR_FreeCreditsFont( void );
++void SCR_ReloadCreditsFont( void );
++qboolean Con_CopyNetGraphFont( cl_font_t *dst );
+ void SCR_MakeScreenShot( void );
+ void SCR_MakeLevelShot( void );
+ void SCR_NetSpeeds( void );
+diff --git a/engine/client/console.c b/engine/client/console.c
+index 8afd70bd..30a08bdf 100644
+--- a/engine/client/console.c
++++ b/engine/client/console.c
+@@ -21,6 +21,7 @@ GNU General Public License for more details.
+ #include "qfont.h"
+ #include "wadfile.h"
+ #include "input.h"
++#include "platform/platform.h"
+ #include "utflib.h"
+ 
+ static CVAR_DEFINE_AUTO( scr_conspeed, "600", FCVAR_ARCHIVE, "console moving speed" );
+@@ -30,6 +31,8 @@ static CVAR_DEFINE_AUTO( con_fontrender, "2", FCVAR_ARCHIVE, "console font rende
+ static CVAR_DEFINE_AUTO( con_charset, "cp1251", FCVAR_ARCHIVE, "console font charset (only cp1251 supported now)" );
+ static CVAR_DEFINE_AUTO( con_fontscale, "1.0", FCVAR_ARCHIVE, "scale font texture" );
+ static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number (0, 1 or 2), -1 for autoselect" );
++CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, that makes room for the on-screen keyboard" );
++CVAR_DEFINE_AUTO( con_netfont, "1", FCVAR_ARCHIVE, "use the net graph font (font 0 of fonts.wad) for the console, chat, kill feed and HUD text" );
+ static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
+ static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
+ static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
+@@ -75,6 +78,12 @@ enum
+ 	CON_BUTTON_SELECT_ALL,
+ 	CON_BUTTON_COPY,
+ 	CON_BUTTON_PASTE,
++	CON_BUTTON_LEGACY_COUNT, // the buttons of the full screen console end here
++	CON_BUTTON_SUBMIT = CON_BUTTON_LEGACY_COUNT,
++	CON_BUTTON_CLOSE,
++	CON_BUTTON_SB_UP,
++	CON_BUTTON_SB_DOWN,
++	CON_BUTTON_SB_TRACK,
+ 	CON_BUTTON_COUNT
+ };
+ 
+@@ -83,8 +92,30 @@ static const char *const con_buttons[CON_BUTTON_COUNT] =
+ 	"Select all",
+ 	"Copy",
+ 	"Paste",
++	"Submit",
++	"",
++	"",
++	"",
++	"",
+ };
+ 
++// CS 1.6 window palette, same as the menu
++#define CON_CS_BG    0xFF4C5844 // window and buttons
++#define CON_CS_HI    0xFF889180 // light frame
++#define CON_CS_LO    0xFF282E24 // dark frame
++#define CON_CS_LIST  0xFF3E4637 // sunken content
++#define CON_CS_THUMB 0xFF59664F // scroll bar thumb
++
++typedef struct
++{
++	wrect_t window;
++	wrect_t title;
++	wrect_t text;  // scrollback
++	wrect_t input; // text field
++	int     px;    // one line of the frame
++	int     pad;
++} con_window_t;
++
+ typedef struct
+ {
+ 	string		szNotify;
+@@ -175,6 +206,7 @@ typedef struct
+ 	int draw_y; // top of the last line
+ 
+ 	wrect_t buttons[CON_BUTTON_COUNT];
++	con_window_t win; // CS 1.6 style window, from the last layout
+ 	int mouse_x, mouse_y;
+ } console_t;
+ 
+@@ -521,6 +553,140 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
+ 	rc->bottom = Q_min( lines, refState.height - (int)( refState.height * host.window_insets[3] ));
+ }
+ 
++/*
++================
++Con_UseWindow
++
++the console is drawn as a CS 1.6 window instead of a full screen text
++================
++*/
++static qboolean Con_UseWindow( void )
++{
++	return con_cs16.value && con.curFont;
++}
++
++/*
++================
++Con_KeyboardTop
++
++where the on-screen keyboard begins, the window has to stay above it
++================
++*/
++static int Con_KeyboardTop( void )
++{
++	if( cls.key_dest == key_console && host.keyboard_height > 0.0f )
++		return (int)( refState.height * ( 1.0f - host.keyboard_height ));
++
++	return refState.height;
++}
++
++/*
++================
++Con_LayoutWindow
++
++places the window, the text area and the buttons
++================
++*/
++static void Con_LayoutWindow( void )
++{
++	con_window_t *w = &con.win;
++	const int charH = con.curFont->charHeight;
++	const int charW = con.curFont->charWidths[' '];
++	const qboolean keyboard = Con_KeyboardTop() < refState.height;
++	wrect_t safe;
++	int marginX, marginY, top, bottom, size, x;
++
++	Con_GetSafeArea( refState.height, &safe );
++
++	w->px = Q_max( 1, (int)( refState.height / 480.0f + 0.5f ));
++	w->pad = Q_max( charW, w->px * 4 );
++
++	marginX = ( safe.right - safe.left ) * 0.04f;
++	marginY = refState.height * 0.04f;
++
++	top = safe.top + marginY;
++
++	if( keyboard )
++	{
++		// take what the keyboard leaves
++		bottom = Con_KeyboardTop() - w->px * 2;
++		top = Q_min( top, safe.top + w->px * 2 );
++	}
++	else
++	{
++		// the bottom left corner closes the console on touch screens, keep it free
++		bottom = Q_min( safe.bottom - marginY, (int)( refState.height * 0.89f ));
++	}
++
++	// never too small to be useful
++	if( bottom - top < charH * 9 )
++		top = Q_max( safe.top, bottom - charH * 9 );
++
++	w->window.left = safe.left + marginX;
++	w->window.right = safe.right - marginX;
++	w->window.top = top;
++	w->window.bottom = bottom;
++
++	// title bar with the close button
++	size = charH + w->px * 4;
++	w->title.left = w->window.left + w->px * 2;
++	w->title.right = w->window.right - w->px * 2;
++	w->title.top = w->window.top + w->px * 2;
++	w->title.bottom = w->title.top + size + w->px * 2;
++
++	con.buttons[CON_BUTTON_CLOSE].right = w->title.right - w->px;
++	con.buttons[CON_BUTTON_CLOSE].left = con.buttons[CON_BUTTON_CLOSE].right - size;
++	con.buttons[CON_BUTTON_CLOSE].top = w->title.top + w->px;
++	con.buttons[CON_BUTTON_CLOSE].bottom = con.buttons[CON_BUTTON_CLOSE].top + size;
++
++	// bottom row: text field and buttons
++	w->input.top = w->window.bottom - w->pad - ( charH + w->px * 6 );
++	w->input.bottom = w->window.bottom - w->pad;
++
++	// from the right: submit, paste, copy, select all
++	{
++		static const int order[] = { CON_BUTTON_SUBMIT, CON_BUTTON_PASTE, CON_BUTTON_COPY, CON_BUTTON_SELECT_ALL };
++
++		x = w->window.right - w->pad;
++		for( int i = 0; i < (int)ARRAYSIZE( order ); i++ )
++		{
++			wrect_t *rc = &con.buttons[order[i]];
++			int width;
++
++			CL_DrawStringLen( con.curFont, con_buttons[order[i]], &width, NULL, 0 );
++
++			rc->right = x;
++			rc->left = x - width - charW * 2;
++			rc->top = w->input.top;
++			rc->bottom = w->input.bottom;
++			x = rc->left - w->pad;
++		}
++	}
++
++	w->input.left = w->window.left + w->pad;
++	w->input.right = x + w->pad; // the gap before the first button
++
++	// scrollback with its scroll bar
++	size = charH + w->px * 2;
++	w->text.left = w->window.left + w->pad;
++	w->text.top = w->title.bottom + w->px * 2;
++	w->text.bottom = w->input.top - w->pad;
++	w->text.right = w->window.right - w->pad - size - w->px;
++
++	con.buttons[CON_BUTTON_SB_UP].left = w->text.right + w->px;
++	con.buttons[CON_BUTTON_SB_UP].right = w->window.right - w->pad;
++	con.buttons[CON_BUTTON_SB_UP].top = w->text.top;
++	con.buttons[CON_BUTTON_SB_UP].bottom = w->text.top + size;
++
++	con.buttons[CON_BUTTON_SB_DOWN] = con.buttons[CON_BUTTON_SB_UP];
++	con.buttons[CON_BUTTON_SB_DOWN].bottom = w->text.bottom;
++	con.buttons[CON_BUTTON_SB_DOWN].top = w->text.bottom - size;
++
++	con.buttons[CON_BUTTON_SB_TRACK] = con.buttons[CON_BUTTON_SB_UP];
++	con.buttons[CON_BUTTON_SB_TRACK].top = con.buttons[CON_BUTTON_SB_UP].bottom;
++	con.buttons[CON_BUTTON_SB_TRACK].bottom = con.buttons[CON_BUTTON_SB_DOWN].top;
++}
++
+ /*
+ ================
+ Con_LayoutButtons
+@@ -529,12 +695,22 @@ Con_LayoutButtons
+ */
+ static void Con_LayoutButtons( const wrect_t *safe )
+ {
++	if( Con_UseWindow( ))
++	{
++		Con_LayoutWindow();
++		return;
++	}
++
+ 	int pad = con.curFont->charWidths[' '];
+ 	int right = safe->right - pad;
+ 	int top = safe->bottom - con.curFont->charHeight * 2;
+ 
++	// the window buttons are not used
++	for( int i = CON_BUTTON_LEGACY_COUNT; i < CON_BUTTON_COUNT; i++ )
++		memset( &con.buttons[i], 0, sizeof( con.buttons[i] ));
++
+ 	// right aligned on the input line
+-	for( int i = CON_BUTTON_COUNT - 1; i >= 0; i-- )
++	for( int i = CON_BUTTON_LEGACY_COUNT - 1; i >= 0; i-- )
+ 	{
+ 		wrect_t *rc = &con.buttons[i];
+ 		int width;
+@@ -574,10 +750,19 @@ static void Con_CheckResize( void )
+ 	if( con.curFont )
+ 	{
+ 		Con_LayoutButtons( &safe );
+-		buttons = ( safe.right - con.buttons[0].left ) / charWidth;
+-	}
+ 
+-	con.input.widthInChars = width - buttons;
++		if( Con_UseWindow( ))
++		{
++			width = ( con.win.text.right - con.win.text.left - con.win.pad * 2 ) / charWidth;
++			con.input.widthInChars = ( con.win.input.right - con.win.input.left - con.win.pad * 2 ) / charWidth;
++		}
++		else
++		{
++			buttons = ( safe.right - con.buttons[0].left ) / charWidth;
++			con.input.widthInChars = width - buttons;
++		}
++	}
++	else con.input.widthInChars = width - buttons;
+ 
+ 	if( width == con.linewidth )
+ 		return;
+@@ -711,7 +896,9 @@ static void Con_LoadConchars( void )
+ 
+ 	// select properly fontsize
+ 	int fontSize;
+-	if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
++	if( con_netfont.value ) // same font as the net graph
++		fontSize = 0;
++	else if( con_fontnum.value >= 0 && con_fontnum.value <= CON_NUMFONTS - 1 )
+ 		fontSize = con_fontnum.value;
+ 	else if( refState.width <= 640 )
+ 		fontSize = 0;
+@@ -724,6 +911,27 @@ static void Con_LoadConchars( void )
+ 
+ 	// sets the current font
+ 	con.curFont = &con.chars[fontSize];
++
++	// HUD text is drawn with a copy of this font, keep it up to date
++	SCR_ReloadCreditsFont();
++}
++
++/*
++================
++Con_CopyNetGraphFont
++
++HUD text (chat, kill feed...) shares the texture of the net graph font
++================
++*/
++qboolean Con_CopyNetGraphFont( cl_font_t *dst )
++{
++	const cl_font_t *src = &con.chars[0];
++
++	if( !con_netfont.value || !src->valid )
++		return false;
++
++	*dst = *src;
++	return true;
+ }
+ 
+ /*
+@@ -891,6 +1099,8 @@ void Con_Init( void )
+ 	Cvar_RegisterVariable( &con_fontscale );
+ 	Cvar_RegisterVariable( &con_fontrender );
+ 	Cvar_RegisterVariable( &con_fontnum );
++	Cvar_RegisterVariable( &con_netfont );
++	Cvar_RegisterVariable( &con_cs16 );
+ 	Cvar_RegisterVariable( &con_color );
+ 	Cvar_RegisterVariable( &scr_drawversion );
+ 	Cvar_RegisterVariable( &con_oldfont );
+@@ -1831,6 +2041,40 @@ void Con_MouseMove( int x, int y )
+ 		con.sel.dragging = false;
+ }
+ 
++/*
++================
++Con_ScrollbarMax
++
++how many lines can be scrolled back, from the last frame
++================
++*/
++static int Con_ScrollbarMax( void )
++{
++	int visible = ( con.win.text.bottom - con.win.text.top ) / con.curFont->charHeight - 1;
++
++	return Q_max( 0, CON_LINES_COUNT - Q_max( visible, 1 ));
++}
++
++/*
++================
++Con_ScrollToY
++
++puts the scroll bar thumb where it was clicked
++================
++*/
++static void Con_ScrollToY( int y )
++{
++	const wrect_t *track = &con.buttons[CON_BUTTON_SB_TRACK];
++	int height = track->bottom - track->top;
++	float frac;
++
++	if( height <= 0 )
++		return;
++
++	frac = bound( 0.0f, ( y - track->top ) / (float)height, 1.0f );
++	con.backscroll = (int)(( 1.0f - frac ) * Con_ScrollbarMax() + 0.5f );
++}
++
+ /*
+ ================
+ Con_MouseClick
+@@ -1851,6 +2095,21 @@ static void Con_MouseClick( void )
+ 		Field_Paste( &con.input );
+ 		Con_InputCompletion();
+ 		return;
++	case CON_BUTTON_SUBMIT:
++		Key_Console( K_ENTER );
++		return;
++	case CON_BUTTON_CLOSE:
++		Key_Console( K_ESCAPE );
++		return;
++	case CON_BUTTON_SB_UP:
++		Con_PageUp( 3 );
++		return;
++	case CON_BUTTON_SB_DOWN:
++		Con_PageDown( 3 );
++		return;
++	case CON_BUTTON_SB_TRACK:
++		Con_ScrollToY( con.mouse_y );
++		return;
+ 	}
+ 
+ 	Con_ClearSelection();
+@@ -2316,6 +2575,263 @@ static void Con_LastVisibleLine( int *lastline )
+ 	con.backscroll = lines_seen - 1;
+ }
+ 
++/*
++================
++Con_FillARGB
++
++================
++*/
++static void Con_FillARGB( int x, int y, int w, int h, unsigned int argb )
++{
++	if( w <= 0 || h <= 0 )
++		return;
++
++	ref.dllFuncs.FillRGBA( kRenderTransTexture, x, y, w, h, ( argb >> 16 ) & 255, ( argb >> 8 ) & 255, argb & 255, argb >> 24 );
++}
++
++/*
++================
++Con_BevelARGB
++
++flat frame like the CS 1.6 VGUI one
++================
++*/
++static void Con_BevelARGB( const wrect_t *rc, unsigned int fill, qboolean raised )
++{
++	const int t = con.win.px;
++	const int x = rc->left, y = rc->top;
++	const int w = rc->right - rc->left, h = rc->bottom - rc->top;
++	const unsigned int hi = raised ? CON_CS_HI : CON_CS_LO;
++	const unsigned int lo = raised ? CON_CS_LO : CON_CS_HI;
++
++	if( fill )
++		Con_FillARGB( x, y, w, h, fill );
++
++	Con_FillARGB( x, y, w, t, hi );
++	Con_FillARGB( x, y, t, h, hi );
++	Con_FillARGB( x, y + h - t, w, t, lo );
++	Con_FillARGB( x + w - t, y, t, h, lo );
++}
++
++/*
++================
++Con_DrawWindowButton
++
++================
++*/
++static void Con_DrawWindowButton( const wrect_t *rc, const char *label, qboolean enabled )
++{
++	rgba_t color = { 255, 255, 255, 255 };
++	int width;
++
++	if( !enabled )
++	{
++		color[0] = 152;
++		color[1] = 160;
++		color[2] = 144;
++	}
++
++	Con_BevelARGB( rc, CON_CS_BG, true );
++
++	CL_DrawStringLen( con.curFont, label, &width, NULL, 0 );
++	CL_DrawString( rc->left + ( rc->right - rc->left - width ) / 2, rc->top + ( rc->bottom - rc->top - con.curFont->charHeight ) / 2, label, color, con.curFont, 0 );
++}
++
++/*
++================
++Con_DrawArrow
++
++small triangle made of lines, up or down
++================
++*/
++static void Con_DrawArrow( const wrect_t *rc, qboolean up )
++{
++	const int t = con.win.px;
++	const int size = ( rc->right - rc->left ) / 3;
++	const int cx = ( rc->left + rc->right ) / 2;
++	const int cy = ( rc->top + rc->bottom ) / 2 - size / 2;
++
++	for( int i = 0; i <= size; i += t )
++	{
++		int y = up ? cy + i : cy + size - i;
++		int half = i;
++
++		Con_FillARGB( cx - half, y, half * 2 + t, t, 0xFFFFFFFF );
++	}
++}
++
++/*
++================
++Con_DrawCross
++
++the close button glyph
++================
++*/
++static void Con_DrawCross( const wrect_t *rc )
++{
++	const int t = con.win.px;
++	const int size = ( rc->right - rc->left ) / 2;
++	const int x = rc->left + ( rc->right - rc->left - size ) / 2;
++	const int y = rc->top + ( rc->bottom - rc->top - size ) / 2;
++
++	for( int i = 0; i < size; i += t )
++	{
++		Con_FillARGB( x + i, y + i, t * 2, t * 2, 0xFFFFFFFF );
++		Con_FillARGB( x + size - i - t, y + i, t * 2, t * 2, 0xFFFFFFFF );
++	}
++}
++
++/*
++================
++Con_DrawScrollbar
++
++================
++*/
++static void Con_DrawScrollbar( void )
++{
++	const wrect_t *track = &con.buttons[CON_BUTTON_SB_TRACK];
++	int height = track->bottom - track->top;
++	int max = Con_ScrollbarMax();
++
++	Con_BevelARGB( &con.buttons[CON_BUTTON_SB_UP], CON_CS_BG, true );
++	Con_DrawArrow( &con.buttons[CON_BUTTON_SB_UP], true );
++	Con_BevelARGB( &con.buttons[CON_BUTTON_SB_DOWN], CON_CS_BG, true );
++	Con_DrawArrow( &con.buttons[CON_BUTTON_SB_DOWN], false );
++
++	Con_FillARGB( track->left, track->top, track->right - track->left, height, CON_CS_THUMB );
++
++	if( max > 0 && height > 0 )
++	{
++		int visible = Q_max(( con.win.text.bottom - con.win.text.top ) / con.curFont->charHeight - 1, 1 );
++		int thumb = Q_max( height * visible / ( visible + max ), con.curFont->charHeight );
++		float frac = 1.0f - bound( 0, con.backscroll, max ) / (float)max; // 1 is the bottom
++		wrect_t rc;
++
++		thumb = Q_min( thumb, height );
++
++		rc.left = track->left;
++		rc.right = track->right;
++		rc.top = track->top + (int)(( height - thumb ) * frac );
++		rc.bottom = rc.top + thumb;
++
++		Con_BevelARGB( &rc, CON_CS_BG, true );
++	}
++}
++
++/*
++================
++Con_DrawWindow
++
++the console as a CS 1.6 window
++================
++*/
++static void Con_DrawWindow( void )
++{
++	const con_window_t *w = &con.win;
++	const int charH = con.curFont->charHeight;
++	const rgba_t white = { 255, 255, 255, 255 };
++	wrect_t textsafe;
++	int y, lastline, textLeft;
++
++	Con_LayoutWindow();
++
++	// frame, with the extra inner line the original has
++	Con_BevelARGB( &w->window, CON_CS_BG, true );
++	{
++		wrect_t inner = w->window;
++
++		inner.left += w->px;
++		inner.top += w->px;
++		inner.right -= w->px;
++		inner.bottom -= w->px;
++		Con_FillARGB( inner.left, inner.top, inner.right - inner.left, w->px, CON_CS_BG );
++	}
++
++	CL_DrawString( w->title.left + w->pad, w->title.top + ( w->title.bottom - w->title.top - charH ) / 2, "Console", white, con.curFont, 0 );
++
++	Con_BevelARGB( &con.buttons[CON_BUTTON_CLOSE], CON_CS_BG, true );
++	Con_DrawCross( &con.buttons[CON_BUTTON_CLOSE] );
++
++	// scrollback
++	Con_BevelARGB( &w->text, CON_CS_LIST, false );
++	Con_DrawScrollbar();
++
++	textLeft = w->text.left + w->px * 2;
++	con.draw_lastline = -1;
++
++	if( CON_LINES_COUNT > 0 )
++	{
++		// Con_DrawConsoleLine draws the lines that start below safe.top + charHeight
++		textsafe.left = textLeft - con.curFont->charWidths[' '];
++		textsafe.right = w->text.right;
++		textsafe.top = w->text.top + w->px - charH;
++		textsafe.bottom = w->text.bottom;
++
++		Con_LastVisibleLine( &lastline );
++		y = w->text.bottom - w->px * 2 - charH;
++
++		if( con.backscroll )
++		{
++			// red arrows show the buffer is backscrolled
++			CL_SetFontColor( con.curFont, g_color_table[1] );
++			for( int x = 0; x < con.linewidth; x += 4 )
++				CL_DrawCharacter( textLeft + ( x + 1 ) * con.curFont->charWidths[' '], y, '^', NULL, con.curFont, FONT_DRAW_NOCOLOR );
++			y -= charH;
++		}
++
++		con.draw_lastline = lastline;
++		con.draw_x = textLeft;
++		con.draw_y = y;
++
++		for( int i = lastline; ; i-- )
++		{
++			y -= Con_DrawConsoleLine( &textsafe, y, i );
++
++			// top of console buffer or text area
++			if( i == 0 || y < textsafe.top + charH )
++			{
++				con.draw_firstline = i;
++				break;
++			}
++		}
++	}
++
++	// text field and buttons
++	Con_BevelARGB( &w->input, CON_CS_LIST, false );
++
++	if( cls.key_dest == key_console )
++	{
++		int x = w->input.left + w->pad;
++		int iy = w->input.top + ( w->input.bottom - w->input.top - charH ) / 2;
++		int len = Q_strlen( con.input.buffer );
++		int adv = Field_DrawInputLine( x, iy, &con.input, 255, true );
++
++		if( con_showcompletion.value && con.input.scroll == 0 )
++		{
++			if( FBitSet( con_showcompletion.flags, FCVAR_CHANGED ))
++			{
++				Con_InputCompletion();
++				ClearBits( con_showcompletion.flags, FCVAR_CHANGED );
++			}
++
++			if( Q_strlen( con.input_completion.buffer ) > len && !Q_strncmp( con.input.buffer, con.input_completion.buffer, len ))
++			{
++				con.input_completion.scroll = len;
++				Field_DrawInputLine( x + adv, iy, &con.input_completion, 128, false );
++			}
++		}
++	}
++
++	Con_DrawWindowButton( &con.buttons[CON_BUTTON_SELECT_ALL], con_buttons[CON_BUTTON_SELECT_ALL], true );
++	Con_DrawWindowButton( &con.buttons[CON_BUTTON_COPY], con_buttons[CON_BUTTON_COPY], Con_HasSelection( ));
++	Con_DrawWindowButton( &con.buttons[CON_BUTTON_PASTE], con_buttons[CON_BUTTON_PASTE], true );
++	Con_DrawWindowButton( &con.buttons[CON_BUTTON_SUBMIT], con_buttons[CON_BUTTON_SUBMIT], true );
++
++	SCR_DrawFPS( 4 );
++	ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
++
++}
++
+ /*
+ ================
+ Con_DrawConsole
+@@ -2334,6 +2850,22 @@ static void Con_DrawSolidConsole( int lines )
+ 
+ 	if( lines <= 0 ) return;
+ 
++	const qboolean window = Con_UseWindow() && host.allow_console;
++
++	// the window floats over what is behind it, the menu stays visible like in CS 1.6
++	if( window )
++	{
++		lines = refState.height;
++
++		if( cls.state != ca_disconnected )
++		{
++			ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
++			Con_FillARGB( 0, 0, refState.width, refState.height, 0x78000000 );
++			Con_DrawWindow();
++			return;
++		}
++	}
++
+ 	// draw the background
+ 	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
+ 	ref.dllFuncs.Color4ub( 255, 255, 255, 255 ); // to prevent grab color from screenfade
+@@ -2344,6 +2876,12 @@ static void Con_DrawSolidConsole( int lines )
+ 	if( !con.curFont || !host.allow_console )
+ 		return; // nothing to draw
+ 
++	if( window )
++	{
++		Con_DrawWindow();
++		return;
++	}
++
+ 	wrect_t safe;
+ 	Con_GetSafeArea( lines, &safe );
+ 
+@@ -2433,7 +2971,8 @@ void Con_DrawConsole( void )
+ 	{
+ 		if( !cl_allow_levelshots.value && !cls.timedemo )
+ 		{
+-			if( cls.key_dest != key_console && Con_BackgroundMapActive( ))
++			// the menu shows the loading window, the console is only for who asked for it
++			if( cls.key_dest == key_menu || ( cls.key_dest != key_console && Con_BackgroundMapActive( )))
+ 				con.vislines = con.showlines = 0;
+ 			else con.vislines = con.showlines = refState.height;
+ 		}
+@@ -2566,6 +3105,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
+ 			return false;
+ 
+ 		wrect_t safe;
++
++		if( Con_UseWindow( ))
++		{
++			Con_LayoutWindow();
++
++			*x = con.win.input.left;
++			*y = con.win.input.top;
++			*w = con.win.input.right - con.win.input.left;
++			*h = con.win.input.bottom - con.win.input.top;
++			return true;
++		}
++
+ 		Con_GetSafeArea( lines, &safe );
+ 
+ 		*x = safe.left + con.curFont->charWidths[' '];
+@@ -2611,6 +3162,18 @@ void Con_RunConsole( void )
+ 
+ 	con.showlines = Con_DestHeight();
+ 
++	// the window makes room for the keyboard itself, the system must not move the screen too
++	{
++		static qboolean pan = true;
++		qboolean want = !( cls.key_dest == key_console && Con_UseWindow( ));
++
++		if( want != pan )
++		{
++			pan = want;
++			Platform_SetKeyboardPan( want );
++		}
++	}
++
+ 	float lines_per_frame = fabs( scr_conspeed.value ) * host.realframetime;
+ 
+ 	if( con.showlines < con.vislines )
+@@ -2626,7 +3189,7 @@ void Con_RunConsole( void )
+ 			con.vislines = con.showlines;
+ 	}
+ 
+-	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags, FCVAR_CHANGED ))
++	if( FBitSet( con_charset.flags|con_fontscale.flags|con_fontnum.flags|cl_charset.flags|con_oldfont.flags|con_netfont.flags, FCVAR_CHANGED ))
+ 	{
+ 		if( con_fontscale.value < 1.0f )
+ 			Cvar_DirectSet( &con_fontscale, "1" );
+@@ -2653,6 +3216,7 @@ void Con_RunConsole( void )
+ 		ClearBits( con_fontscale.flags, FCVAR_CHANGED );
+ 		ClearBits( cl_charset.flags,    FCVAR_CHANGED );
+ 		ClearBits( con_oldfont.flags,   FCVAR_CHANGED );
++		ClearBits( con_netfont.flags,   FCVAR_CHANGED );
+ 	}
+ }
+ 
+diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
+index 522373f5..acd1800b 100644
+--- a/engine/client/dll_int/cl_game.c
++++ b/engine/client/dll_int/cl_game.c
+@@ -1652,7 +1652,7 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
+ 
+ 	if( FBitSet( hud_fontscale.flags, FCVAR_CHANGED ))
+ 	{
+-		CL_FreeFont( &cls.creditsFont );
++		SCR_FreeCreditsFont();
+ 		SCR_LoadCreditsFont();
+ 
+ 		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
+diff --git a/engine/client/gamma.c b/engine/client/gamma.c
+index 65d340ce..c23d7f7d 100644
+--- a/engine/client/gamma.c
++++ b/engine/client/gamma.c
+@@ -27,11 +27,25 @@ static uint16_t lightgammatable[1024];
+ static uint16_t lineargammatable[1024];
+ static uint16_t screengammatable[1024];
+ static CVAR_DEFINE( v_direct, "direct", "0.9", 0, "direct studio lighting" );
+-static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", 0, "texgamma amount" );
+-static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", 0, "lightgamma amount" );
++static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", FCVAR_ARCHIVE, "texgamma amount, brightness of the textures (lower is brighter)" );
++static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", FCVAR_ARCHIVE, "lightgamma amount, brightness of the lightmaps (lower is brighter)" );
+ static CVAR_DEFINE( v_brightness, "brightness", "0.0", FCVAR_ARCHIVE, "brightness factor" );
+ static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount" );
+ 
++// player models get their own lighting rules, see R_EntityDynamicLight
++static CVAR_DEFINE( v_playerlight_min, "r_playerlight_min", "80", FCVAR_ARCHIVE, "minimum amount of light on player models (0-255), so they don't vanish in dark places" );
++static CVAR_DEFINE( v_playerlight_contrast, "r_playerlight_contrast", "1.4", FCVAR_ARCHIVE, "shading contrast of player models, makes their shape easier to read (1 is the original look)" );
++static CVAR_DEFINE( v_playerlight_tint, "r_playerlight_tint", "0.5", FCVAR_ARCHIVE, "how much of the colored light of the map shows on player models (0 none, 1 all)" );
++
++// limits of the gamma cvars, the original ones were 3.0
++#define GAMMA_MIN       1.8f
++#define GAMMA_MAX       6.0f
++#define TEXGAMMA_MIN    1.0f
++#define TEXGAMMA_MAX    6.0f
++#define LIGHTGAMMA_MIN  1.0f
++#define LIGHTGAMMA_MAX  6.0f
++#define BRIGHTNESS_MAX  8.0f
++
+ static void BuildGammaTable( const float gamma, const float brightness, const float texgamma, const float lightgamma )
+ {
+ 	float g1, g2, g3;
+@@ -79,42 +93,30 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
+ 	}
+ }
+ 
++static void V_ClampGammaCvar( convar_t *cv, float min, float max )
++{
++	if( cv->value < min )
++		Cvar_DirectSetValue( cv, min );
++	else if( cv->value > max )
++		Cvar_DirectSetValue( cv, max );
++}
++
+ static void V_ValidateGammaCvars( void )
+ {
+-	if( v_gamma.value < 1.8f )
+-		Cvar_DirectSet( &v_gamma, "1.8" );
+-	else if( v_gamma.value > 3.0f )
+-		Cvar_DirectSet( &v_gamma, "3" );
+-
+-	if( v_texgamma.value < 1.8f )
+-		Cvar_DirectSet( &v_texgamma, "1.8" );
+-	else if( v_texgamma.value > 3.0f )
+-		Cvar_DirectSet( &v_texgamma, "3" );
+-
+-	if( v_lightgamma.value < 1.8f )
+-		Cvar_DirectSet( &v_lightgamma, "1.8" );
+-	else if( v_lightgamma.value > 3.0f )
+-		Cvar_DirectSet( &v_lightgamma, "3" );
+-
+-	if( v_brightness.value < 0.0f )
+-		Cvar_DirectSet( &v_brightness, "0" );
+-	else if( v_brightness.value > 3.0f )
+-		Cvar_DirectSet( &v_brightness, "3" );
++	V_ClampGammaCvar( &v_gamma, GAMMA_MIN, GAMMA_MAX );
++	V_ClampGammaCvar( &v_texgamma, TEXGAMMA_MIN, TEXGAMMA_MAX );
++	V_ClampGammaCvar( &v_lightgamma, LIGHTGAMMA_MIN, LIGHTGAMMA_MAX );
++	V_ClampGammaCvar( &v_brightness, 0.0f, BRIGHTNESS_MAX );
+ }
+ 
+ void V_CheckGamma( void )
+ {
+ 	static qboolean dirty = false;
+ 
+-	// because these cvars were defined as archive
+-	// but wasn't doing anything useful
+-	// reset them into default values
+-	// this might be removed after a while
+-	if( v_direct.value == 1.0f || v_lightgamma.value == 1.0f )
+-	{
++	// "direct" was defined as archive but wasn't doing anything useful,
++	// reset it into the default value. lightgamma is a real setting again
++	if( v_direct.value == 1.0f )
+ 		Cvar_DirectSet( &v_direct, "0.9" );
+-		Cvar_DirectSet( &v_lightgamma, "2.5" );
+-	}
+ 
+ 	if( cls.scrshot_action == scrshot_envshot || cls.scrshot_action == scrshot_skyshot )
+ 	{
+@@ -166,6 +168,9 @@ void V_Init( void )
+ 	Cvar_RegisterVariable( &v_brightness );
+ 	Cvar_RegisterVariable( &v_gamma );
+ 	Cvar_RegisterVariable( &v_direct );
++	Cvar_RegisterVariable( &v_playerlight_min );
++	Cvar_RegisterVariable( &v_playerlight_contrast );
++	Cvar_RegisterVariable( &v_playerlight_tint );
+ 
+ 	// force gamma init
+ 	SetBits( v_gamma.flags, FCVAR_CHANGED );
+diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
+index 74d1a445..896da078 100644
+--- a/engine/client/parse/cl_parse.c
++++ b/engine/client/parse/cl_parse.c
+@@ -814,6 +814,9 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
+ 
+ 	cls.state = ca_connected;
+ 
++	// the loading window switches to the next stage and hides itself when the game starts
++	UI_ConnectionProgress_ParseServerInfo( "" );
++
+ 	// parse protocol version number
+ 	i = MSG_ReadLong( msg );
+ 	if( i != required_version ) // GoldSrc protocol version is 48, same as Xash3D 48
+@@ -2638,7 +2641,7 @@ void CL_ParseServerMessage( sizebuf_t *msg )
+ 		switch( cmd )
+ 		{
+ 		case svc_disconnect:
+-			CL_Drop ();
++			CL_DropWithReason( NULL );
+ 			Host_AbortCurrentFrame ();
+ 			break;
+ 		case svc_event:
+diff --git a/engine/client/parse/cl_parse_gs.c b/engine/client/parse/cl_parse_gs.c
+index 7103b84a..50d0c091 100644
+--- a/engine/client/parse/cl_parse_gs.c
++++ b/engine/client/parse/cl_parse_gs.c
+@@ -585,7 +585,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
+ 			s = MSG_ReadString( msg );
+ 			if( !COM_StringEmpty( s ))
+ 				Con_Printf( "Server issued disconnect. Reason: %s\n", s );
+-			CL_Drop ();
++			CL_DropWithReason( s );
+ 			Host_AbortCurrentFrame ();
+ 			break;
+ 		case svc_event:
+diff --git a/engine/client/vid_common.c b/engine/client/vid_common.c
+index aea8bb4a..25c26dd3 100644
+--- a/engine/client/vid_common.c
++++ b/engine/client/vid_common.c
+@@ -247,6 +247,14 @@ void VID_UpdateWindowInsets( void )
+ 	}
+ 
+ 	VID_ValidateWindowInsets( host.window_insets );
++
++	// the keyboard only matters while some text is being typed
++	// polled even when the text input is off, that is what keeps the screen shift up to date
++	host.keyboard_height = Platform_GetKeyboardHeight();
++	if( !host.textmode )
++		host.keyboard_height = 0.0f;
++	if( IS_NAN( host.keyboard_height ) || host.keyboard_height < 0.0f || host.keyboard_height > 0.8f )
++		host.keyboard_height = 0.0f;
+ }
+ 
+ void VID_Init( void )
+diff --git a/engine/common/common.h b/engine/common/common.h
+index c470af21..66b8df35 100644
+--- a/engine/common/common.h
++++ b/engine/common/common.h
+@@ -304,6 +304,7 @@ typedef struct host_parm_s
+ 	host_redirect_t rd; // remote console
+ 
+ 	float window_insets[4]; // safe area insets: left, top, right, bottom fractions of the window
++	float keyboard_height; // on-screen keyboard, fraction of the window height, 0 when hidden
+ 	void   *hWnd;          // main window
+ 
+ 	// command line parms
+@@ -803,6 +804,8 @@ void CL_ClearEdicts( void );
+ void CL_Crashed( void );
+ char *SV_Serverinfo( void );
+ void CL_Drop( void );
++qboolean CL_HasConnection( void ); // connecting or connected to a server
++qboolean CL_ShowErrorBox( const char *title, const char *text ); // false if the menu can't show it
+ void Con_Init( void );
+ void SCR_Init( void );
+ void SCR_UpdateScreen( void );
+@@ -912,7 +915,9 @@ qboolean NET_GetMaster( netadr_t from, uint *challenge, double *last_heartbeat )
+ qboolean NET_MasterQuery( uint32_t key, qboolean net, const char *filter );
+ qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last );
+ qboolean NET_MasterBeginRefresh( const char *filter );
++void NET_MasterResetThrottle( void );
+ int NET_MasterSecondsToRetry( void );
++qboolean NET_HasXashMaster( void );
+ void NET_MasterFrame( void );
+ void NET_MasterReceived( netadr_t from, int count );
+ #if !XASH_DEDICATED
+diff --git a/engine/common/cvar.c b/engine/common/cvar.c
+index 68742c74..55c438e7 100644
+--- a/engine/common/cvar.c
++++ b/engine/common/cvar.c
+@@ -1002,6 +1002,10 @@ qboolean Cvar_CommandWithPrivilegeCheck( convar_t *v, qboolean isPrivileged )
+ 	// perform a variable print or set
+ 	if( Cmd_Argc() == 1 )
+ 	{
++		// the player who runs a server reads its address with "ip"
++		if( !Q_strcmp( v->name, "ip" ) && NET_PrintHostAddress( ))
++			return true;
++
+ 		if( FBitSet( v->flags, FCVAR_ALLOCATED|FCVAR_EXTENDED ))
+ 			Con_Printf( "\"%s\" is \"%s\" ( ^3\"%s\"^7 )\n", v->name, v->string, v->def_string );
+ 		else Con_Printf( "\"%s\" is \"%s\"\n", v->name, v->string );
+diff --git a/engine/common/dedicated.c b/engine/common/dedicated.c
+index 4be46bd4..909d91c9 100644
+--- a/engine/common/dedicated.c
++++ b/engine/common/dedicated.c
+@@ -62,6 +62,16 @@ void CL_Drop( void )
+ 
+ }
+ 
++qboolean CL_HasConnection( void )
++{
++	return false;
++}
++
++qboolean CL_ShowErrorBox( const char *title, const char *text )
++{
++	return false;
++}
++
+ void CL_ClearEdicts( void )
+ {
+ 
+diff --git a/engine/common/host.c b/engine/common/host.c
+index 42ae8050..483dc52a 100644
+--- a/engine/common/host.c
++++ b/engine/common/host.c
+@@ -689,6 +689,7 @@ void GAME_EXPORT Host_Error( const char *error, ... )
+ 	static char	hosterror1[MAX_SYSPATH];
+ 	static char	hosterror2[MAX_SYSPATH];
+ 	static qboolean	recursive = false;
++	qboolean	show_in_menu = false;
+ 	va_list		argptr;
+ 
+ 	va_start( argptr, error );
+@@ -718,6 +719,8 @@ void GAME_EXPORT Host_Error( const char *error, ... )
+ 		UI_SetActiveMenu( false );
+ 		Key_SetKeyDest( key_console );
+ 	}
++	else if( CL_HasConnection( ))
++		show_in_menu = true; // after the connection is dropped, so the window stays on top of the menu
+ 	else Platform_MessageBox( "Host Error", hosterror1, true );
+ 
+ 	if( recursive )
+@@ -737,6 +740,9 @@ void GAME_EXPORT Host_Error( const char *error, ... )
+ 	SV_Shutdown( "Server was killed due to an error\n" );
+ 	CL_Drop(); // drop clients
+ 
++	if( show_in_menu && !CL_ShowErrorBox( "Error", hosterror1 ))
++		Platform_MessageBox( "Host Error", hosterror1, true );
++
+ 	// recreate world if needs
+ 	CL_ClearEdicts ();
+ 
+diff --git a/engine/common/masterlist.c b/engine/common/masterlist.c
+index 2cf15e44..edf81db6 100644
+--- a/engine/common/masterlist.c
++++ b/engine/common/masterlist.c
+@@ -67,7 +67,12 @@ static struct masterlist_s
+ 	// GoldSrc (Steam) masters drop clients that ask too often, see NET_MasterBeginRefresh
+ 	qboolean gs_queried;
+ 	qboolean gs_skip;
++	qboolean gs_got_list; // some GoldSrc master answered the last refresh with servers
+ 	double gs_last_query;
++
++	// a master that can't be resolved is tried again for a while, see NET_MasterBeginRefresh
++	double resolve_until;
++	qboolean retry_noname;
+ } ml;
+ 
+ static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat to console" );
+@@ -76,7 +81,8 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
+ 
+ #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
+ #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
+-#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (10.0f)  // negative cache: 10 seconds, a phone often has no network yet when the game starts
++#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (3.0f)   // negative cache: 3 seconds, a phone often has no network yet when the game starts
++#define MASTER_RESOLVE_RETRY_SECONDS    (15.0)   // a refresh keeps trying to resolve the masters this long
+ #define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
+ #define MASTER_PAGE_DELAY               0.25     // seconds between two batch requests, masters ignore clients that ask in a burst
+ #define MASTER_FIRST_SEED               "0.0.0.0:0"
+@@ -202,7 +208,14 @@ static qboolean NET_SendToMasters( netsrc_t sock, size_t len, const void *data,
+ 			wait = true;
+ 			break;
+ 		case NET_EAI_NONAME:
+-			master->sent = true;
++			// no network yet or a DNS hiccup: try again for a while instead of
++			// giving up with an empty list
++			if( ml.retry_noname )
++			{
++				master->sent = false;
++				wait = true;
++			}
++			else master->sent = true;
+ 			break;
+ 		case NET_EAI_OK:
+ 			master->sent = true;
+@@ -380,7 +393,8 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+ {
+ 	qboolean throttled = false;
+ 
+-	if( ml.gs_queried && cl_master_interval.value > 0.0f &&
++	// a refresh that got nothing from the masters doesn't count, asking again is the only way to get a list
++	if( ml.gs_queried && ml.gs_got_list && cl_master_interval.value > 0.0f &&
+ 		host.realtime - ml.gs_last_query < cl_master_interval.value &&
+ 		!Q_strcmp( ml.filter, filter ))
+ 		throttled = true;
+@@ -392,7 +406,9 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+ 
+ 	// new refresh: GoldSrc masters start again from the first batch
+ 	ml.gs_queried = true;
++	ml.gs_got_list = false;
+ 	ml.gs_last_query = host.realtime;
++	ml.resolve_until = host.realtime + MASTER_RESOLVE_RETRY_SECONDS;
+ 	Q_strncpy( ml.filter, filter, sizeof( ml.filter ));
+ 
+ 	for( master_t *master = ml.head; master; master = master->next )
+@@ -408,6 +424,39 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+ 	return true;
+ }
+ 
++/*
++=================
++NET_HasXashMaster
++
++Is there a master server that can know NAT servers? (not a GoldSrc one)
++=================
++*/
++qboolean NET_HasXashMaster( void )
++{
++	for( master_t *master = ml.head; master; master = master->next )
++	{
++		if( !master->gs )
++			return true;
++	}
++
++	return false;
++}
++
++/*
++=================
++NET_MasterResetThrottle
++
++Forget when the GoldSrc masters were asked, the next refresh asks them.
++Used when there is no list to show instead.
++=================
++*/
++void NET_MasterResetThrottle( void )
++{
++	// but not for a refresh button that is pressed all the time
++	if( host.realtime - ml.gs_last_query >= 5.0 )
++		ml.gs_queried = false;
++}
++
+ /*
+ =================
+ NET_MasterSecondsToRetry
+@@ -432,7 +481,10 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
+ {
+ 	char buf[512];
+ 	size_t len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), key, nat, filter, PROTO_CURRENT, NULL );
+-	qboolean wait = NET_SendToMasters( NS_CLIENT, len, buf, PROTO_CURRENT );
++	qboolean wait;
++
++	ml.retry_noname = host.realtime < ml.resolve_until;
++	wait = NET_SendToMasters( NS_CLIENT, len, buf, PROTO_CURRENT );
+ 
+ 	// goldsrc don't have nat traversal extensions
+ 	if( !nat && !ml.gs_skip )
+@@ -441,7 +493,12 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
+ 		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
+ 	}
+ 
+-	NET_MasterStaticQuery();
++	// only a refresh retries the names, the shutdown must not wait for them
++	ml.retry_noname = false;
++
++	// the static lists only have servers that accept direct connections
++	if( !nat )
++		NET_MasterStaticQuery();
+ 
+ 	if( !wait )
+ 		NET_ClearSendState();
+@@ -468,6 +525,9 @@ void NET_MasterReceived( netadr_t from, int count )
+ 	master->replies++;
+ 	master->received += count;
+ 	master->paging = false;
++
++	if( master->gs && count > 0 )
++		ml.gs_got_list = true;
+ }
+ 
+ /*
+diff --git a/engine/common/net_ws.c b/engine/common/net_ws.c
+index 06fd730b..cc983e01 100644
+--- a/engine/common/net_ws.c
++++ b/engine/common/net_ws.c
+@@ -1964,6 +1964,43 @@ void NET_GetLocalAddress( netadr_t *ip4, netadr_t *ip6 )
+ 	}
+ }
+ 
++/*
++====================
++NET_PrintHostAddress
++
++Address of a server that this player runs, for the "ip" command.
++Players that join the server don't get it from the list, the server info or the console.
++Returns false when there is nothing to show, the cvar is printed then.
++====================
++*/
++qboolean NET_PrintHostAddress( void )
++{
++	netadr_t ip4, ip6;
++	qboolean printed = false;
++
++	if( Host_IsDedicated() || !SV_Active() )
++		return false;
++
++	NET_GetLocalAddress( &ip4, &ip6 );
++
++	if( NET_NetadrType( &ip4 ) == NA_IP )
++	{
++		Con_Printf( "ip: %s\n", NET_AdrToString( ip4 ));
++		printed = true;
++	}
++
++	if( NET_NetadrType( &ip6 ) == NA_IP6 )
++	{
++		Con_Printf( "ip6: %s\n", NET_AdrToString( ip6 ));
++		printed = true;
++	}
++
++	if( printed )
++		Con_Printf( "This is the address of this device. Behind a router or mobile data the public IP can't be known from the game.\n" );
++
++	return printed;
++}
++
+ /*
+ ====================
+ NET_Init
+diff --git a/engine/common/net_ws.h b/engine/common/net_ws.h
+index d7cbec47..eaf95e9c 100644
+--- a/engine/common/net_ws.h
++++ b/engine/common/net_ws.h
+@@ -85,6 +85,7 @@ static inline qboolean NET_IsLocalAddress( netadr_t adr )
+ }
+ 
+ void NET_GetLocalAddress( netadr_t *ip4, netadr_t *ip6 );
++qboolean NET_PrintHostAddress( void );
+ 
+ #if !XASH_DEDICATED
+ size_t CL_GetSplitSize( void );
+diff --git a/engine/platform/android/android.c b/engine/platform/android/android.c
+index e2d1a38c..cf00a072 100644
+--- a/engine/platform/android/android.c
++++ b/engine/platform/android/android.c
+@@ -35,6 +35,8 @@ struct jnimethods_s
+ 	jmethodID getAndroidID;
+ 	jmethodID saveAndroidID;
+ 	jmethodID getWindowInsets;
++	jmethodID getKeyboardHeight;
++	jmethodID setKeyboardPan;
+ 	jmethodID setRenderSize;
+ } jni;
+ 
+@@ -53,6 +55,12 @@ void Android_Init( void )
+ 	jni.setRenderSize = (*jni.env)->GetMethodID( jni.env, jni.actcls, "setRenderSize", "(II)V" );
+ 	if( !jni.setRenderSize )
+ 		(*jni.env)->ExceptionClear( jni.env ); // a missing method must not break the next JNI calls
++	jni.getKeyboardHeight = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getKeyboardHeight", "()F" );
++	if( !jni.getKeyboardHeight )
++		(*jni.env)->ExceptionClear( jni.env );
++	jni.setKeyboardPan = (*jni.env)->GetMethodID( jni.env, jni.actcls, "setKeyboardPan", "(Z)V" );
++	if( !jni.setKeyboardPan )
++		(*jni.env)->ExceptionClear( jni.env );
+ #endif // !XASH_SDL
+ }
+ 
+@@ -150,6 +158,36 @@ void Android_GetWindowInsets( float insets[4] )
+ 	(*jni.env)->DeleteLocalRef( jni.env, result );
+ }
+ 
++/*
++========================
++Android_GetKeyboardHeight
++
++Height of the on-screen keyboard as a fraction of the window, 0 if it is hidden
++========================
++*/
++float Android_GetKeyboardHeight( void )
++{
++	if( !jni.env || !jni.activity || !jni.getKeyboardHeight )
++		return 0.0f;
++
++	return (*jni.env)->CallFloatMethod( jni.env, jni.activity, jni.getKeyboardHeight );
++}
++
++/*
++========================
++Android_SetKeyboardPan
++
++Turns on or off the shift of the screen that keeps the text field above the keyboard
++========================
++*/
++void Android_SetKeyboardPan( qboolean enable )
++{
++	if( !jni.env || !jni.activity || !jni.setKeyboardPan )
++		return;
++
++	(*jni.env)->CallVoidMethod( jni.env, jni.activity, jni.setKeyboardPan, enable ? JNI_TRUE : JNI_FALSE );
++}
++
+ /*
+ ========================
+ Android_SetRenderSize
+diff --git a/engine/platform/platform.h b/engine/platform/platform.h
+index 88141ad8..66daf558 100644
+--- a/engine/platform/platform.h
++++ b/engine/platform/platform.h
+@@ -105,6 +105,8 @@ void Android_SaveID( const char *id );
+ void Android_Init( void );
+ void *Android_GetNativeObject( const char *name );
+ void Android_GetWindowInsets( float insets[4] );
++float Android_GetKeyboardHeight( void );
++void Android_SetKeyboardPan( qboolean enable );
+ void Android_SetRenderSize( int width, int height );
+ void Android_Shutdown( void );
+ #endif
+@@ -655,4 +657,22 @@ static inline void Platform_GetWindowInsets( void *window, float insets[4] )
+ }
+ #endif
+ 
++// height of the on-screen keyboard as a fraction of the window, 0 if it is hidden
++static inline float Platform_GetKeyboardHeight( void )
++{
++#if XASH_ANDROID && !XASH_DEDICATED
++	return Android_GetKeyboardHeight();
++#else
++	return 0.0f;
++#endif
++}
++
++// the system moves the screen up to keep the text field visible, an UI that makes room for the keyboard on its own turns it off
++static inline void Platform_SetKeyboardPan( qboolean enable )
++{
++#if XASH_ANDROID && !XASH_DEDICATED
++	Android_SetKeyboardPan( enable );
++#endif
++}
++
+ #endif // PLATFORM_H
+diff --git a/engine/ref_api.h b/engine/ref_api.h
+index da6e558b..89825bd5 100644
+--- a/engine/ref_api.h
++++ b/engine/ref_api.h
+@@ -689,6 +689,9 @@ typedef int (*REFAPI)( int version, ref_interface_t *pFunctionTable, ref_api_t*
+ 	ENGINE_SHARED_CVAR_NAME( f, vid_brightness, brightness ) \
+ 	ENGINE_SHARED_CVAR_NAME( f, v_lightgamma, lightgamma ) \
+ 	ENGINE_SHARED_CVAR_NAME( f, v_direct, direct ) \
++	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_min, r_playerlight_min ) \
++	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_contrast, r_playerlight_contrast ) \
++	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_tint, r_playerlight_tint ) \
+ 	ENGINE_SHARED_CVAR( f, r_showtextures ) \
+ 	ENGINE_SHARED_CVAR( f, r_showtextures_zoom ) \
+ 	ENGINE_SHARED_CVAR( f, r_speeds ) \
+diff --git a/engine/server/sv_client.c b/engine/server/sv_client.c
+index 3bf32ac9..3dc42bcb 100644
+--- a/engine/server/sv_client.c
++++ b/engine/server/sv_client.c
+@@ -1049,6 +1049,7 @@ static void SV_Info( netadr_t from, int protocolVersion )
+ 		Info_SetValueForKeyf( s, "maxcl", sizeof( s ), "%i", svs.maxclients );
+ 		Info_SetValueForKey( s, "gamedir", GI->gamefolder, sizeof( s ));
+ 		Info_SetValueForKey( s, "password", SV_HavePassword() ? "1" : "0", sizeof( s ));
++		Info_SetValueForKey( s, "type", Host_IsDedicated() ? "d" : "l", sizeof( s )); // dedicated or listen server
+ 
+ 		// write host last so we can try to cut off too long hostnames
+ 		// TODO: value size limit for infostrings
+diff --git a/ref/common/ref_light.c b/ref/common/ref_light.c
+index dd01c0fa..9d9c94ab 100644
+--- a/ref/common/ref_light.c
++++ b/ref/common/ref_light.c
+@@ -14,6 +14,7 @@ GNU General Public License for more details.
+ */
+ 
+ #include "ref_common.h"
++#include "crtlib.h"
+ #include "xash3d_mathlib.h"
+ #include "enginefeatures.h"
+ #include "pm_local.h"
+@@ -489,6 +490,82 @@ void R_GatherPlayerLight( cl_entity_t *view )
+ 	gEngfuncs.SetLocalLightLevel(( c.r + c.g + c.b ) / 3 );
+ }
+ 
++/*
++===============
++R_IsPlayerModel
++
++players and the weapons they hold
++===============
++*/
++static qboolean R_IsPlayerModel( const cl_entity_t *ent )
++{
++	if( ent->player )
++		return true;
++
++	if( ent->model && ent->model->type == mod_studio && Q_stristr( ent->model->name, "models/player/" ))
++		return true;
++
++	return false;
++}
++
++/*
++===============
++R_AdjustPlayerLight
++
++Players in dark or colored places melt into the map, because they are lit with
++the light of the floor below them. Keep a minimum of light on them, give the
++shading more contrast and let only a part of the colored light through
++===============
++*/
++static void R_AdjustPlayerLight( alight_t *plight )
++{
++	const float minlight = bound( 0.0f, v_playerlight_min->value, 255.0f );
++	const float contrast = bound( 1.0f, v_playerlight_contrast->value, 4.0f );
++	const float tint = bound( 0.0f, v_playerlight_tint->value, 1.0f );
++	float ambient = plight->ambientlight;
++	float shade = plight->shadelight;
++	float total = ambient + shade;
++
++	// more contrast: move light from the ambient to the directional part, keeping the total
++	if( contrast > 1.0f && ambient > 0.0f && shade > 0.0f && total > 0.0f )
++	{
++		float ratio = ( shade / ambient ) * contrast;
++
++		shade = total * ratio / ( 1.0f + ratio );
++		ambient = total - shade;
++	}
++
++	// not darker than the minimum, keep the proportions
++	if( total < minlight )
++	{
++		if( total > 1.0f )
++		{
++			float k = minlight / total;
++			ambient *= k;
++			shade *= k;
++		}
++		else
++		{
++			ambient = minlight * 0.6f;
++			shade = minlight * 0.4f;
++		}
++	}
++
++	// the same limits as in the entity light
++	if( ambient > 128.0f )
++		ambient = 128.0f;
++
++	if( ambient + shade > 255.0f )
++		shade = 255.0f - ambient;
++
++	plight->ambientlight = ambient;
++	plight->shadelight = shade;
++
++	// color: from white (neutral) up to the color of the light
++	for( int i = 0; i < 3; i++ )
++		plight->color[i] = 1.0f + ( plight->color[i] - 1.0f ) * tint;
++}
++
+ /*
+ ===============
+ R_EntityDynamicLight
+@@ -682,6 +759,9 @@ void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_wor
+ 		plight->shadelight = 255 - plight->ambientlight;
+ 
+ 	VectorNormalize2( lightDir, plight->plightvec );
++
++	if( R_IsPlayerModel( ent ))
++		R_AdjustPlayerLight( plight );
+ }
+ 
+ /*
