@@ -1,111 +1,3 @@
-diff --git a/android/app/proguard-rules.pro b/android/app/proguard-rules.pro
-index 92036ef3..55c16423 100644
---- a/android/app/proguard-rules.pro
-+++ b/android/app/proguard-rules.pro
-@@ -29,6 +29,8 @@
-     java.lang.String[] getAssetsList(boolean, java.lang.String);
-     android.content.res.AssetManager getAssets(boolean);
-     void setRenderSize(int, int);
-+    float getKeyboardHeight();
-+    void setKeyboardPan(boolean);
- }
- 
- -keep,includedescriptorclasses,allowoptimization class org.libsdl.app.SDLInputConnection {
-diff --git a/android/app/src/main/java/su/xash/engine/XashActivity.java b/android/app/src/main/java/su/xash/engine/XashActivity.java
-index c9db1efb..8c82c50b 100644
---- a/android/app/src/main/java/su/xash/engine/XashActivity.java
-+++ b/android/app/src/main/java/su/xash/engine/XashActivity.java
-@@ -238,6 +238,16 @@ public class XashActivity extends SDLActivity {
- 		return mWindowInsets;
- 	}
- 
-+	// fraction of the window height the keyboard covers, the engine moves its console above it
-+	private float getKeyboardHeight() {
-+		return SoftKeyboardPan.getKeyboardFraction();
-+	}
-+
-+	// the engine lays the keyboard out on its own, don't shift the screen as well
-+	private void setKeyboardPan(boolean enable) {
-+		SoftKeyboardPan.setPanEnabled(enable);
-+	}
-+
- 	private void updateWindowInsets(View surface, WindowInsets insets) {
- 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P)
- 			return;
-diff --git a/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java b/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
-index 81b07eb0..337e90ff 100644
---- a/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
-+++ b/android/app/src/main/java/su/xash/engine/util/SoftKeyboardPan.java
-@@ -2,7 +2,9 @@ package su.xash.engine.util;
- 
- import android.app.Activity;
- import android.graphics.Rect;
-+import android.os.Build;
- import android.view.View;
-+import android.view.WindowInsets;
- import android.widget.FrameLayout;
- 
- public class SoftKeyboardPan {
-@@ -16,7 +18,34 @@ public class SoftKeyboardPan {
- 	// To use this class, simply invoke assistActivity() on an Activity that already has its content view set.
- 
- 	public static void assistActivity(Activity activity) {
--		new SoftKeyboardPan(activity);
-+		sInstance = new SoftKeyboardPan(activity);
-+	}
-+
-+	private static volatile SoftKeyboardPan sInstance;
-+	private static volatile boolean sPanEnabled = true;
-+	private static volatile float sKeyboardFraction = 0.0f;
-+
-+	// how much of the screen the keyboard covers, 0 when it's hidden. Read from the engine thread
-+	//
-+	// The layout listener doesn't fire on every device when the keyboard shows up over a
-+	// fullscreen window, so every poll also asks the UI thread to measure it again
-+	public static float getKeyboardFraction() {
-+		final SoftKeyboardPan self = sInstance;
-+		if (self != null) {
-+			self.mChildOfContent.post(self::panChildOfContent);
-+		}
-+
-+		return sKeyboardFraction;
-+	}
-+
-+	// UI that places itself above the keyboard (the console) turns the shift off
-+	public static void setPanEnabled(boolean enabled) {
-+		sPanEnabled = enabled;
-+
-+		final SoftKeyboardPan self = sInstance;
-+		if (self != null) {
-+			self.mChildOfContent.post(self::panChildOfContent);
-+		}
- 	}
- 
- 	private final View mChildOfContent;
-@@ -33,8 +62,22 @@ public class SoftKeyboardPan {
- 		int keyboardHeight = fullHeight - usableHeight;
- 		int offset = 0;
- 
-+		// Android 11+ tells the keyboard height directly, even when the window isn't resized
-+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-+			WindowInsets insets = mChildOfContent.getRootWindowInsets();
-+
-+			if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
-+				int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-+				keyboardHeight = Math.max(keyboardHeight, ime);
-+				usableHeight = Math.min(usableHeight, fullHeight - ime);
-+			}
-+		}
-+
- 		// keyboard probably just became visible, if it covers more than a quarter of the screen
--		if (keyboardHeight > (fullHeight / 4)) {
-+		boolean visible = keyboardHeight > (fullHeight / 4);
-+		sKeyboardFraction = visible && fullHeight > 0 ? keyboardHeight / (float) fullHeight : 0.0f;
-+
-+		if (visible && sPanEnabled) {
- 			offset = Math.max(getFocusBottom(fullHeight) - usableHeight, 0);
- 			offset = Math.min(offset, keyboardHeight);
- 		}
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
 index cda1fd94..ace762c1 100644
 --- a/engine/client/cl_main.c
@@ -977,7 +869,7 @@ index 74220429..60bb40a0 100644
  		string charsetFnt;
  
 diff --git a/engine/client/client.h b/engine/client/client.h
-index dab15169..10677fd1 100644
+index dab15169..8f45c102 100644
 --- a/engine/client/client.h
 +++ b/engine/client/client.h
 @@ -738,6 +738,7 @@ extern convar_t	cl_levelshot_name;
@@ -1007,8 +899,16 @@ index dab15169..10677fd1 100644
  void SCR_MakeScreenShot( void );
  void SCR_MakeLevelShot( void );
  void SCR_NetSpeeds( void );
+@@ -1157,6 +1163,7 @@ void Con_RunConsole( void );
+ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h );
+ qboolean Con_IsButtonAt( int x, int y );
+ void Con_MouseMove( int x, int y );
++void Con_ResizeMove( int x, int y );
+ void Con_DrawConsole( void );
+ void Con_DrawVersion( void );
+ int Con_UtfProcessChar( int in );
 diff --git a/engine/client/console.c b/engine/client/console.c
-index 8afd70bd..30a08bdf 100644
+index 8afd70bd..5bad94c8 100644
 --- a/engine/client/console.c
 +++ b/engine/client/console.c
 @@ -21,6 +21,7 @@ GNU General Public License for more details.
@@ -1019,16 +919,17 @@ index 8afd70bd..30a08bdf 100644
  #include "utflib.h"
  
  static CVAR_DEFINE_AUTO( scr_conspeed, "600", FCVAR_ARCHIVE, "console moving speed" );
-@@ -30,6 +31,8 @@ static CVAR_DEFINE_AUTO( con_fontrender, "2", FCVAR_ARCHIVE, "console font rende
+@@ -30,6 +31,9 @@ static CVAR_DEFINE_AUTO( con_fontrender, "2", FCVAR_ARCHIVE, "console font rende
  static CVAR_DEFINE_AUTO( con_charset, "cp1251", FCVAR_ARCHIVE, "console font charset (only cp1251 supported now)" );
  static CVAR_DEFINE_AUTO( con_fontscale, "1.0", FCVAR_ARCHIVE, "scale font texture" );
  static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number (0, 1 or 2), -1 for autoselect" );
-+CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, that makes room for the on-screen keyboard" );
++CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, with a bar at its bottom edge to change its height" );
++static CVAR_DEFINE_AUTO( con_winbottom, "0.89", FCVAR_ARCHIVE, "bottom edge of the console window as a fraction of the screen height (drag the bar of the window to change it)" );
 +CVAR_DEFINE_AUTO( con_netfont, "1", FCVAR_ARCHIVE, "use the net graph font (font 0 of fonts.wad) for the console, chat, kill feed and HUD text" );
  static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
  static CVAR_DEFINE_AUTO( scr_drawversion, "1", FCVAR_ARCHIVE, "draw version in menu or screenshots, doesn't affect console" );
  static CVAR_DEFINE_AUTO( con_oldfont, "0", 0, "use legacy font from gfx.wad, might be missing or broken" );
-@@ -75,6 +78,12 @@ enum
+@@ -75,6 +79,13 @@ enum
  	CON_BUTTON_SELECT_ALL,
  	CON_BUTTON_COPY,
  	CON_BUTTON_PASTE,
@@ -1038,14 +939,16 @@ index 8afd70bd..30a08bdf 100644
 +	CON_BUTTON_SB_UP,
 +	CON_BUTTON_SB_DOWN,
 +	CON_BUTTON_SB_TRACK,
++	CON_BUTTON_RESIZE, // bar at the bottom edge of the window, drag it to change the height
  	CON_BUTTON_COUNT
  };
  
-@@ -83,8 +92,30 @@ static const char *const con_buttons[CON_BUTTON_COUNT] =
+@@ -83,8 +94,31 @@ static const char *const con_buttons[CON_BUTTON_COUNT] =
  	"Select all",
  	"Copy",
  	"Paste",
 +	"Submit",
++	"",
 +	"",
 +	"",
 +	"",
@@ -1072,15 +975,21 @@ index 8afd70bd..30a08bdf 100644
  typedef struct
  {
  	string		szNotify;
-@@ -175,6 +206,7 @@ typedef struct
+@@ -175,7 +209,13 @@ typedef struct
  	int draw_y; // top of the last line
  
  	wrect_t buttons[CON_BUTTON_COUNT];
 +	con_window_t win; // CS 1.6 style window, from the last layout
  	int mouse_x, mouse_y;
++
++	// dragging the bar of the window
++	qboolean resizing;
++	int resize_grab; // finger position below the bottom edge of the window
++	int resize_backscroll; // scrolling the finger motion would have caused
  } console_t;
  
-@@ -521,6 +553,140 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
+ static console_t		con;
+@@ -521,6 +561,124 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
  	rc->bottom = Q_min( lines, refState.height - (int)( refState.height * host.window_insets[3] ));
  }
  
@@ -1098,21 +1007,6 @@ index 8afd70bd..30a08bdf 100644
 +
 +/*
 +================
-+Con_KeyboardTop
-+
-+where the on-screen keyboard begins, the window has to stay above it
-+================
-+*/
-+static int Con_KeyboardTop( void )
-+{
-+	if( cls.key_dest == key_console && host.keyboard_height > 0.0f )
-+		return (int)( refState.height * ( 1.0f - host.keyboard_height ));
-+
-+	return refState.height;
-+}
-+
-+/*
-+================
 +Con_LayoutWindow
 +
 +places the window, the text area and the buttons
@@ -1123,9 +1017,8 @@ index 8afd70bd..30a08bdf 100644
 +	con_window_t *w = &con.win;
 +	const int charH = con.curFont->charHeight;
 +	const int charW = con.curFont->charWidths[' '];
-+	const qboolean keyboard = Con_KeyboardTop() < refState.height;
 +	wrect_t safe;
-+	int marginX, marginY, top, bottom, size, x;
++	int marginX, marginY, top, bottom, maxBottom, minBottom, grip, size, x;
 +
 +	Con_GetSafeArea( refState.height, &safe );
 +
@@ -1137,21 +1030,16 @@ index 8afd70bd..30a08bdf 100644
 +
 +	top = safe.top + marginY;
 +
-+	if( keyboard )
-+	{
-+		// take what the keyboard leaves
-+		bottom = Con_KeyboardTop() - w->px * 2;
-+		top = Q_min( top, safe.top + w->px * 2 );
-+	}
-+	else
-+	{
-+		// the bottom left corner closes the console on touch screens, keep it free
-+		bottom = Q_min( safe.bottom - marginY, (int)( refState.height * 0.89f ));
-+	}
++	// the bar at the bottom edge of the window
++	grip = charH + w->px * 4;
++
++	// the bottom left corner closes the console on touch screens, keep it free
++	maxBottom = Q_min( safe.bottom - marginY, (int)( refState.height * 0.89f ));
 +
 +	// never too small to be useful
-+	if( bottom - top < charH * 9 )
-+		top = Q_max( safe.top, bottom - charH * 9 );
++	minBottom = Q_min( maxBottom, top + charH * 12 + grip + w->pad * 3 );
++
++	bottom = bound( minBottom, (int)( refState.height * con_winbottom.value ), maxBottom );
 +
 +	w->window.left = safe.left + marginX;
 +	w->window.right = safe.right - marginX;
@@ -1171,8 +1059,13 @@ index 8afd70bd..30a08bdf 100644
 +	con.buttons[CON_BUTTON_CLOSE].bottom = con.buttons[CON_BUTTON_CLOSE].top + size;
 +
 +	// bottom row: text field and buttons
-+	w->input.top = w->window.bottom - w->pad - ( charH + w->px * 6 );
-+	w->input.bottom = w->window.bottom - w->pad;
++	con.buttons[CON_BUTTON_RESIZE].left = w->window.left + w->pad;
++	con.buttons[CON_BUTTON_RESIZE].right = w->window.right - w->pad;
++	con.buttons[CON_BUTTON_RESIZE].bottom = w->window.bottom - w->pad;
++	con.buttons[CON_BUTTON_RESIZE].top = con.buttons[CON_BUTTON_RESIZE].bottom - grip;
++
++	w->input.bottom = con.buttons[CON_BUTTON_RESIZE].top - w->pad;
++	w->input.top = w->input.bottom - ( charH + w->px * 6 );
 +
 +	// from the right: submit, paste, copy, select all
 +	{
@@ -1221,7 +1114,7 @@ index 8afd70bd..30a08bdf 100644
  /*
  ================
  Con_LayoutButtons
-@@ -529,12 +695,22 @@ Con_LayoutButtons
+@@ -529,12 +687,22 @@ Con_LayoutButtons
  */
  static void Con_LayoutButtons( const wrect_t *safe )
  {
@@ -1245,7 +1138,7 @@ index 8afd70bd..30a08bdf 100644
  	{
  		wrect_t *rc = &con.buttons[i];
  		int width;
-@@ -574,10 +750,19 @@ static void Con_CheckResize( void )
+@@ -574,10 +742,19 @@ static void Con_CheckResize( void )
  	if( con.curFont )
  	{
  		Con_LayoutButtons( &safe );
@@ -1268,7 +1161,7 @@ index 8afd70bd..30a08bdf 100644
  
  	if( width == con.linewidth )
  		return;
-@@ -711,7 +896,9 @@ static void Con_LoadConchars( void )
+@@ -711,7 +888,9 @@ static void Con_LoadConchars( void )
  
  	// select properly fontsize
  	int fontSize;
@@ -1279,7 +1172,7 @@ index 8afd70bd..30a08bdf 100644
  		fontSize = con_fontnum.value;
  	else if( refState.width <= 640 )
  		fontSize = 0;
-@@ -724,6 +911,27 @@ static void Con_LoadConchars( void )
+@@ -724,6 +903,27 @@ static void Con_LoadConchars( void )
  
  	// sets the current font
  	con.curFont = &con.chars[fontSize];
@@ -1307,16 +1200,61 @@ index 8afd70bd..30a08bdf 100644
  }
  
  /*
-@@ -891,6 +1099,8 @@ void Con_Init( void )
+@@ -891,6 +1091,9 @@ void Con_Init( void )
  	Cvar_RegisterVariable( &con_fontscale );
  	Cvar_RegisterVariable( &con_fontrender );
  	Cvar_RegisterVariable( &con_fontnum );
 +	Cvar_RegisterVariable( &con_netfont );
 +	Cvar_RegisterVariable( &con_cs16 );
++	Cvar_RegisterVariable( &con_winbottom );
  	Cvar_RegisterVariable( &con_color );
  	Cvar_RegisterVariable( &scr_drawversion );
  	Cvar_RegisterVariable( &con_oldfont );
-@@ -1831,6 +2041,40 @@ void Con_MouseMove( int x, int y )
+@@ -1808,7 +2011,42 @@ Con_IsButtonAt
+ */
+ qboolean Con_IsButtonAt( int x, int y )
+ {
+-	return cls.key_dest == key_console && Con_ButtonAt( x, y ) >= 0;
++	if( cls.key_dest != key_console )
++		return false;
++
++	// the finger can leave the bar while it is moved, that isn't a tap on the text
++	if( con.resizing )
++		return true;
++
++	return Con_ButtonAt( x, y ) >= 0;
++}
++
++/*
++================
++Con_ResizeMove
++
++follows the finger or the mouse while the bar of the window is dragged
++called with every pointer movement, the bottom edge goes up or down with it
++================
++*/
++void Con_ResizeMove( int x, int y )
++{
++	int bottom;
++
++	if( !con.resizing )
++		return;
++
++	if( cls.key_dest != key_console || !Key_IsDown( K_MOUSE1 ))
++	{
++		con.resizing = false;
++		return;
++	}
++
++	// the same motion also scrolls the text, keep it where it was
++	con.backscroll = con.resize_backscroll;
++
++	bottom = y - con.resize_grab;
++	Cvar_SetValue( con_winbottom.name, bound( 0.1f, bottom / (float)refState.height, 0.89f ));
+ }
+ 
+ /*
+@@ -1831,6 +2069,40 @@ void Con_MouseMove( int x, int y )
  		con.sel.dragging = false;
  }
  
@@ -1357,7 +1295,7 @@ index 8afd70bd..30a08bdf 100644
  /*
  ================
  Con_MouseClick
-@@ -1851,6 +2095,21 @@ static void Con_MouseClick( void )
+@@ -1851,6 +2123,26 @@ static void Con_MouseClick( void )
  		Field_Paste( &con.input );
  		Con_InputCompletion();
  		return;
@@ -1376,10 +1314,15 @@ index 8afd70bd..30a08bdf 100644
 +	case CON_BUTTON_SB_TRACK:
 +		Con_ScrollToY( con.mouse_y );
 +		return;
++	case CON_BUTTON_RESIZE:
++		con.resizing = true;
++		con.resize_grab = con.mouse_y - con.win.window.bottom;
++		con.resize_backscroll = con.backscroll;
++		return;
  	}
  
  	Con_ClearSelection();
-@@ -2316,6 +2575,263 @@ static void Con_LastVisibleLine( int *lastline )
+@@ -2316,6 +2608,301 @@ static void Con_LastVisibleLine( int *lastline )
  	con.backscroll = lines_seen - 1;
  }
  
@@ -1470,6 +1413,39 @@ index 8afd70bd..30a08bdf 100644
 +
 +/*
 +================
++Con_DrawResizeBar
++
++the bar at the bottom of the window with three grip lines and an arrow on each side
++================
++*/
++static void Con_DrawResizeBar( void )
++{
++	const wrect_t *rc = &con.buttons[CON_BUTTON_RESIZE];
++	const int t = con.win.px;
++	const int cx = ( rc->left + rc->right ) / 2;
++	const int cy = ( rc->top + rc->bottom ) / 2;
++	const int half = Q_max( ( rc->right - rc->left ) / 8, t * 8 );
++	const int arrow = rc->bottom - rc->top;
++	wrect_t box;
++
++	Con_BevelARGB( rc, con.resizing ? CON_CS_THUMB : CON_CS_BG, !con.resizing );
++
++	for( int i = -1; i <= 1; i++ )
++		Con_FillARGB( cx - half, cy + i * t * 2 - t / 2, half * 2, t, con.resizing ? 0xFFFFFFFF : CON_CS_HI );
++
++	// up arrow on the left, down arrow on the right
++	box = *rc;
++	box.left = cx - half - arrow * 2;
++	box.right = box.left + arrow;
++	Con_DrawArrow( &box, true );
++
++	box.left = cx + half + arrow;
++	box.right = box.left + arrow;
++	Con_DrawArrow( &box, false );
++}
++
++/*
++================
 +Con_DrawCross
 +
 +the close button glyph
@@ -1540,6 +1516,10 @@ index 8afd70bd..30a08bdf 100644
 +	const rgba_t white = { 255, 255, 255, 255 };
 +	wrect_t textsafe;
 +	int y, lastline, textLeft;
++
++	// the finger was lifted
++	if( con.resizing && ( cls.key_dest != key_console || !Key_IsDown( K_MOUSE1 )))
++		con.resizing = false;
 +
 +	Con_LayoutWindow();
 +
@@ -1634,6 +1614,7 @@ index 8afd70bd..30a08bdf 100644
 +	Con_DrawWindowButton( &con.buttons[CON_BUTTON_COPY], con_buttons[CON_BUTTON_COPY], Con_HasSelection( ));
 +	Con_DrawWindowButton( &con.buttons[CON_BUTTON_PASTE], con_buttons[CON_BUTTON_PASTE], true );
 +	Con_DrawWindowButton( &con.buttons[CON_BUTTON_SUBMIT], con_buttons[CON_BUTTON_SUBMIT], true );
++	Con_DrawResizeBar();
 +
 +	SCR_DrawFPS( 4 );
 +	ref.dllFuncs.Color4ub( 255, 255, 255, 255 );
@@ -1643,7 +1624,7 @@ index 8afd70bd..30a08bdf 100644
  /*
  ================
  Con_DrawConsole
-@@ -2334,6 +2850,22 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2334,6 +2921,22 @@ static void Con_DrawSolidConsole( int lines )
  
  	if( lines <= 0 ) return;
  
@@ -1666,7 +1647,7 @@ index 8afd70bd..30a08bdf 100644
  	// draw the background
  	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
  	ref.dllFuncs.Color4ub( 255, 255, 255, 255 ); // to prevent grab color from screenfade
-@@ -2344,6 +2876,12 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2344,6 +2947,12 @@ static void Con_DrawSolidConsole( int lines )
  	if( !con.curFont || !host.allow_console )
  		return; // nothing to draw
  
@@ -1679,7 +1660,7 @@ index 8afd70bd..30a08bdf 100644
  	wrect_t safe;
  	Con_GetSafeArea( lines, &safe );
  
-@@ -2433,7 +2971,8 @@ void Con_DrawConsole( void )
+@@ -2433,7 +3042,8 @@ void Con_DrawConsole( void )
  	{
  		if( !cl_allow_levelshots.value && !cls.timedemo )
  		{
@@ -1689,7 +1670,7 @@ index 8afd70bd..30a08bdf 100644
  				con.vislines = con.showlines = 0;
  			else con.vislines = con.showlines = refState.height;
  		}
-@@ -2566,6 +3105,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
+@@ -2566,6 +3176,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
  			return false;
  
  		wrect_t safe;
@@ -1708,26 +1689,7 @@ index 8afd70bd..30a08bdf 100644
  		Con_GetSafeArea( lines, &safe );
  
  		*x = safe.left + con.curFont->charWidths[' '];
-@@ -2611,6 +3162,18 @@ void Con_RunConsole( void )
- 
- 	con.showlines = Con_DestHeight();
- 
-+	// the window makes room for the keyboard itself, the system must not move the screen too
-+	{
-+		static qboolean pan = true;
-+		qboolean want = !( cls.key_dest == key_console && Con_UseWindow( ));
-+
-+		if( want != pan )
-+		{
-+			pan = want;
-+			Platform_SetKeyboardPan( want );
-+		}
-+	}
-+
- 	float lines_per_frame = fabs( scr_conspeed.value ) * host.realframetime;
- 
- 	if( con.showlines < con.vislines )
-@@ -2626,7 +3189,7 @@ void Con_RunConsole( void )
+@@ -2626,7 +3248,7 @@ void Con_RunConsole( void )
  			con.vislines = con.showlines;
  	}
  
@@ -1736,7 +1698,7 @@ index 8afd70bd..30a08bdf 100644
  	{
  		if( con_fontscale.value < 1.0f )
  			Cvar_DirectSet( &con_fontscale, "1" );
-@@ -2653,6 +3216,7 @@ void Con_RunConsole( void )
+@@ -2653,6 +3275,7 @@ void Con_RunConsole( void )
  		ClearBits( con_fontscale.flags, FCVAR_CHANGED );
  		ClearBits( cl_charset.flags,    FCVAR_CHANGED );
  		ClearBits( con_oldfont.flags,   FCVAR_CHANGED );
@@ -1757,6 +1719,20 @@ index 522373f5..acd1800b 100644
  		SCR_LoadCreditsFont();
  
  		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
+diff --git a/engine/client/dll_int/cl_gameui.c b/engine/client/dll_int/cl_gameui.c
+index 5d9d8a77..96ac3157 100644
+--- a/engine/client/dll_int/cl_gameui.c
++++ b/engine/client/dll_int/cl_gameui.c
+@@ -72,6 +72,9 @@ void UI_KeyEvent( int key, qboolean down )
+ 
+ void UI_MouseMove( int x, int y )
+ {
++	// the finger drags the bar of the console window, this is called with every touch
++	Con_ResizeMove( x, y );
++
+ 	if( !gameui.hInstance ) return;
+ 	gameui.dllFuncs.pfnMouseMove( x, y );
+ }
 diff --git a/engine/client/gamma.c b/engine/client/gamma.c
 index 65d340ce..119c951c 100644
 --- a/engine/client/gamma.c
@@ -1933,36 +1909,11 @@ index 7103b84a..50d0c091 100644
  			Host_AbortCurrentFrame ();
  			break;
  		case svc_event:
-diff --git a/engine/client/vid_common.c b/engine/client/vid_common.c
-index aea8bb4a..dd12adc7 100644
---- a/engine/client/vid_common.c
-+++ b/engine/client/vid_common.c
-@@ -247,6 +247,12 @@ void VID_UpdateWindowInsets( void )
- 	}
- 
- 	VID_ValidateWindowInsets( host.window_insets );
-+
-+	// the keyboard only matters while some text is being typed
-+	// polled even when the text input is off, that is what keeps the screen shift up to date
-+	host.keyboard_height = Platform_GetKeyboardHeight();
-+	if( IS_NAN( host.keyboard_height ) || host.keyboard_height < 0.0f || host.keyboard_height > 0.8f )
-+		host.keyboard_height = 0.0f;
- }
- 
- void VID_Init( void )
 diff --git a/engine/common/common.h b/engine/common/common.h
-index c470af21..66b8df35 100644
+index c470af21..517484e5 100644
 --- a/engine/common/common.h
 +++ b/engine/common/common.h
-@@ -304,6 +304,7 @@ typedef struct host_parm_s
- 	host_redirect_t rd; // remote console
- 
- 	float window_insets[4]; // safe area insets: left, top, right, bottom fractions of the window
-+	float keyboard_height; // on-screen keyboard, fraction of the window height, 0 when hidden
- 	void   *hWnd;          // main window
- 
- 	// command line parms
-@@ -803,6 +804,8 @@ void CL_ClearEdicts( void );
+@@ -803,6 +803,8 @@ void CL_ClearEdicts( void );
  void CL_Crashed( void );
  char *SV_Serverinfo( void );
  void CL_Drop( void );
@@ -1971,7 +1922,7 @@ index c470af21..66b8df35 100644
  void Con_Init( void );
  void SCR_Init( void );
  void SCR_UpdateScreen( void );
-@@ -912,7 +915,9 @@ qboolean NET_GetMaster( netadr_t from, uint *challenge, double *last_heartbeat )
+@@ -912,7 +914,9 @@ qboolean NET_GetMaster( netadr_t from, uint *challenge, double *last_heartbeat )
  qboolean NET_MasterQuery( uint32_t key, qboolean net, const char *filter );
  qboolean NET_MasterQueryNextPage( netadr_t from, netadr_t last );
  qboolean NET_MasterBeginRefresh( const char *filter );
@@ -2392,105 +2343,6 @@ index d7cbec47..eaf95e9c 100644
  
  #if !XASH_DEDICATED
  size_t CL_GetSplitSize( void );
-diff --git a/engine/platform/android/android.c b/engine/platform/android/android.c
-index e2d1a38c..cf00a072 100644
---- a/engine/platform/android/android.c
-+++ b/engine/platform/android/android.c
-@@ -35,6 +35,8 @@ struct jnimethods_s
- 	jmethodID getAndroidID;
- 	jmethodID saveAndroidID;
- 	jmethodID getWindowInsets;
-+	jmethodID getKeyboardHeight;
-+	jmethodID setKeyboardPan;
- 	jmethodID setRenderSize;
- } jni;
- 
-@@ -53,6 +55,12 @@ void Android_Init( void )
- 	jni.setRenderSize = (*jni.env)->GetMethodID( jni.env, jni.actcls, "setRenderSize", "(II)V" );
- 	if( !jni.setRenderSize )
- 		(*jni.env)->ExceptionClear( jni.env ); // a missing method must not break the next JNI calls
-+	jni.getKeyboardHeight = (*jni.env)->GetMethodID( jni.env, jni.actcls, "getKeyboardHeight", "()F" );
-+	if( !jni.getKeyboardHeight )
-+		(*jni.env)->ExceptionClear( jni.env );
-+	jni.setKeyboardPan = (*jni.env)->GetMethodID( jni.env, jni.actcls, "setKeyboardPan", "(Z)V" );
-+	if( !jni.setKeyboardPan )
-+		(*jni.env)->ExceptionClear( jni.env );
- #endif // !XASH_SDL
- }
- 
-@@ -150,6 +158,36 @@ void Android_GetWindowInsets( float insets[4] )
- 	(*jni.env)->DeleteLocalRef( jni.env, result );
- }
- 
-+/*
-+========================
-+Android_GetKeyboardHeight
-+
-+Height of the on-screen keyboard as a fraction of the window, 0 if it is hidden
-+========================
-+*/
-+float Android_GetKeyboardHeight( void )
-+{
-+	if( !jni.env || !jni.activity || !jni.getKeyboardHeight )
-+		return 0.0f;
-+
-+	return (*jni.env)->CallFloatMethod( jni.env, jni.activity, jni.getKeyboardHeight );
-+}
-+
-+/*
-+========================
-+Android_SetKeyboardPan
-+
-+Turns on or off the shift of the screen that keeps the text field above the keyboard
-+========================
-+*/
-+void Android_SetKeyboardPan( qboolean enable )
-+{
-+	if( !jni.env || !jni.activity || !jni.setKeyboardPan )
-+		return;
-+
-+	(*jni.env)->CallVoidMethod( jni.env, jni.activity, jni.setKeyboardPan, enable ? JNI_TRUE : JNI_FALSE );
-+}
-+
- /*
- ========================
- Android_SetRenderSize
-diff --git a/engine/platform/platform.h b/engine/platform/platform.h
-index 88141ad8..66daf558 100644
---- a/engine/platform/platform.h
-+++ b/engine/platform/platform.h
-@@ -105,6 +105,8 @@ void Android_SaveID( const char *id );
- void Android_Init( void );
- void *Android_GetNativeObject( const char *name );
- void Android_GetWindowInsets( float insets[4] );
-+float Android_GetKeyboardHeight( void );
-+void Android_SetKeyboardPan( qboolean enable );
- void Android_SetRenderSize( int width, int height );
- void Android_Shutdown( void );
- #endif
-@@ -655,4 +657,22 @@ static inline void Platform_GetWindowInsets( void *window, float insets[4] )
- }
- #endif
- 
-+// height of the on-screen keyboard as a fraction of the window, 0 if it is hidden
-+static inline float Platform_GetKeyboardHeight( void )
-+{
-+#if XASH_ANDROID && !XASH_DEDICATED
-+	return Android_GetKeyboardHeight();
-+#else
-+	return 0.0f;
-+#endif
-+}
-+
-+// the system moves the screen up to keep the text field visible, an UI that makes room for the keyboard on its own turns it off
-+static inline void Platform_SetKeyboardPan( qboolean enable )
-+{
-+#if XASH_ANDROID && !XASH_DEDICATED
-+	Android_SetKeyboardPan( enable );
-+#endif
-+}
-+
- #endif // PLATFORM_H
 diff --git a/engine/ref_api.h b/engine/ref_api.h
 index da6e558b..89825bd5 100644
 --- a/engine/ref_api.h
