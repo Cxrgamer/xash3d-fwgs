@@ -76,7 +76,7 @@ index a1f773c..1805bf8 100755
  
  	// trying to load colors.lst
 diff --git a/BaseMenu.h b/BaseMenu.h
-index bc66d06..775ac03 100755
+index bc66d06..28a1ac7 100755
 --- a/BaseMenu.h
 +++ b/BaseMenu.h
 @@ -104,6 +104,7 @@ typedef struct
@@ -108,7 +108,11 @@ index bc66d06..775ac03 100755
  #define DLG_X ((uiStatic.width - 640) / 2 - 192) // Dialogs are 640px in width
  
  extern unsigned int	uiColorHelp;
-@@ -303,7 +311,7 @@ void UI_MobileGyro_Menu( void );
+@@ -300,10 +308,11 @@ void UI_TouchEdit_Menu( void );
+ void UI_FileDialog_Menu( void );
+ void UI_TouchButtons_GetButtonList();
+ void UI_MobileGyro_Menu( void );
++void UI_LightOptions_Menu( void );
  void UI_GamePad_Menu( void );
  void UI_GamePadGyro_Menu( void );
  void UI_Zoo_Menu( void );
@@ -117,7 +121,7 @@ index bc66d06..775ac03 100755
  
  bool UI_AdvUserOptions_IsAvailable( void );
  void UI_AdvUserOptions_Menu( void );
-@@ -313,6 +321,8 @@ void UI_InputDevices_Menu( void );
+@@ -313,6 +322,8 @@ void UI_InputDevices_Menu( void );
  
  void UI_OpenUpdatePage(bool engine , bool preferstore);
  
@@ -7550,7 +7554,7 @@ index 4bc5497..17c5618 100644
  	GetConfig();
  }
 diff --git a/menus/Gyro.cpp b/menus/Gyro.cpp
-index 1ed8bbd..ebd0fc8 100644
+index 1ed8bbd..c6db2a0 100644
 --- a/menus/Gyro.cpp
 +++ b/menus/Gyro.cpp
 @@ -22,12 +22,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -7734,7 +7738,7 @@ index 1ed8bbd..ebd0fc8 100644
 +	{
 +		sliders[i]->szName = names[i];
 +		sliders[i]->decimals = 1;
-+		sliders[i]->Setup( 0.0f, i < 3 ? 100.0f : 10.0f, 0.1f );
++		sliders[i]->Setup( 0.0f, 10.0f, 0.1f ); // sensitivity and dead zones: 0 to 10
 +	}
  
 -	dRoll.Setup( 0.0f, 10.0f, 0.1f );
@@ -7867,6 +7871,219 @@ index 1ed8bbd..ebd0fc8 100644
  
  	GetConfig();
  }
+diff --git a/menus/LightOptions.cpp b/menus/LightOptions.cpp
+new file mode 100644
+index 0000000..cc30ec8
+--- /dev/null
++++ b/menus/LightOptions.cpp
+@@ -0,0 +1,207 @@
++/*
++LightOptions.cpp -- gamma, brightness, texgamma, lightgamma and the light of the players
++
++This program is free software; you can redistribute it and/or
++modify it under the terms of the GNU General Public License
++as published by the Free Software Foundation; either version 2
++of the License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++
++See the GNU General Public License for more details.
++*/
++
++#include "build.h"
++#include "Framework.h"
++#include "Bitmap.h"
++#include "PicButton.h"
++#include "Action.h"
++#include "CS16Style.h"
++
++// small window in the style of the CS 1.6 dialogs
++class CMenuLightOptions : public CMenuFramework
++{
++public:
++	CMenuLightOptions() : CMenuFramework( "CMenuLightOptions" ) { }
++
++private:
++	void _Init() override;
++	void _VidInit() override;
++	void GetConfig();
++	void WriteConfig();
++	void ApplyCb();
++	void SaveAndPopMenu() override;
++
++	enum
++	{
++		ROW_GAMMA = 0,
++		ROW_BRIGHTNESS,
++		ROW_TEXGAMMA,
++		ROW_LIGHTGAMMA,
++		ROW_PLAYER_MIN,
++		ROW_PLAYER_CONTRAST,
++		ROW_PLAYER_TINT,
++		ROW_COUNT
++	};
++
++	struct Row
++	{
++		const char *name;
++		const char *cvar;
++		float mn, mx, step;
++		int decimals;
++	};
++
++	static const Row rows[ROW_COUNT];
++
++	cs16::CSWindow frame;
++	cs16::CSButton csDone, csApply, csCancel;
++	cs16::CSLabel imageLabel, playerLabel, hint;
++	cs16::CSValueSlider slider[ROW_COUNT];
++};
++
++const CMenuLightOptions::Row CMenuLightOptions::rows[ROW_COUNT] =
++{
++	{ "Gamma",                  "gamma",                  0.0f, 6.0f,   0.05f, 2 },
++	{ "Brillo",                 "brightness",             0.0f, 8.0f,   0.1f,  1 },
++	{ "Texgamma (texturas)",    "texgamma",               0.0f, 6.0f,   0.05f, 2 },
++	{ "Lightgamma (luz)",       "lightgamma",             0.0f, 6.0f,   0.05f, 2 },
++	{ "Luz mínima",             "r_playerlight_min",      0.0f, 255.0f, 5.0f,  0 },
++	{ "Contraste",              "r_playerlight_contrast", 1.0f, 3.0f,   0.05f, 2 },
++	{ "Color del mapa",         "r_playerlight_tint",     0.0f, 1.0f,   0.05f, 2 }
++};
++
++/*
++=================
++CMenuLightOptions::GetConfig
++=================
++*/
++void CMenuLightOptions::GetConfig( void )
++{
++	for( int i = 0; i < ROW_COUNT; i++ )
++		slider[i].SetCurrentValue( EngFuncs::GetCvarFloat( rows[i].cvar ));
++}
++
++/*
++=================
++CMenuLightOptions::WriteConfig
++=================
++*/
++void CMenuLightOptions::WriteConfig( void )
++{
++	for( int i = 0; i < ROW_COUNT; i++ )
++		EngFuncs::CvarSetValue( rows[i].cvar, slider[i].GetCurrentValue() );
++
++	EngFuncs::ClientCmd( false, "host_writeconfig\n" );
++}
++
++void CMenuLightOptions::ApplyCb( void )
++{
++	WriteConfig();
++}
++
++void CMenuLightOptions::SaveAndPopMenu( void )
++{
++	WriteConfig();
++	CMenuFramework::SaveAndPopMenu();
++}
++
++/*
++=================
++CMenuLightOptions::_Init
++=================
++*/
++void CMenuLightOptions::_Init( void )
++{
++	frame.AddTo( this, "Luz y gamma" );
++
++	imageLabel.szName = "Imagen";
++	imageLabel.col = cs16::CS_YEL;
++	playerLabel.szName = "Jugadores (CT / TT)";
++	playerLabel.col = cs16::CS_YEL;
++	hint.szName = "Texgamma recarga las texturas del mapa al aplicar.";
++	hint.col = cs16::CS_DIM;
++
++	for( int i = 0; i < ROW_COUNT; i++ )
++	{
++		slider[i].szName = rows[i].name;
++		slider[i].decimals = rows[i].decimals;
++		slider[i].Setup( rows[i].mn, rows[i].mx, rows[i].step );
++	}
++
++	csDone.szName = "Aceptar";
++	csDone.onReleased = VoidCb( &CMenuLightOptions::SaveAndPopMenu );
++	csApply.szName = "Aplicar";
++	csApply.onReleased = VoidCb( &CMenuLightOptions::ApplyCb );
++	csCancel.szName = "Cancelar";
++	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
++
++	AddItem( csDone );
++	AddItem( csApply );
++	AddItem( csCancel );
++	AddItem( imageLabel );
++	AddItem( playerLabel );
++	AddItem( hint );
++
++	for( int i = 0; i < ROW_COUNT; i++ )
++		AddItem( slider[i] );
++}
++
++/*
++=================
++CMenuLightOptions::_VidInit
++=================
++*/
++void CMenuLightOptions::_VidInit( void )
++{
++	const int winW = (int)bound( 640.0f, uiStatic.width * 0.5f, 900.0f );
++	const int winH = 690;
++	int px, py, pw, ph;
++
++	frame.Layout( winW, winH, px, py, pw, ph );
++
++	const bool big = pw >= 700;
++	const EFontSizes font = big ? QM_DEFAULTFONT : QM_SMALLFONT;
++	const int bh = 50, gap = 10, rowH = 40, rowStep = 46;
++	const int labelW = big ? 250 : 200;
++	int y = py;
++
++	imageLabel.SetCharSize( font );
++	imageLabel.SetRect( px, y, pw, rowH );
++	y += rowH;
++
++	for( int i = 0; i < ROW_COUNT; i++ )
++	{
++		if( i == ROW_PLAYER_MIN )
++		{
++			y += 12;
++			playerLabel.SetCharSize( font );
++			playerLabel.SetRect( px, y, pw, rowH );
++			y += rowH;
++		}
++
++		slider[i].SetCharSize( font );
++		slider[i].labelW = labelW;
++		slider[i].SetRect( px, y, pw, rowH );
++		y += rowStep;
++	}
++
++	hint.SetCharSize( QM_SMALLFONT );
++	hint.SetRect( px, y + 4, pw, rowH );
++
++	const int bw = (int)( pw * 0.28f );
++	const int bottomY = py + ph - bh;
++
++	csDone.SetCharSize( font );
++	csApply.SetCharSize( font );
++	csCancel.SetCharSize( font );
++	csCancel.SetRect( px + pw - bw, bottomY, bw, bh );
++	csApply.SetRect( px + pw - bw * 2 - gap, bottomY, bw, bh );
++	csDone.SetRect( px + pw - bw * 3 - gap * 2, bottomY, bw, bh );
++
++	GetConfig();
++}
++
++ADD_MENU( menu_lightoptions, CMenuLightOptions, UI_LightOptions_Menu );
 diff --git a/menus/Main.cpp b/menus/Main.cpp
 index 843aa9f..2490ac7 100644
 --- a/menus/Main.cpp
@@ -7976,10 +8193,10 @@ index a4dd599..d624a8d 100644
  }
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..5bf33f2
+index 0000000..fbe96dc
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1592 @@
+@@ -0,0 +1,1572 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -8688,7 +8905,6 @@ index 0000000..5bf33f2
 +		PAGE_MOUSE,
 +		PAGE_AUDIO,
 +		PAGE_VIDEO,
-+		PAGE_LIGHT,
 +		PAGE_VOICE,
 +		PAGE_TOUCH,
 +		PAGE_MISC,
@@ -9259,8 +9475,8 @@ index 0000000..5bf33f2
 +{
 +	static const struct { const char *name; int w; } tabs[PAGE_COUNT] =
 +	{
-+		{ "Multijugador", 140 }, { "Teclado", 90 }, { "Ratón", 80 }, { "Audio", 80 },
-+		{ "Vídeo", 80 }, { "Luz", 70 }, { "Voces", 80 }, { "Táctil", 80 }, { "Misc", 70 }
++		{ "Multijugador", 150 }, { "Teclado", 100 }, { "Ratón", 90 }, { "Audio", 90 },
++		{ "Vídeo", 90 }, { "Voces", 90 }, { "Táctil", 90 }, { "Misc", 80 }
 +	};
 +
 +	m_pane = NULL;
@@ -9461,7 +9677,7 @@ index 0000000..5bf33f2
 +		const int IY = Y0 + 114;
 +
 +		Group( P, "Imagen", L0, IY, W0, 174 );
-+		Label( P, "Gamma, brillo y luz: pestaña Luz.", L0 + 20, IY + 32, W0 - 40 )->col = CS_DIM;
++		Button( P, "Luz y gamma...", L0 + 20, IY + 24, 340, UI_LightOptions_Menu );
 +
 +		CSCheck *hud = Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, IY + 62, HALF - 40 );
 +		hud->onCvarGet = HudScaleGet;
@@ -9479,25 +9695,6 @@ index 0000000..5bf33f2
 +		m_filtering->onCvarGet = TexFilterGet;
 +		m_filtering->onCvarWrite = TexFilterWrite;
 +		m_filtering->UpdateCvar( true );
-+	}
-+
-+	// =====================================================================
-+	// Luz: gamma, brillo y la luz de los jugadores
-+	// =====================================================================
-+	{
-+		const int P = PAGE_LIGHT;
-+
-+		Group( P, "Imagen", L0, Y0, W0, 232 );
-+		Slider( P, "Gamma", "gamma", 1.8f, 6.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 36, W0 - 40, 250 );
-+		Slider( P, "Brillo", "brightness", 0.0f, 8.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 84, W0 - 40, 250 );
-+		Slider( P, "Texgamma (texturas)", "texgamma", 1.0f, 6.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 132, W0 - 40, 250 );
-+		Slider( P, "Lightgamma (luz del mapa)", "lightgamma", 1.0f, 6.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 180, W0 - 40, 250 );
-+
-+		Group( P, "Jugadores (CT / TT)", L0, Y0 + 248, W0, 228 );
-+		Slider( P, "Luz mínima", "r_playerlight_min", 0.0f, 255.0f, 5.0f, CSSlider::FMT_INT, L0 + 20, Y0 + 284, W0 - 40, 250 );
-+		Slider( P, "Contraste del sombreado", "r_playerlight_contrast", 1.0f, 3.0f, 0.05f, CSSlider::FMT_2, L0 + 20, Y0 + 332, W0 - 40, 250 );
-+		Slider( P, "Color de la luz del mapa", "r_playerlight_tint", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 380, W0 - 40, 250 );
-+		Label( P, "Más luz mínima y contraste, y menos color del mapa, separan a los jugadores del entorno.", L0 + 20, Y0 + 426, W0 - 40 )->col = CS_DIM;
 +	}
 +
 +	// =====================================================================

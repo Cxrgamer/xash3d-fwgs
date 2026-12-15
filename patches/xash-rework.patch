@@ -1,3 +1,16 @@
+diff --git a/android/app/proguard-rules.pro b/android/app/proguard-rules.pro
+index 92036ef3..55c16423 100644
+--- a/android/app/proguard-rules.pro
++++ b/android/app/proguard-rules.pro
+@@ -29,6 +29,8 @@
+     java.lang.String[] getAssetsList(boolean, java.lang.String);
+     android.content.res.AssetManager getAssets(boolean);
+     void setRenderSize(int, int);
++    float getKeyboardHeight();
++    void setKeyboardPan(boolean);
+ }
+ 
+ -keep,includedescriptorclasses,allowoptimization class org.libsdl.app.SDLInputConnection {
 diff --git a/android/app/src/main/java/su/xash/engine/XashActivity.java b/android/app/src/main/java/su/xash/engine/XashActivity.java
 index c9db1efb..8c82c50b 100644
 --- a/android/app/src/main/java/su/xash/engine/XashActivity.java
@@ -1745,10 +1758,18 @@ index 522373f5..acd1800b 100644
  
  		ClearBits( hud_fontscale.flags, FCVAR_CHANGED );
 diff --git a/engine/client/gamma.c b/engine/client/gamma.c
-index 65d340ce..c23d7f7d 100644
+index 65d340ce..119c951c 100644
 --- a/engine/client/gamma.c
 +++ b/engine/client/gamma.c
-@@ -27,11 +27,25 @@ static uint16_t lightgammatable[1024];
+@@ -15,6 +15,7 @@ GNU General Public License for more details.
+ 
+ #include "common.h"
+ #include "client.h"
++#include "mod_local.h"
+ #include "xash3d_mathlib.h"
+ #include "enginefeatures.h"
+ 
+@@ -27,11 +28,33 @@ static uint16_t lightgammatable[1024];
  static uint16_t lineargammatable[1024];
  static uint16_t screengammatable[1024];
  static CVAR_DEFINE( v_direct, "direct", "0.9", 0, "direct studio lighting" );
@@ -1765,18 +1786,26 @@ index 65d340ce..c23d7f7d 100644
 +static CVAR_DEFINE( v_playerlight_tint, "r_playerlight_tint", "0.5", FCVAR_ARCHIVE, "how much of the colored light of the map shows on player models (0 none, 1 all)" );
 +
 +// limits of the gamma cvars, the original ones were 3.0
-+#define GAMMA_MIN       1.8f
++#define GAMMA_MIN       0.0f
 +#define GAMMA_MAX       6.0f
-+#define TEXGAMMA_MIN    1.0f
++#define TEXGAMMA_MIN    0.0f
 +#define TEXGAMMA_MAX    6.0f
-+#define LIGHTGAMMA_MIN  1.0f
++#define LIGHTGAMMA_MIN  0.0f
 +#define LIGHTGAMMA_MAX  6.0f
 +#define BRIGHTNESS_MAX  8.0f
++
++// the values below this one do the same, a zero would break the tables
++#define GAMMA_FLOOR     0.1f
++
++static float V_GammaValue( const convar_t *cv )
++{
++	return Q_max( cv->value, GAMMA_FLOOR );
++}
 +
  static void BuildGammaTable( const float gamma, const float brightness, const float texgamma, const float lightgamma )
  {
  	float g1, g2, g3;
-@@ -79,42 +93,30 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
+@@ -79,42 +102,31 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
  	}
  }
  
@@ -1818,6 +1847,7 @@ index 65d340ce..c23d7f7d 100644
  void V_CheckGamma( void )
  {
  	static qboolean dirty = false;
++	static float last_gamma = -1.0f, last_texgamma = -1.0f;
  
 -	// because these cvars were defined as archive
 -	// but wasn't doing anything useful
@@ -1834,7 +1864,30 @@ index 65d340ce..c23d7f7d 100644
  
  	if( cls.scrshot_action == scrshot_envshot || cls.scrshot_action == scrshot_skyshot )
  	{
-@@ -166,6 +168,9 @@ void V_Init( void )
+@@ -132,11 +144,21 @@ void V_CheckGamma( void )
+ 		dirty = false;
+ 		gamma_rebuilt = true;
+ 
+-		BuildGammaTable( v_gamma.value, v_brightness.value, v_texgamma.value, v_lightgamma.value );
++		const float gamma = V_GammaValue( &v_gamma );
++		const float texgamma = V_GammaValue( &v_texgamma );
++
++		BuildGammaTable( gamma, v_brightness.value, texgamma, V_GammaValue( &v_lightgamma ));
+ 
+ 		// force refdll to recalculate lightmaps
+ 		if( ref.initialized )
+ 			ref.dllFuncs.R_GammaChanged( false );
++
++		// the textures keep the texgamma in their pixels, load the ones of the map again
++		if( last_gamma >= 0.0f && ( last_gamma != gamma || last_texgamma != texgamma ) && cls.state == ca_active )
++			Mod_ReloadWorldTextures();
++
++		last_gamma = gamma;
++		last_texgamma = texgamma;
+ 	}
+ }
+ 
+@@ -166,6 +188,9 @@ void V_Init( void )
  	Cvar_RegisterVariable( &v_brightness );
  	Cvar_RegisterVariable( &v_gamma );
  	Cvar_RegisterVariable( &v_direct );
@@ -1881,10 +1934,10 @@ index 7103b84a..50d0c091 100644
  			break;
  		case svc_event:
 diff --git a/engine/client/vid_common.c b/engine/client/vid_common.c
-index aea8bb4a..25c26dd3 100644
+index aea8bb4a..dd12adc7 100644
 --- a/engine/client/vid_common.c
 +++ b/engine/client/vid_common.c
-@@ -247,6 +247,14 @@ void VID_UpdateWindowInsets( void )
+@@ -247,6 +247,12 @@ void VID_UpdateWindowInsets( void )
  	}
  
  	VID_ValidateWindowInsets( host.window_insets );
@@ -1892,8 +1945,6 @@ index aea8bb4a..25c26dd3 100644
 +	// the keyboard only matters while some text is being typed
 +	// polled even when the text input is off, that is what keeps the screen shift up to date
 +	host.keyboard_height = Platform_GetKeyboardHeight();
-+	if( !host.textmode )
-+		host.keyboard_height = 0.0f;
 +	if( IS_NAN( host.keyboard_height ) || host.keyboard_height < 0.0f || host.keyboard_height > 0.8f )
 +		host.keyboard_height = 0.0f;
  }
@@ -2136,6 +2187,151 @@ index 2cf15e44..edf81db6 100644
  }
  
  /*
+diff --git a/engine/common/mod_bmodel.c b/engine/common/mod_bmodel.c
+index 4408aabb..d5f3c600 100644
+--- a/engine/common/mod_bmodel.c
++++ b/engine/common/mod_bmodel.c
+@@ -346,6 +346,19 @@ le_struct_end();
+ 
+ world_static_t     world;
+ static loadstat_t  loadstat;
++
++// copy of the textures lump of the world, to load the textures again when texgamma changes
++static byte    *s_world_texlump;
++static size_t  s_world_texsize;
++static model_t *s_world_texmodel;
++
++void Mod_ForgetWorldTextures( void )
++{
++	// the memory belongs to the pool of the world and is freed with it
++	s_world_texlump = NULL;
++	s_world_texsize = 0;
++	s_world_texmodel = NULL;
++}
+ static model_t     *worldmodel;
+ static byte        g_visdata[(MAX_MAP_LEAFS+7)/8];	// intermediate buffer
+ static const mlumpinfo_t srclumps[HEADER_LUMPS] =
+@@ -3190,6 +3203,21 @@ static void Mod_LoadTextures( model_t *mod, dbspmodel_t *bmod )
+ 	mod->textures = (texture_t **)Mem_Calloc( mod->mempool, lump->nummiptex * sizeof( texture_t * ));
+ 	mod->numtextures = lump->nummiptex;
+ 
++#if !XASH_DEDICATED
++	if( bmod->isworld && !Host_IsDedicated( ))
++	{
++		Mod_ForgetWorldTextures();
++		s_world_texlump = (byte *)Mem_Malloc( mod->mempool, bmod->texdatasize );
++
++		if( s_world_texlump )
++		{
++			memcpy( s_world_texlump, lump, bmod->texdatasize );
++			s_world_texsize = bmod->texdatasize;
++			s_world_texmodel = mod;
++		}
++	}
++#endif
++
+ 	Mod_LoadAllTextures( mod, bmod );
+ 	Mod_SequenceAllAnimatedTextures( mod );
+ }
+@@ -3285,6 +3313,72 @@ void Mod_LoadDetailTextures( model_t *mod )
+ 
+ 	Mod_ParseDetailTextures( mod );
+ }
++
++/*
++=================
++Mod_ReloadWorldTextures
++
++The texgamma is part of the pixels of the texture, so the textures of the
++map have to be loaded again after it changed
++=================
++*/
++qboolean Mod_ReloadWorldTextures( void )
++{
++	model_t *mod = s_world_texmodel;
++
++	if( Host_IsDedicated() || !ref.initialized || !mod || !s_world_texlump || !mod->textures || mod->numtextures <= 0 )
++		return false;
++
++	if( mod->type != mod_brush || !FBitSet( mod->flags, MODEL_WORLD ))
++		return false;
++
++	const int defaultTex = R_GetBuiltinTexture( REF_DEFAULT_TEXTURE );
++
++	// release the old ones first, a few textures can share the same image
++	ref.dllFuncs.GL_FreeTexture( R_GetBuiltinTexture( "alpha_sky" ));
++	ref.dllFuncs.GL_FreeTexture( R_GetBuiltinTexture( "solid_sky" ));
++
++	for( int i = 0; i < mod->numtextures; i++ )
++	{
++		texture_t *tex = mod->textures[i];
++
++		if( !tex )
++			continue;
++
++		if( tex->gl_texturenum > 0 && tex->gl_texturenum != defaultTex )
++			ref.dllFuncs.GL_FreeTexture( tex->gl_texturenum );
++
++		if( tex->fb_texturenum > 0 )
++			ref.dllFuncs.GL_FreeTexture( tex->fb_texturenum );
++	}
++
++	dbspmodel_t *bmod = (dbspmodel_t *)Mem_Calloc( mod->mempool, sizeof( *bmod ));
++	char oldname[sizeof( loadstat.name )];
++
++	bmod->textures = (dmiptexlump_t *)s_world_texlump;
++	bmod->texdatasize = s_world_texsize;
++	bmod->isworld = true;
++
++	// the name of the internal textures depends on the map name
++	Q_strncpy( oldname, loadstat.name, sizeof( oldname ));
++	Q_strncpy( loadstat.name, mod->name, sizeof( loadstat.name ));
++
++	for( int i = 0; i < mod->numtextures; i++ )
++	{
++		if( !mod->textures[i] )
++			continue;
++
++		Mod_LoadTextureData( mod, bmod, i );
++	}
++
++	Q_strncpy( loadstat.name, oldname, sizeof( loadstat.name ));
++	Mem_Free( bmod );
++
++	// the detail textures use the number of the image
++	Mod_LoadDetailTextures( mod );
++
++	return true;
++}
+ #endif // !XASH_DEDICATED
+ 
+ /*
+diff --git a/engine/common/mod_local.h b/engine/common/mod_local.h
+index 06952ef4..124fe487 100644
+--- a/engine/common/mod_local.h
++++ b/engine/common/mod_local.h
+@@ -160,6 +160,8 @@ qboolean Mod_ValidateCRC( const char *name, uint32_t crc );
+ void Mod_NeedCRC( const char *name, qboolean needCRC );
+ void Mod_FreeUnused( void );
+ void Mod_LoadDetailTextures( model_t *mod );
++qboolean Mod_ReloadWorldTextures( void );
++void Mod_ForgetWorldTextures( void );
+ 
+ //
+ // mod_alias.c
+diff --git a/engine/common/model.c b/engine/common/model.c
+index 59a1c98c..13689158 100644
+--- a/engine/common/model.c
++++ b/engine/common/model.c
+@@ -152,6 +152,8 @@ void Mod_FreeModel( model_t *mod )
+ 
+ 	if( mod->type == mod_brush && FBitSet( mod->flags, MODEL_WORLD ) )
+ 	{
++		Mod_ForgetWorldTextures();
++
+ 		world.version = 0;
+ 		world.shadowdata = NULL;
+ 		world.deluxedata = NULL;
 diff --git a/engine/common/net_ws.c b/engine/common/net_ws.c
 index 06fd730b..cc983e01 100644
 --- a/engine/common/net_ws.c
