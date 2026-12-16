@@ -3218,3 +3218,130 @@ index dd01c0fa..d510b133 100644
  }
  
  /*
+diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
+index 4447775..ec8b7c4 100644
+--- a/engine/client/cl_view.c
++++ b/engine/client/cl_view.c
+@@ -275,6 +275,43 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height,
+ 	else *fov_y = y;
+ }
+ 
++/*
++====================
++V_CalcDisplayFov
++
++Calculate the rendered projection without changing the viewport, HUD, or
++simulation angles. A virtual aspect can either keep geometrically correct
++output proportions (horizontal FOV match) or reproduce both virtual axes.
++====================
++*/
++static void V_CalcDisplayFov( float base_fov, float width, float height, qboolean wide, float *fov_x, float *fov_y )
++{
++	float aspect = r_virtual_aspect.value;
++
++	*fov_x = base_fov;
++	*fov_y = V_CalcFov( fov_x, width, height );
++
++	// Off or invalid: retain the exact original projection path.
++	if( !( aspect >= 1.0f && aspect <= 4.0f ) || width < 1.0f || height < 1.0f )
++	{
++		if( wide && r_adjust_fov.value )
++			V_AdjustFov( fov_x, fov_y, width, height, false );
++		return;
++	}
++
++	float virtual_width = height * aspect;
++	*fov_x = base_fov;
++	*fov_y = V_CalcFov( fov_x, virtual_width, height );
++	if( r_adjust_fov.value )
++		V_AdjustFov( fov_x, fov_y, virtual_width, height, false );
++
++	// Preserve object proportions at the real viewport aspect. Mode 2
++	// deliberately retains both virtual angles, horizontally squeezing
++	// a wider virtual image into a narrower viewport (and vice versa).
++	if( r_virtual_aspect_mode.value != 2.0f )
++		*fov_y = V_CalcFov( fov_x, width, height );
++}
++
+ /*
+ ====================
+ CL_GetPixelAspect
+@@ -439,22 +476,14 @@ void V_GetTouchLookScale( float *yaw_scale, float *pitch_scale )
+ 	scr_fov = bound( 10.0f, cl.local.scr_fov, 150.0f );
+ 
+ 	// the FOV the engine really renders with (see V_GetRefParams)
+-	render_x = scr_fov;
+-	render_y = V_CalcFov( &render_x, width, height );
+-
+-	if( refState.wideScreen && r_adjust_fov.value )
+-		V_AdjustFov( &render_x, &render_y, width, height, false );
++	V_CalcDisplayFov( scr_fov, width, height, refState.wideScreen, &render_x, &render_y );
+ 
+ 	// the FOV it would use if the render had the real screen aspect
+ 	native_width = height * disp_aspect;
+-	native_x = scr_fov;
+-	native_y = V_CalcFov( &native_x, native_width, height );
+-
+ 	native_wide = fabs( native_width * 3.0f - height * 4.0f ) > height * 0.01f
+ 		&& fabs( native_width * 4.0f - height * 5.0f ) > height * 0.01f;
+ 
+-	if( native_wide && r_adjust_fov.value )
+-		V_AdjustFov( &native_x, &native_y, native_width, height, false );
++	V_CalcDisplayFov( scr_fov, native_width, height, native_wide, &native_x, &native_y );
+ 
+ 	// on screen the picture moves 1 / tan( fov / 2 ) per degree, so keep that equal
+ 	ys = tan( DEG2RAD( render_x ) * 0.5f ) / tan( DEG2RAD( native_x ) * 0.5f );
+@@ -492,15 +521,9 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
+ 
+ 	rvp->viewentity = fd->viewentity;
+ 
+-	// calc FOV
+-	rvp->fov_x = bound( 10.0f, cl.local.scr_fov, 150.0f ); // this is a final fov value
+-
+-	// first we need to compute FOV and other things that needs for frustum properly work
+-	rvp->fov_y = V_CalcFov( &rvp->fov_x, clgame.viewport[2], clgame.viewport[3] );
+-
+-	// adjust FOV for widescreen
+-	if( refState.wideScreen && r_adjust_fov.value )
+-		V_AdjustFov( &rvp->fov_x, &rvp->fov_y, clgame.viewport[2], clgame.viewport[3], false );
++	// Compute the actual projection (also used by the renderer frustum).
++	V_CalcDisplayFov( bound( 10.0f, cl.local.scr_fov, 150.0f ), clgame.viewport[2],
++		clgame.viewport[3], refState.wideScreen, &rvp->fov_x, &rvp->fov_y );
+ 
+ 	rvp->flags = 0;
+ 
+diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
+index 8ea38dc..89d8015 100644
+--- a/engine/client/dll_int/ref_common.c
++++ b/engine/client/dll_int/ref_common.c
+@@ -36,6 +36,8 @@ CVAR_DEFINE_AUTO( gl_vsync, "1", FCVAR_ARCHIVE,  "enable vertical syncronization
+ CVAR_DEFINE_AUTO( r_showtextures, "0", FCVAR_CHEAT, "show all uploaded textures" );
+ CVAR_DEFINE_AUTO( r_showtextures_zoom, "1.0", FCVAR_ARCHIVE, "r_showtextures atlas preview scale" );
+ CVAR_DEFINE_AUTO( r_adjust_fov, "1", FCVAR_ARCHIVE, "making FOV adjustment for wide-screens" );
++CVAR_DEFINE_AUTO( r_virtual_aspect, "0", FCVAR_ARCHIVE, "virtual render aspect width/height, 0 = normal; 2.333333 = 21:9" );
++CVAR_DEFINE_AUTO( r_virtual_aspect_mode, "1", FCVAR_ARCHIVE, "1 = preserve output proportions, 2 = stretch virtual FOV" );
+ CVAR_DEFINE_AUTO( r_decals, "4096", FCVAR_ARCHIVE, "sets the maximum number of decals" );
+ CVAR_DEFINE_AUTO( gl_msaa_samples, "0", FCVAR_GLCONFIG, "samples number for multisample anti-aliasing" );
+ CVAR_DEFINE_AUTO( gl_clear, "0", FCVAR_ARCHIVE, "clearing screen after each frame" );
+@@ -750,6 +752,8 @@ qboolean R_Init( void )
+ 	Cvar_RegisterVariable( &r_showtextures );
+ 	Cvar_RegisterVariable( &r_showtextures_zoom );
+ 	Cvar_RegisterVariable( &r_adjust_fov );
++	Cvar_RegisterVariable( &r_virtual_aspect );
++	Cvar_RegisterVariable( &r_virtual_aspect_mode );
+ 	Cvar_RegisterVariable( &r_decals );
+ 	Cvar_RegisterVariable( &gl_msaa_samples );
+ 	Cvar_RegisterVariable( &gl_clear );
+diff --git a/engine/client/ref_common.h b/engine/client/ref_common.h
+index 679a32e..98803db 100644
+--- a/engine/client/ref_common.h
++++ b/engine/client/ref_common.h
+@@ -56,6 +56,8 @@ void R_SetupSky( const char *name );
+ // common engine and renderer cvars
+ extern convar_t r_decals;
+ extern convar_t r_adjust_fov;
++extern convar_t r_virtual_aspect;
++extern convar_t r_virtual_aspect_mode;
+ extern convar_t gl_clear;
+ 
+ qboolean R_Init( void );
