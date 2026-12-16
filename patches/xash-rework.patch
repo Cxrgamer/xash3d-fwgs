@@ -1548,6 +1548,98 @@ index 74220429..3c64da41 100644
  	// copy font size for client.dll
  	if( success )
  	{
+diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
+index 44477754..ec8b7c48 100644
+--- a/engine/client/cl_view.c
++++ b/engine/client/cl_view.c
+@@ -275,6 +275,43 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height,
+ 	else *fov_y = y;
+ }
+ 
++/*
++====================
++V_CalcDisplayFov
++
++Calculate the rendered projection without changing the viewport, HUD, or
++simulation angles. A virtual aspect can either keep geometrically correct
++output proportions (horizontal FOV match) or reproduce both virtual axes.
++====================
++*/
++static void V_CalcDisplayFov( float base_fov, float width, float height, qboolean wide, float *fov_x, float *fov_y )
++{
++	float aspect = r_virtual_aspect.value;
++
++	*fov_x = base_fov;
++	*fov_y = V_CalcFov( fov_x, width, height );
++
++	// Off or invalid: retain the exact original projection path.
++	if( !( aspect >= 1.0f && aspect <= 4.0f ) || width < 1.0f || height < 1.0f )
++	{
++		if( wide && r_adjust_fov.value )
++			V_AdjustFov( fov_x, fov_y, width, height, false );
++		return;
++	}
++
++	float virtual_width = height * aspect;
++	*fov_x = base_fov;
++	*fov_y = V_CalcFov( fov_x, virtual_width, height );
++	if( r_adjust_fov.value )
++		V_AdjustFov( fov_x, fov_y, virtual_width, height, false );
++
++	// Preserve object proportions at the real viewport aspect. Mode 2
++	// deliberately retains both virtual angles, horizontally squeezing
++	// a wider virtual image into a narrower viewport (and vice versa).
++	if( r_virtual_aspect_mode.value != 2.0f )
++		*fov_y = V_CalcFov( fov_x, width, height );
++}
++
+ /*
+ ====================
+ CL_GetPixelAspect
+@@ -439,22 +476,14 @@ void V_GetTouchLookScale( float *yaw_scale, float *pitch_scale )
+ 	scr_fov = bound( 10.0f, cl.local.scr_fov, 150.0f );
+ 
+ 	// the FOV the engine really renders with (see V_GetRefParams)
+-	render_x = scr_fov;
+-	render_y = V_CalcFov( &render_x, width, height );
+-
+-	if( refState.wideScreen && r_adjust_fov.value )
+-		V_AdjustFov( &render_x, &render_y, width, height, false );
++	V_CalcDisplayFov( scr_fov, width, height, refState.wideScreen, &render_x, &render_y );
+ 
+ 	// the FOV it would use if the render had the real screen aspect
+ 	native_width = height * disp_aspect;
+-	native_x = scr_fov;
+-	native_y = V_CalcFov( &native_x, native_width, height );
+-
+ 	native_wide = fabs( native_width * 3.0f - height * 4.0f ) > height * 0.01f
+ 		&& fabs( native_width * 4.0f - height * 5.0f ) > height * 0.01f;
+ 
+-	if( native_wide && r_adjust_fov.value )
+-		V_AdjustFov( &native_x, &native_y, native_width, height, false );
++	V_CalcDisplayFov( scr_fov, native_width, height, native_wide, &native_x, &native_y );
+ 
+ 	// on screen the picture moves 1 / tan( fov / 2 ) per degree, so keep that equal
+ 	ys = tan( DEG2RAD( render_x ) * 0.5f ) / tan( DEG2RAD( native_x ) * 0.5f );
+@@ -492,15 +521,9 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
+ 
+ 	rvp->viewentity = fd->viewentity;
+ 
+-	// calc FOV
+-	rvp->fov_x = bound( 10.0f, cl.local.scr_fov, 150.0f ); // this is a final fov value
+-
+-	// first we need to compute FOV and other things that needs for frustum properly work
+-	rvp->fov_y = V_CalcFov( &rvp->fov_x, clgame.viewport[2], clgame.viewport[3] );
+-
+-	// adjust FOV for widescreen
+-	if( refState.wideScreen && r_adjust_fov.value )
+-		V_AdjustFov( &rvp->fov_x, &rvp->fov_y, clgame.viewport[2], clgame.viewport[3], false );
++	// Compute the actual projection (also used by the renderer frustum).
++	V_CalcDisplayFov( bound( 10.0f, cl.local.scr_fov, 150.0f ), clgame.viewport[2],
++		clgame.viewport[3], refState.wideScreen, &rvp->fov_x, &rvp->fov_y );
+ 
+ 	rvp->flags = 0;
+ 
 diff --git a/engine/client/client.h b/engine/client/client.h
 index dab15169..dd1a8bed 100644
 --- a/engine/client/client.h
@@ -1599,7 +1691,7 @@ index dab15169..dd1a8bed 100644
  void Con_DrawVersion( void );
  int Con_UtfProcessChar( int in );
 diff --git a/engine/client/console.c b/engine/client/console.c
-index 8afd70bd..36b95166 100644
+index 8afd70bd..d5b13c54 100644
 --- a/engine/client/console.c
 +++ b/engine/client/console.c
 @@ -21,6 +21,7 @@ GNU General Public License for more details.
@@ -1614,7 +1706,7 @@ index 8afd70bd..36b95166 100644
  static CVAR_DEFINE_AUTO( con_charset, "cp1251", FCVAR_ARCHIVE, "console font charset (only cp1251 supported now)" );
  static CVAR_DEFINE_AUTO( con_fontscale, "1.0", FCVAR_ARCHIVE, "scale font texture" );
  static CVAR_DEFINE_AUTO( con_fontnum, "-1", FCVAR_ARCHIVE, "console font number (0, 1 or 2), -1 for autoselect" );
-+CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, with a bar at its top left corner to change its height" );
++CVAR_DEFINE_AUTO( con_cs16, "1", FCVAR_ARCHIVE, "draw the console as a window, like the CS 1.6 one, with a vertical bar at its left side to change its height" );
 +static CVAR_DEFINE_AUTO( con_winbottom, "0.89", FCVAR_ARCHIVE, "bottom edge of the console window as a fraction of the screen height (drag the bar of the window to change it)" );
 +CVAR_DEFINE_AUTO( con_netfont, "1", FCVAR_ARCHIVE, "use the net graph font (font 0 of fonts.wad) for the console, chat, kill feed and HUD text" );
  static CVAR_DEFINE_AUTO( con_color, "240 180 24", FCVAR_ARCHIVE, "set a custom console color" );
@@ -1630,7 +1722,7 @@ index 8afd70bd..36b95166 100644
 +	CON_BUTTON_SB_UP,
 +	CON_BUTTON_SB_DOWN,
 +	CON_BUTTON_SB_TRACK,
-+	CON_BUTTON_RESIZE, // bar at the top left of the window, drag it to change the height
++	CON_BUTTON_RESIZE, // vertical bar at the left of the window, drag it to change the height
  	CON_BUTTON_COUNT
  };
  
@@ -1680,7 +1772,7 @@ index 8afd70bd..36b95166 100644
  } console_t;
  
  static console_t		con;
-@@ -521,6 +561,122 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
+@@ -521,6 +561,123 @@ static void Con_GetSafeArea( int lines, wrect_t *rc )
  	rc->bottom = Q_min( lines, refState.height - (int)( refState.height * host.window_insets[3] ));
  }
  
@@ -1746,12 +1838,6 @@ index 8afd70bd..36b95166 100644
 +	con.buttons[CON_BUTTON_CLOSE].top = w->title.top + w->px;
 +	con.buttons[CON_BUTTON_CLOSE].bottom = con.buttons[CON_BUTTON_CLOSE].top + size;
 +
-+	// the bar that changes the height is at the top left, the on-screen keyboard can't cover it
-+	con.buttons[CON_BUTTON_RESIZE].left = w->title.left + w->px;
-+	con.buttons[CON_BUTTON_RESIZE].right = con.buttons[CON_BUTTON_RESIZE].left + size * 3;
-+	con.buttons[CON_BUTTON_RESIZE].top = w->title.top + w->px;
-+	con.buttons[CON_BUTTON_RESIZE].bottom = con.buttons[CON_BUTTON_RESIZE].top + size;
-+
 +	// bottom row: text field and buttons
 +	w->input.bottom = w->window.bottom - w->pad;
 +	w->input.top = w->input.bottom - ( charH + w->px * 6 );
@@ -1781,9 +1867,16 @@ index 8afd70bd..36b95166 100644
 +
 +	// scrollback with its scroll bar
 +	size = charH + w->px * 2;
-+	w->text.left = w->window.left + w->pad;
 +	w->text.top = w->title.bottom + w->px * 2;
 +	w->text.bottom = w->input.top - w->pad;
++
++	// vertical bar at the left, like the scroll of a mouse: drag it to change the height of the window
++	con.buttons[CON_BUTTON_RESIZE].left = w->window.left + w->pad;
++	con.buttons[CON_BUTTON_RESIZE].right = con.buttons[CON_BUTTON_RESIZE].left + size;
++	con.buttons[CON_BUTTON_RESIZE].top = w->text.top;
++	con.buttons[CON_BUTTON_RESIZE].bottom = w->text.bottom;
++
++	w->text.left = con.buttons[CON_BUTTON_RESIZE].right + w->px * 2;
 +	w->text.right = w->window.right - w->pad - size - w->px;
 +
 +	con.buttons[CON_BUTTON_SB_UP].left = w->text.right + w->px;
@@ -1803,7 +1896,7 @@ index 8afd70bd..36b95166 100644
  /*
  ================
  Con_LayoutButtons
-@@ -529,12 +685,22 @@ Con_LayoutButtons
+@@ -529,12 +686,22 @@ Con_LayoutButtons
  */
  static void Con_LayoutButtons( const wrect_t *safe )
  {
@@ -1827,7 +1920,7 @@ index 8afd70bd..36b95166 100644
  	{
  		wrect_t *rc = &con.buttons[i];
  		int width;
-@@ -574,10 +740,19 @@ static void Con_CheckResize( void )
+@@ -574,10 +741,19 @@ static void Con_CheckResize( void )
  	if( con.curFont )
  	{
  		Con_LayoutButtons( &safe );
@@ -1850,7 +1943,7 @@ index 8afd70bd..36b95166 100644
  
  	if( width == con.linewidth )
  		return;
-@@ -711,7 +886,9 @@ static void Con_LoadConchars( void )
+@@ -711,7 +887,9 @@ static void Con_LoadConchars( void )
  
  	// select properly fontsize
  	int fontSize;
@@ -1861,7 +1954,7 @@ index 8afd70bd..36b95166 100644
  		fontSize = con_fontnum.value;
  	else if( refState.width <= 640 )
  		fontSize = 0;
-@@ -724,6 +901,27 @@ static void Con_LoadConchars( void )
+@@ -724,6 +902,27 @@ static void Con_LoadConchars( void )
  
  	// sets the current font
  	con.curFont = &con.chars[fontSize];
@@ -1889,7 +1982,7 @@ index 8afd70bd..36b95166 100644
  }
  
  /*
-@@ -891,6 +1089,9 @@ void Con_Init( void )
+@@ -891,6 +1090,9 @@ void Con_Init( void )
  	Cvar_RegisterVariable( &con_fontscale );
  	Cvar_RegisterVariable( &con_fontrender );
  	Cvar_RegisterVariable( &con_fontnum );
@@ -1899,7 +1992,7 @@ index 8afd70bd..36b95166 100644
  	Cvar_RegisterVariable( &con_color );
  	Cvar_RegisterVariable( &scr_drawversion );
  	Cvar_RegisterVariable( &con_oldfont );
-@@ -1808,7 +2009,42 @@ Con_IsButtonAt
+@@ -1808,7 +2010,42 @@ Con_IsButtonAt
  */
  qboolean Con_IsButtonAt( int x, int y )
  {
@@ -1943,7 +2036,7 @@ index 8afd70bd..36b95166 100644
  }
  
  /*
-@@ -1831,6 +2067,40 @@ void Con_MouseMove( int x, int y )
+@@ -1831,6 +2068,40 @@ void Con_MouseMove( int x, int y )
  		con.sel.dragging = false;
  }
  
@@ -1984,7 +2077,7 @@ index 8afd70bd..36b95166 100644
  /*
  ================
  Con_MouseClick
-@@ -1851,6 +2121,26 @@ static void Con_MouseClick( void )
+@@ -1851,6 +2122,26 @@ static void Con_MouseClick( void )
  		Field_Paste( &con.input );
  		Con_InputCompletion();
  		return;
@@ -2011,7 +2104,7 @@ index 8afd70bd..36b95166 100644
  	}
  
  	Con_ClearSelection();
-@@ -2316,6 +2606,295 @@ static void Con_LastVisibleLine( int *lastline )
+@@ -2316,6 +2607,306 @@ static void Con_LastVisibleLine( int *lastline )
  	con.backscroll = lines_seen - 1;
  }
  
@@ -2104,27 +2197,38 @@ index 8afd70bd..36b95166 100644
 +================
 +Con_DrawResizeBar
 +
-+the bar at the top left of the window, with an up and a down arrow
++the vertical bar at the left of the window, with an arrow at each end and a grip in the middle
 +================
 +*/
 +static void Con_DrawResizeBar( void )
 +{
 +	const wrect_t *rc = &con.buttons[CON_BUTTON_RESIZE];
 +	const int t = con.win.px;
-+	const int h = rc->bottom - rc->top;
-+	wrect_t box;
++	const int w = rc->right - rc->left;
++	const int cy = ( rc->top + rc->bottom ) / 2;
++	wrect_t box, thumb;
 +
-+	Con_BevelARGB( rc, con.resizing ? CON_CS_THUMB : CON_CS_BG, !con.resizing );
++	// the track
++	Con_BevelARGB( rc, CON_CS_BG, false );
 +
 +	// up arrow shrinks the window, down arrow makes it longer
 +	box = *rc;
-+	box.left = rc->left + t * 2;
-+	box.right = box.left + h;
++	box.bottom = box.top + w;
 +	Con_DrawArrow( &box, true );
 +
-+	box.right = rc->right - t * 2;
-+	box.left = box.right - h;
++	box = *rc;
++	box.top = box.bottom - w;
 +	Con_DrawArrow( &box, false );
++
++	// the grip in the middle, with three lines
++	thumb.left = rc->left;
++	thumb.right = rc->right;
++	thumb.top = cy - w;
++	thumb.bottom = cy + w;
++	Con_BevelARGB( &thumb, con.resizing ? CON_CS_THUMB : CON_CS_BG, !con.resizing );
++
++	for( int i = -1; i <= 1; i++ )
++		Con_FillARGB( thumb.left + t * 3, cy + i * t * 3 - t / 2, w - t * 6, t, con.resizing ? 0xFFFFFFFF : CON_CS_HI );
 +}
 +
 +/*
@@ -2218,7 +2322,7 @@ index 8afd70bd..36b95166 100644
 +		Con_FillARGB( inner.left, inner.top, inner.right - inner.left, w->px, CON_CS_BG );
 +	}
 +
-+	CL_DrawString( con.buttons[CON_BUTTON_RESIZE].right + w->pad, w->title.top + ( w->title.bottom - w->title.top - charH ) / 2, "Console", white, con.curFont, 0 );
++	CL_DrawString( w->title.left + w->pad, w->title.top + ( w->title.bottom - w->title.top - charH ) / 2, "Console", white, con.curFont, 0 );
 +
 +	Con_BevelARGB( &con.buttons[CON_BUTTON_CLOSE], CON_CS_BG, true );
 +	Con_DrawCross( &con.buttons[CON_BUTTON_CLOSE] );
@@ -2307,7 +2411,7 @@ index 8afd70bd..36b95166 100644
  /*
  ================
  Con_DrawConsole
-@@ -2334,6 +2913,22 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2334,6 +2925,22 @@ static void Con_DrawSolidConsole( int lines )
  
  	if( lines <= 0 ) return;
  
@@ -2330,7 +2434,7 @@ index 8afd70bd..36b95166 100644
  	// draw the background
  	ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
  	ref.dllFuncs.Color4ub( 255, 255, 255, 255 ); // to prevent grab color from screenfade
-@@ -2344,6 +2939,12 @@ static void Con_DrawSolidConsole( int lines )
+@@ -2344,6 +2951,12 @@ static void Con_DrawSolidConsole( int lines )
  	if( !con.curFont || !host.allow_console )
  		return; // nothing to draw
  
@@ -2343,7 +2447,7 @@ index 8afd70bd..36b95166 100644
  	wrect_t safe;
  	Con_GetSafeArea( lines, &safe );
  
-@@ -2433,7 +3034,8 @@ void Con_DrawConsole( void )
+@@ -2433,7 +3046,8 @@ void Con_DrawConsole( void )
  	{
  		if( !cl_allow_levelshots.value && !cls.timedemo )
  		{
@@ -2353,7 +2457,7 @@ index 8afd70bd..36b95166 100644
  				con.vislines = con.showlines = 0;
  			else con.vislines = con.showlines = refState.height;
  		}
-@@ -2566,6 +3168,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
+@@ -2566,6 +3180,18 @@ qboolean Con_GetInputRect( int *x, int *y, int *w, int *h )
  			return false;
  
  		wrect_t safe;
@@ -2372,7 +2476,7 @@ index 8afd70bd..36b95166 100644
  		Con_GetSafeArea( lines, &safe );
  
  		*x = safe.left + con.curFont->charWidths[' '];
-@@ -2626,7 +3240,7 @@ void Con_RunConsole( void )
+@@ -2626,7 +3252,7 @@ void Con_RunConsole( void )
  			con.vislines = con.showlines;
  	}
  
@@ -2381,7 +2485,7 @@ index 8afd70bd..36b95166 100644
  	{
  		if( con_fontscale.value < 1.0f )
  			Cvar_DirectSet( &con_fontscale, "1" );
-@@ -2653,6 +3267,7 @@ void Con_RunConsole( void )
+@@ -2653,6 +3279,7 @@ void Con_RunConsole( void )
  		ClearBits( con_fontscale.flags, FCVAR_CHANGED );
  		ClearBits( cl_charset.flags,    FCVAR_CHANGED );
  		ClearBits( con_oldfont.flags,   FCVAR_CHANGED );
@@ -2483,6 +2587,28 @@ index 73d6c562..e606e50b 100644
  		g_scaled_font.scale *= scale;
  		g_scaled_font.charHeight *= scale;
  		for( int i = 0; i < ARRAYSIZE( g_scaled_font.charWidths ); i++ )
+diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
+index 8ea38dc5..89d8015d 100644
+--- a/engine/client/dll_int/ref_common.c
++++ b/engine/client/dll_int/ref_common.c
+@@ -36,6 +36,8 @@ CVAR_DEFINE_AUTO( gl_vsync, "1", FCVAR_ARCHIVE,  "enable vertical syncronization
+ CVAR_DEFINE_AUTO( r_showtextures, "0", FCVAR_CHEAT, "show all uploaded textures" );
+ CVAR_DEFINE_AUTO( r_showtextures_zoom, "1.0", FCVAR_ARCHIVE, "r_showtextures atlas preview scale" );
+ CVAR_DEFINE_AUTO( r_adjust_fov, "1", FCVAR_ARCHIVE, "making FOV adjustment for wide-screens" );
++CVAR_DEFINE_AUTO( r_virtual_aspect, "0", FCVAR_ARCHIVE, "virtual render aspect width/height, 0 = normal; 2.333333 = 21:9" );
++CVAR_DEFINE_AUTO( r_virtual_aspect_mode, "1", FCVAR_ARCHIVE, "1 = preserve output proportions, 2 = stretch virtual FOV" );
+ CVAR_DEFINE_AUTO( r_decals, "4096", FCVAR_ARCHIVE, "sets the maximum number of decals" );
+ CVAR_DEFINE_AUTO( gl_msaa_samples, "0", FCVAR_GLCONFIG, "samples number for multisample anti-aliasing" );
+ CVAR_DEFINE_AUTO( gl_clear, "0", FCVAR_ARCHIVE, "clearing screen after each frame" );
+@@ -750,6 +752,8 @@ qboolean R_Init( void )
+ 	Cvar_RegisterVariable( &r_showtextures );
+ 	Cvar_RegisterVariable( &r_showtextures_zoom );
+ 	Cvar_RegisterVariable( &r_adjust_fov );
++	Cvar_RegisterVariable( &r_virtual_aspect );
++	Cvar_RegisterVariable( &r_virtual_aspect_mode );
+ 	Cvar_RegisterVariable( &r_decals );
+ 	Cvar_RegisterVariable( &gl_msaa_samples );
+ 	Cvar_RegisterVariable( &gl_clear );
 diff --git a/engine/client/gamma.c b/engine/client/gamma.c
 index 65d340ce..f6d3e4e4 100644
 --- a/engine/client/gamma.c
@@ -2649,6 +2775,19 @@ index 7103b84a..50d0c091 100644
  			Host_AbortCurrentFrame ();
  			break;
  		case svc_event:
+diff --git a/engine/client/ref_common.h b/engine/client/ref_common.h
+index 679a32e7..98803db5 100644
+--- a/engine/client/ref_common.h
++++ b/engine/client/ref_common.h
+@@ -56,6 +56,8 @@ void R_SetupSky( const char *name );
+ // common engine and renderer cvars
+ extern convar_t r_decals;
+ extern convar_t r_adjust_fov;
++extern convar_t r_virtual_aspect;
++extern convar_t r_virtual_aspect_mode;
+ extern convar_t gl_clear;
+ 
+ qboolean R_Init( void );
 diff --git a/engine/common/common.h b/engine/common/common.h
 index c470af21..517484e5 100644
 --- a/engine/common/common.h
@@ -3218,133 +3357,6 @@ index dd01c0fa..d510b133 100644
  }
  
  /*
-diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
-index 4447775..ec8b7c4 100644
---- a/engine/client/cl_view.c
-+++ b/engine/client/cl_view.c
-@@ -275,6 +275,43 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height,
- 	else *fov_y = y;
- }
- 
-+/*
-+====================
-+V_CalcDisplayFov
-+
-+Calculate the rendered projection without changing the viewport, HUD, or
-+simulation angles. A virtual aspect can either keep geometrically correct
-+output proportions (horizontal FOV match) or reproduce both virtual axes.
-+====================
-+*/
-+static void V_CalcDisplayFov( float base_fov, float width, float height, qboolean wide, float *fov_x, float *fov_y )
-+{
-+	float aspect = r_virtual_aspect.value;
-+
-+	*fov_x = base_fov;
-+	*fov_y = V_CalcFov( fov_x, width, height );
-+
-+	// Off or invalid: retain the exact original projection path.
-+	if( !( aspect >= 1.0f && aspect <= 4.0f ) || width < 1.0f || height < 1.0f )
-+	{
-+		if( wide && r_adjust_fov.value )
-+			V_AdjustFov( fov_x, fov_y, width, height, false );
-+		return;
-+	}
-+
-+	float virtual_width = height * aspect;
-+	*fov_x = base_fov;
-+	*fov_y = V_CalcFov( fov_x, virtual_width, height );
-+	if( r_adjust_fov.value )
-+		V_AdjustFov( fov_x, fov_y, virtual_width, height, false );
-+
-+	// Preserve object proportions at the real viewport aspect. Mode 2
-+	// deliberately retains both virtual angles, horizontally squeezing
-+	// a wider virtual image into a narrower viewport (and vice versa).
-+	if( r_virtual_aspect_mode.value != 2.0f )
-+		*fov_y = V_CalcFov( fov_x, width, height );
-+}
-+
- /*
- ====================
- CL_GetPixelAspect
-@@ -439,22 +476,14 @@ void V_GetTouchLookScale( float *yaw_scale, float *pitch_scale )
- 	scr_fov = bound( 10.0f, cl.local.scr_fov, 150.0f );
- 
- 	// the FOV the engine really renders with (see V_GetRefParams)
--	render_x = scr_fov;
--	render_y = V_CalcFov( &render_x, width, height );
--
--	if( refState.wideScreen && r_adjust_fov.value )
--		V_AdjustFov( &render_x, &render_y, width, height, false );
-+	V_CalcDisplayFov( scr_fov, width, height, refState.wideScreen, &render_x, &render_y );
- 
- 	// the FOV it would use if the render had the real screen aspect
- 	native_width = height * disp_aspect;
--	native_x = scr_fov;
--	native_y = V_CalcFov( &native_x, native_width, height );
--
- 	native_wide = fabs( native_width * 3.0f - height * 4.0f ) > height * 0.01f
- 		&& fabs( native_width * 4.0f - height * 5.0f ) > height * 0.01f;
- 
--	if( native_wide && r_adjust_fov.value )
--		V_AdjustFov( &native_x, &native_y, native_width, height, false );
-+	V_CalcDisplayFov( scr_fov, native_width, height, native_wide, &native_x, &native_y );
- 
- 	// on screen the picture moves 1 / tan( fov / 2 ) per degree, so keep that equal
- 	ys = tan( DEG2RAD( render_x ) * 0.5f ) / tan( DEG2RAD( native_x ) * 0.5f );
-@@ -492,15 +521,9 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
- 
- 	rvp->viewentity = fd->viewentity;
- 
--	// calc FOV
--	rvp->fov_x = bound( 10.0f, cl.local.scr_fov, 150.0f ); // this is a final fov value
--
--	// first we need to compute FOV and other things that needs for frustum properly work
--	rvp->fov_y = V_CalcFov( &rvp->fov_x, clgame.viewport[2], clgame.viewport[3] );
--
--	// adjust FOV for widescreen
--	if( refState.wideScreen && r_adjust_fov.value )
--		V_AdjustFov( &rvp->fov_x, &rvp->fov_y, clgame.viewport[2], clgame.viewport[3], false );
-+	// Compute the actual projection (also used by the renderer frustum).
-+	V_CalcDisplayFov( bound( 10.0f, cl.local.scr_fov, 150.0f ), clgame.viewport[2],
-+		clgame.viewport[3], refState.wideScreen, &rvp->fov_x, &rvp->fov_y );
- 
- 	rvp->flags = 0;
- 
-diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
-index 8ea38dc..89d8015 100644
---- a/engine/client/dll_int/ref_common.c
-+++ b/engine/client/dll_int/ref_common.c
-@@ -36,6 +36,8 @@ CVAR_DEFINE_AUTO( gl_vsync, "1", FCVAR_ARCHIVE,  "enable vertical syncronization
- CVAR_DEFINE_AUTO( r_showtextures, "0", FCVAR_CHEAT, "show all uploaded textures" );
- CVAR_DEFINE_AUTO( r_showtextures_zoom, "1.0", FCVAR_ARCHIVE, "r_showtextures atlas preview scale" );
- CVAR_DEFINE_AUTO( r_adjust_fov, "1", FCVAR_ARCHIVE, "making FOV adjustment for wide-screens" );
-+CVAR_DEFINE_AUTO( r_virtual_aspect, "0", FCVAR_ARCHIVE, "virtual render aspect width/height, 0 = normal; 2.333333 = 21:9" );
-+CVAR_DEFINE_AUTO( r_virtual_aspect_mode, "1", FCVAR_ARCHIVE, "1 = preserve output proportions, 2 = stretch virtual FOV" );
- CVAR_DEFINE_AUTO( r_decals, "4096", FCVAR_ARCHIVE, "sets the maximum number of decals" );
- CVAR_DEFINE_AUTO( gl_msaa_samples, "0", FCVAR_GLCONFIG, "samples number for multisample anti-aliasing" );
- CVAR_DEFINE_AUTO( gl_clear, "0", FCVAR_ARCHIVE, "clearing screen after each frame" );
-@@ -750,6 +752,8 @@ qboolean R_Init( void )
- 	Cvar_RegisterVariable( &r_showtextures );
- 	Cvar_RegisterVariable( &r_showtextures_zoom );
- 	Cvar_RegisterVariable( &r_adjust_fov );
-+	Cvar_RegisterVariable( &r_virtual_aspect );
-+	Cvar_RegisterVariable( &r_virtual_aspect_mode );
- 	Cvar_RegisterVariable( &r_decals );
- 	Cvar_RegisterVariable( &gl_msaa_samples );
- 	Cvar_RegisterVariable( &gl_clear );
-diff --git a/engine/client/ref_common.h b/engine/client/ref_common.h
-index 679a32e..98803db 100644
---- a/engine/client/ref_common.h
-+++ b/engine/client/ref_common.h
-@@ -56,6 +56,8 @@ void R_SetupSky( const char *name );
- // common engine and renderer cvars
- extern convar_t r_decals;
- extern convar_t r_adjust_fov;
-+extern convar_t r_virtual_aspect;
-+extern convar_t r_virtual_aspect_mode;
- extern convar_t gl_clear;
- 
- qboolean R_Init( void );
 diff --git a/ref/gl/gl_fbo.c b/ref/gl/gl_fbo.c
 index 79a39d8..a16825a 100644
 --- a/ref/gl/gl_fbo.c
