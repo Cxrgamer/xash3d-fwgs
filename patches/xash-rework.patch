@@ -2484,7 +2484,7 @@ index 73d6c562..e606e50b 100644
  		g_scaled_font.charHeight *= scale;
  		for( int i = 0; i < ARRAYSIZE( g_scaled_font.charWidths ); i++ )
 diff --git a/engine/client/gamma.c b/engine/client/gamma.c
-index 65d340ce..119c951c 100644
+index 65d340ce..8bf91abd 100644
 --- a/engine/client/gamma.c
 +++ b/engine/client/gamma.c
 @@ -15,6 +15,7 @@ GNU General Public License for more details.
@@ -2495,30 +2495,33 @@ index 65d340ce..119c951c 100644
  #include "xash3d_mathlib.h"
  #include "enginefeatures.h"
  
-@@ -27,11 +28,33 @@ static uint16_t lightgammatable[1024];
+@@ -27,10 +28,33 @@ static uint16_t lightgammatable[1024];
  static uint16_t lineargammatable[1024];
  static uint16_t screengammatable[1024];
  static CVAR_DEFINE( v_direct, "direct", "0.9", 0, "direct studio lighting" );
 -static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", 0, "texgamma amount" );
 -static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", 0, "lightgamma amount" );
-+static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", FCVAR_ARCHIVE, "texgamma amount, brightness of the textures (lower is brighter)" );
-+static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", FCVAR_ARCHIVE, "lightgamma amount, brightness of the lightmaps (lower is brighter)" );
- static CVAR_DEFINE( v_brightness, "brightness", "0.0", FCVAR_ARCHIVE, "brightness factor" );
- static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount" );
- 
+-static CVAR_DEFINE( v_brightness, "brightness", "0.0", FCVAR_ARCHIVE, "brightness factor" );
+-static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount" );
++static CVAR_DEFINE( v_texgamma, "texgamma", "2.0", FCVAR_READ_ONLY, "texgamma amount, fixed" );
++static CVAR_DEFINE( v_lightgamma, "lightgamma", "2.5", FCVAR_READ_ONLY, "lightgamma amount, fixed" );
++static CVAR_DEFINE( v_brightness, "brightness", "1.0", FCVAR_ARCHIVE, "brightness factor (1 to 3)" );
++static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount (1 to 3)" );
++
 +// player models get their own lighting rules, see R_EntityDynamicLight
 +static CVAR_DEFINE( v_playerlight_min, "r_playerlight_min", "80", FCVAR_ARCHIVE, "minimum amount of light on player models (0-255), so they don't vanish in dark places" );
 +static CVAR_DEFINE( v_playerlight_contrast, "r_playerlight_contrast", "1.4", FCVAR_ARCHIVE, "shading contrast of player models, makes their shape easier to read (1 is the original look)" );
 +static CVAR_DEFINE( v_playerlight_tint, "r_playerlight_tint", "0.5", FCVAR_ARCHIVE, "how much of the colored light of the map shows on player models (0 none, 1 all)" );
 +
-+// limits of the gamma cvars, the original ones were 3.0
-+#define GAMMA_MIN       0.0f
-+#define GAMMA_MAX       6.0f
-+#define TEXGAMMA_MIN    0.0f
-+#define TEXGAMMA_MAX    6.0f
-+#define LIGHTGAMMA_MIN  0.0f
-+#define LIGHTGAMMA_MAX  6.0f
-+#define BRIGHTNESS_MAX  8.0f
++// limits of the gamma cvars
++#define GAMMA_MIN       1.0f
++#define GAMMA_MAX       3.0f
++#define BRIGHTNESS_MIN  1.0f
++#define BRIGHTNESS_MAX  3.0f
++
++// these two can't be changed
++#define TEXGAMMA_FIXED    2.0f
++#define LIGHTGAMMA_FIXED  2.5f
 +
 +// the values below this one do the same, a zero would break the tables
 +#define GAMMA_FLOOR     0.1f
@@ -2527,11 +2530,10 @@ index 65d340ce..119c951c 100644
 +{
 +	return Q_max( cv->value, GAMMA_FLOOR );
 +}
-+
+ 
  static void BuildGammaTable( const float gamma, const float brightness, const float texgamma, const float lightgamma )
  {
- 	float g1, g2, g3;
-@@ -79,42 +102,31 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
+@@ -79,42 +103,33 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
  	}
  }
  
@@ -2565,9 +2567,11 @@ index 65d340ce..119c951c 100644
 -	else if( v_brightness.value > 3.0f )
 -		Cvar_DirectSet( &v_brightness, "3" );
 +	V_ClampGammaCvar( &v_gamma, GAMMA_MIN, GAMMA_MAX );
-+	V_ClampGammaCvar( &v_texgamma, TEXGAMMA_MIN, TEXGAMMA_MAX );
-+	V_ClampGammaCvar( &v_lightgamma, LIGHTGAMMA_MIN, LIGHTGAMMA_MAX );
-+	V_ClampGammaCvar( &v_brightness, 0.0f, BRIGHTNESS_MAX );
++	V_ClampGammaCvar( &v_brightness, BRIGHTNESS_MIN, BRIGHTNESS_MAX );
++
++	// config files from older versions might have other values
++	V_ClampGammaCvar( &v_texgamma, TEXGAMMA_FIXED, TEXGAMMA_FIXED );
++	V_ClampGammaCvar( &v_lightgamma, LIGHTGAMMA_FIXED, LIGHTGAMMA_FIXED );
  }
  
  void V_CheckGamma( void )
@@ -2590,7 +2594,7 @@ index 65d340ce..119c951c 100644
  
  	if( cls.scrshot_action == scrshot_envshot || cls.scrshot_action == scrshot_skyshot )
  	{
-@@ -132,11 +144,21 @@ void V_CheckGamma( void )
+@@ -132,11 +147,21 @@ void V_CheckGamma( void )
  		dirty = false;
  		gamma_rebuilt = true;
  
@@ -2613,7 +2617,7 @@ index 65d340ce..119c951c 100644
  	}
  }
  
-@@ -166,6 +188,9 @@ void V_Init( void )
+@@ -166,6 +191,9 @@ void V_Init( void )
  	Cvar_RegisterVariable( &v_brightness );
  	Cvar_RegisterVariable( &v_gamma );
  	Cvar_RegisterVariable( &v_direct );

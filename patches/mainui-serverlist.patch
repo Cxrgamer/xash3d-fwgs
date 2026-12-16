@@ -7873,12 +7873,12 @@ index 1ed8bbd..c6db2a0 100644
  }
 diff --git a/menus/LightOptions.cpp b/menus/LightOptions.cpp
 new file mode 100644
-index 0000000..cc30ec8
+index 0000000..c65657f
 --- /dev/null
 +++ b/menus/LightOptions.cpp
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,203 @@
 +/*
-+LightOptions.cpp -- gamma, brightness, texgamma, lightgamma and the light of the players
++LightOptions.cpp -- gamma, brightness and the light of the players
 +
 +This program is free software; you can redistribute it and/or
 +modify it under the terms of the GNU General Public License
@@ -7917,8 +7917,6 @@ index 0000000..cc30ec8
 +	{
 +		ROW_GAMMA = 0,
 +		ROW_BRIGHTNESS,
-+		ROW_TEXGAMMA,
-+		ROW_LIGHTGAMMA,
 +		ROW_PLAYER_MIN,
 +		ROW_PLAYER_CONTRAST,
 +		ROW_PLAYER_TINT,
@@ -7943,10 +7941,8 @@ index 0000000..cc30ec8
 +
 +const CMenuLightOptions::Row CMenuLightOptions::rows[ROW_COUNT] =
 +{
-+	{ "Gamma",                  "gamma",                  0.0f, 6.0f,   0.05f, 2 },
-+	{ "Brillo",                 "brightness",             0.0f, 8.0f,   0.1f,  1 },
-+	{ "Texgamma (texturas)",    "texgamma",               0.0f, 6.0f,   0.05f, 2 },
-+	{ "Lightgamma (luz)",       "lightgamma",             0.0f, 6.0f,   0.05f, 2 },
++	{ "Gamma",                  "gamma",                  1.0f, 3.0f,   0.05f, 2 },
++	{ "Brillo",                 "brightness",             1.0f, 3.0f,   0.05f, 2 },
 +	{ "Luz mínima",             "r_playerlight_min",      0.0f, 255.0f, 5.0f,  0 },
 +	{ "Contraste",              "r_playerlight_contrast", 1.0f, 3.0f,   0.05f, 2 },
 +	{ "Color del mapa",         "r_playerlight_tint",     0.0f, 1.0f,   0.05f, 2 }
@@ -8000,7 +7996,7 @@ index 0000000..cc30ec8
 +	imageLabel.col = cs16::CS_YEL;
 +	playerLabel.szName = "Jugadores (CT / TT)";
 +	playerLabel.col = cs16::CS_YEL;
-+	hint.szName = "Texgamma recarga las texturas del mapa al aplicar.";
++	hint.szName = "Gamma y brillo van de 1 a 3.";
 +	hint.col = cs16::CS_DIM;
 +
 +	for( int i = 0; i < ROW_COUNT; i++ )
@@ -8036,7 +8032,7 @@ index 0000000..cc30ec8
 +void CMenuLightOptions::_VidInit( void )
 +{
 +	const int winW = (int)bound( 640.0f, uiStatic.width * 0.5f, 900.0f );
-+	const int winH = 690;
++	const int winH = 600;
 +	int px, py, pw, ph;
 +
 +	frame.Layout( winW, winH, px, py, pw, ph );
@@ -13380,7 +13376,7 @@ index 28f1ef6..ec59e37 100644
  
  ADD_MENU( menu_vidmodes, CMenuVidModes, UI_VidModes_Menu )
 diff --git a/menus/VideoOptions.cpp b/menus/VideoOptions.cpp
-index 69dd50a..ffbb2dc 100644
+index 69dd50a..37dad4b 100644
 --- a/menus/VideoOptions.cpp
 +++ b/menus/VideoOptions.cpp
 @@ -75,8 +75,8 @@ CMenuVidOptions::UpdateConfig
@@ -13389,8 +13385,8 @@ index 69dd50a..ffbb2dc 100644
  {
 -	float val1 = RemapVal( gammaIntensity.GetCurrentValue(), 0.0, 1.0, 1.8, 3.0 );
 -	float val2 = RemapVal( brightness.GetCurrentValue(), 0.0, 1.0, 0.0, 3.0 );
-+	float val1 = RemapVal( gammaIntensity.GetCurrentValue(), 0.0, 1.0, 1.8, 6.0 );
-+	float val2 = RemapVal( brightness.GetCurrentValue(), 0.0, 1.0, 0.0, 8.0 );
++	float val1 = RemapVal( gammaIntensity.GetCurrentValue(), 0.0, 1.0, 1.0, 3.0 );
++	float val2 = RemapVal( brightness.GetCurrentValue(), 0.0, 1.0, 1.0, 3.0 );
  	EngFuncs::CvarSetValue( "gamma", val1 );
  	EngFuncs::CvarSetValue( "brightness", val2 );
  	EngFuncs::ProcessImage( hTestImage, val1, val2 );
@@ -13400,8 +13396,8 @@ index 69dd50a..ffbb2dc 100644
  
 -	gammaIntensity.SetCurrentValue( RemapVal( val1, 1.8f, 3.0f, 0.0f, 1.0f ) );
 -	brightness.SetCurrentValue( RemapVal( val2, 0.0f, 3.0f, 0.0f, 1.0f ) );
-+	gammaIntensity.SetCurrentValue( RemapVal( val1, 1.8f, 6.0f, 0.0f, 1.0f ) );
-+	brightness.SetCurrentValue( RemapVal( val2, 0.0f, 8.0f, 0.0f, 1.0f ) );
++	gammaIntensity.SetCurrentValue( RemapVal( val1, 1.0f, 3.0f, 0.0f, 1.0f ) );
++	brightness.SetCurrentValue( RemapVal( val2, 1.0f, 3.0f, 0.0f, 1.0f ) );
  	EngFuncs::ProcessImage( hTestImage, val1, val2 );
  
  	gammaIntensity.SetOriginalValue( val1 );
