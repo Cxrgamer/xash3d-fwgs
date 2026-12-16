@@ -7873,12 +7873,12 @@ index 1ed8bbd..c6db2a0 100644
  }
 diff --git a/menus/LightOptions.cpp b/menus/LightOptions.cpp
 new file mode 100644
-index 0000000..c65657f
+index 0000000..b77b36d
 --- /dev/null
 +++ b/menus/LightOptions.cpp
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,186 @@
 +/*
-+LightOptions.cpp -- gamma, brightness and the light of the players
++LightOptions.cpp -- gamma and brightness
 +
 +This program is free software; you can redistribute it and/or
 +modify it under the terms of the GNU General Public License
@@ -7917,9 +7917,6 @@ index 0000000..c65657f
 +	{
 +		ROW_GAMMA = 0,
 +		ROW_BRIGHTNESS,
-+		ROW_PLAYER_MIN,
-+		ROW_PLAYER_CONTRAST,
-+		ROW_PLAYER_TINT,
 +		ROW_COUNT
 +	};
 +
@@ -7935,17 +7932,14 @@ index 0000000..c65657f
 +
 +	cs16::CSWindow frame;
 +	cs16::CSButton csDone, csApply, csCancel;
-+	cs16::CSLabel imageLabel, playerLabel, hint;
++	cs16::CSLabel imageLabel, hint;
 +	cs16::CSValueSlider slider[ROW_COUNT];
 +};
 +
 +const CMenuLightOptions::Row CMenuLightOptions::rows[ROW_COUNT] =
 +{
 +	{ "Gamma",                  "gamma",                  1.0f, 3.0f,   0.05f, 2 },
-+	{ "Brillo",                 "brightness",             1.0f, 3.0f,   0.05f, 2 },
-+	{ "Luz mínima",             "r_playerlight_min",      0.0f, 255.0f, 5.0f,  0 },
-+	{ "Contraste",              "r_playerlight_contrast", 1.0f, 3.0f,   0.05f, 2 },
-+	{ "Color del mapa",         "r_playerlight_tint",     0.0f, 1.0f,   0.05f, 2 }
++	{ "Brillo",                 "brightness",             1.0f, 3.0f,   0.05f, 2 }
 +};
 +
 +/*
@@ -7994,8 +7988,6 @@ index 0000000..c65657f
 +
 +	imageLabel.szName = "Imagen";
 +	imageLabel.col = cs16::CS_YEL;
-+	playerLabel.szName = "Jugadores (CT / TT)";
-+	playerLabel.col = cs16::CS_YEL;
 +	hint.szName = "Gamma y brillo van de 1 a 3.";
 +	hint.col = cs16::CS_DIM;
 +
@@ -8017,7 +8009,6 @@ index 0000000..c65657f
 +	AddItem( csApply );
 +	AddItem( csCancel );
 +	AddItem( imageLabel );
-+	AddItem( playerLabel );
 +	AddItem( hint );
 +
 +	for( int i = 0; i < ROW_COUNT; i++ )
@@ -8032,7 +8023,7 @@ index 0000000..c65657f
 +void CMenuLightOptions::_VidInit( void )
 +{
 +	const int winW = (int)bound( 640.0f, uiStatic.width * 0.5f, 900.0f );
-+	const int winH = 600;
++	const int winH = 360;
 +	int px, py, pw, ph;
 +
 +	frame.Layout( winW, winH, px, py, pw, ph );
@@ -8049,14 +8040,6 @@ index 0000000..c65657f
 +
 +	for( int i = 0; i < ROW_COUNT; i++ )
 +	{
-+		if( i == ROW_PLAYER_MIN )
-+		{
-+			y += 12;
-+			playerLabel.SetCharSize( font );
-+			playerLabel.SetRect( px, y, pw, rowH );
-+			y += rowH;
-+		}
-+
 +		slider[i].SetCharSize( font );
 +		slider[i].labelW = labelW;
 +		slider[i].SetRect( px, y, pw, rowH );

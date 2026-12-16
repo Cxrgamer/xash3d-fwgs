@@ -2484,7 +2484,7 @@ index 73d6c562..e606e50b 100644
  		g_scaled_font.charHeight *= scale;
  		for( int i = 0; i < ARRAYSIZE( g_scaled_font.charWidths ); i++ )
 diff --git a/engine/client/gamma.c b/engine/client/gamma.c
-index 65d340ce..8bf91abd 100644
+index 65d340ce..f6d3e4e4 100644
 --- a/engine/client/gamma.c
 +++ b/engine/client/gamma.c
 @@ -15,6 +15,7 @@ GNU General Public License for more details.
@@ -2495,7 +2495,7 @@ index 65d340ce..8bf91abd 100644
  #include "xash3d_mathlib.h"
  #include "enginefeatures.h"
  
-@@ -27,10 +28,33 @@ static uint16_t lightgammatable[1024];
+@@ -27,10 +28,29 @@ static uint16_t lightgammatable[1024];
  static uint16_t lineargammatable[1024];
  static uint16_t screengammatable[1024];
  static CVAR_DEFINE( v_direct, "direct", "0.9", 0, "direct studio lighting" );
@@ -2508,10 +2508,6 @@ index 65d340ce..8bf91abd 100644
 +static CVAR_DEFINE( v_brightness, "brightness", "1.0", FCVAR_ARCHIVE, "brightness factor (1 to 3)" );
 +static CVAR_DEFINE( v_gamma, "gamma", "2.5", FCVAR_ARCHIVE, "gamma amount (1 to 3)" );
 +
-+// player models get their own lighting rules, see R_EntityDynamicLight
-+static CVAR_DEFINE( v_playerlight_min, "r_playerlight_min", "80", FCVAR_ARCHIVE, "minimum amount of light on player models (0-255), so they don't vanish in dark places" );
-+static CVAR_DEFINE( v_playerlight_contrast, "r_playerlight_contrast", "1.4", FCVAR_ARCHIVE, "shading contrast of player models, makes their shape easier to read (1 is the original look)" );
-+static CVAR_DEFINE( v_playerlight_tint, "r_playerlight_tint", "0.5", FCVAR_ARCHIVE, "how much of the colored light of the map shows on player models (0 none, 1 all)" );
 +
 +// limits of the gamma cvars
 +#define GAMMA_MIN       1.0f
@@ -2533,7 +2529,7 @@ index 65d340ce..8bf91abd 100644
  
  static void BuildGammaTable( const float gamma, const float brightness, const float texgamma, const float lightgamma )
  {
-@@ -79,42 +103,33 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
+@@ -79,42 +99,33 @@ static void BuildGammaTable( const float gamma, const float brightness, const fl
  	}
  }
  
@@ -2594,7 +2590,7 @@ index 65d340ce..8bf91abd 100644
  
  	if( cls.scrshot_action == scrshot_envshot || cls.scrshot_action == scrshot_skyshot )
  	{
-@@ -132,11 +147,21 @@ void V_CheckGamma( void )
+@@ -132,11 +143,21 @@ void V_CheckGamma( void )
  		dirty = false;
  		gamma_rebuilt = true;
  
@@ -2617,16 +2613,6 @@ index 65d340ce..8bf91abd 100644
  	}
  }
  
-@@ -166,6 +191,9 @@ void V_Init( void )
- 	Cvar_RegisterVariable( &v_brightness );
- 	Cvar_RegisterVariable( &v_gamma );
- 	Cvar_RegisterVariable( &v_direct );
-+	Cvar_RegisterVariable( &v_playerlight_min );
-+	Cvar_RegisterVariable( &v_playerlight_contrast );
-+	Cvar_RegisterVariable( &v_playerlight_tint );
- 
- 	// force gamma init
- 	SetBits( v_gamma.flags, FCVAR_CHANGED );
 diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
 index 74d1a445..896da078 100644
 --- a/engine/client/parse/cl_parse.c
@@ -3097,20 +3083,6 @@ index d7cbec47..eaf95e9c 100644
  
  #if !XASH_DEDICATED
  size_t CL_GetSplitSize( void );
-diff --git a/engine/ref_api.h b/engine/ref_api.h
-index da6e558b..89825bd5 100644
---- a/engine/ref_api.h
-+++ b/engine/ref_api.h
-@@ -689,6 +689,9 @@ typedef int (*REFAPI)( int version, ref_interface_t *pFunctionTable, ref_api_t*
- 	ENGINE_SHARED_CVAR_NAME( f, vid_brightness, brightness ) \
- 	ENGINE_SHARED_CVAR_NAME( f, v_lightgamma, lightgamma ) \
- 	ENGINE_SHARED_CVAR_NAME( f, v_direct, direct ) \
-+	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_min, r_playerlight_min ) \
-+	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_contrast, r_playerlight_contrast ) \
-+	ENGINE_SHARED_CVAR_NAME( f, v_playerlight_tint, r_playerlight_tint ) \
- 	ENGINE_SHARED_CVAR( f, r_showtextures ) \
- 	ENGINE_SHARED_CVAR( f, r_showtextures_zoom ) \
- 	ENGINE_SHARED_CVAR( f, r_speeds ) \
 diff --git a/engine/server/sv_client.c b/engine/server/sv_client.c
 index 3bf32ac9..3dc42bcb 100644
 --- a/engine/server/sv_client.c
@@ -3141,7 +3113,7 @@ index 260dae5a..a48062ed 100644
  
  /*
 diff --git a/ref/common/ref_light.c b/ref/common/ref_light.c
-index dd01c0fa..9d9c94ab 100644
+index dd01c0fa..d510b133 100644
 --- a/ref/common/ref_light.c
 +++ b/ref/common/ref_light.c
 @@ -14,6 +14,7 @@ GNU General Public License for more details.
@@ -3152,7 +3124,7 @@ index dd01c0fa..9d9c94ab 100644
  #include "xash3d_mathlib.h"
  #include "enginefeatures.h"
  #include "pm_local.h"
-@@ -489,6 +490,82 @@ void R_GatherPlayerLight( cl_entity_t *view )
+@@ -489,6 +490,83 @@ void R_GatherPlayerLight( cl_entity_t *view )
  	gEngfuncs.SetLocalLightLevel(( c.r + c.g + c.b ) / 3 );
  }
  
@@ -3185,9 +3157,10 @@ index dd01c0fa..9d9c94ab 100644
 +*/
 +static void R_AdjustPlayerLight( alight_t *plight )
 +{
-+	const float minlight = bound( 0.0f, v_playerlight_min->value, 255.0f );
-+	const float contrast = bound( 1.0f, v_playerlight_contrast->value, 4.0f );
-+	const float tint = bound( 0.0f, v_playerlight_tint->value, 1.0f );
++	// fixed values, they are not settings
++	const float minlight = 125.0f; // 0-255
++	const float contrast = 1.4f;   // 1 is the original shading
++	const float tint = 0.5f;       // how much of the colored light of the map shows, 0 none and 1 all
 +	float ambient = plight->ambientlight;
 +	float shade = plight->shadelight;
 +	float total = ambient + shade;
@@ -3235,7 +3208,7 @@ index dd01c0fa..9d9c94ab 100644
  /*
  ===============
  R_EntityDynamicLight
-@@ -682,6 +759,9 @@ void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_wor
+@@ -682,6 +760,9 @@ void R_EntityDynamicLight( cl_entity_t *ent, alight_t *plight, qboolean draw_wor
  		plight->shadelight = 255 - plight->ambientlight;
  
  	VectorNormalize2( lightDir, plight->plightvec );
