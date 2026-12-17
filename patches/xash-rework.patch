@@ -4029,3 +4029,48 @@ index 37845a20..147d9c93 100644
  
  	GL_CheckRenderTargets();
  
+diff --git a/engine/common/filesystem_engine.c b/engine/common/filesystem_engine.c
+--- a/engine/common/filesystem_engine.c
++++ b/engine/common/filesystem_engine.c
+@@ -111,17 +111,17 @@
+ 	Cbuf_AddTextf( "exec %s/vfs.cfg\n", gamedir );
+ 	Cbuf_Execute();
+ 
+-	if( Sys_GetParmFromCmdLine( "-language", parm ))
+-	{
+-		Cvar_DirectSet( &ui_language, parm );
+-		Cvar_DirectSet( &fs_mount_l10n, "1" );
+-	}
+-
+ 	ClearBits( fs_mount_hd.flags, FCVAR_CHANGED );
+ 	ClearBits( fs_mount_lv.flags, FCVAR_CHANGED );
+ 	ClearBits( fs_mount_l10n.flags, FCVAR_CHANGED );
+ 	ClearBits( fs_mount_addon.flags, FCVAR_CHANGED );
+ 	ClearBits( ui_language.flags, FCVAR_CHANGED );
++
++	if( Sys_GetParmFromCmdLine( "-language", parm ))
++	{
++		Cvar_DirectSet( &ui_language, parm );
++		Cvar_DirectSet( &fs_mount_l10n, "1" );
++	}
+ }
+ 
+ void FS_SaveVFSConfig( void )
+@@ -163,6 +163,9 @@
+ 	FS_LoadVFSConfig( g_fsapi.Gamedir( ));
+ 
+ 	g_fsapi.LoadGameInfo( FS_MountFlags(), ui_language.string );
++    // A launcher language override must survive the next standalone start.
++    if( FBitSet( ui_language.flags, FCVAR_CHANGED ) )
++        FS_SaveVFSConfig();
+ }
+ 
+ static void FS_ClearPaths_f( void )
+@@ -397,6 +400,7 @@
+ 	}
+ 
+ 	Cmd_AddRestrictedCommand( "fs_rescan", FS_Rescan_f, "rescan filesystem search pathes" );
++	Cmd_AddRestrictedCommand( "ui_save_language", FS_SaveVFSConfig, "save selected menu language" );
+ 	Cmd_AddRestrictedCommand( "fs_path", FS_Path_f_, "show filesystem search pathes" );
+ 	Cmd_AddRestrictedCommand( "fs_find", FS_FindFile_f_, "find file across search pathes and show all occurences" );
+ 	Cmd_AddRestrictedCommand( "fs_clearpaths", FS_ClearPaths_f, "clear filesystem search pathes" );

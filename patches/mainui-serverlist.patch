@@ -1,135 +1,3 @@
-diff --git a/BaseMenu.cpp b/BaseMenu.cpp
-index a1f773c..1805bf8 100755
---- a/BaseMenu.cpp
-+++ b/BaseMenu.cpp
-@@ -623,6 +623,19 @@ void UI_PrepareSingleplayerGame( int skill )
- // =====================================================================
- 
- 
-+// shape of a rendered pixel on the real screen, asked to the engine
-+static float UI_GetPixelAspect( void )
-+{
-+	if( EngFuncs::textfuncs.pfnGetNativeObject )
-+	{
-+		const float *pa = (const float *)EngFuncs::textfuncs.pfnGetNativeObject( "PixelAspect" );
-+		if( pa && *pa > 0.25f && *pa < 4.0f )
-+			return *pa;
-+	}
-+
-+	return 1.0f;
-+}
-+
- static bool UI_UpdateWindowInsets( void )
- {
- 	const float *insets = NULL;
-@@ -656,7 +669,10 @@ void UI_UpdateMenu( float flTime )
- 	if( !uiStatic.initialized )
- 		return;
- 
--	if( UI_UpdateWindowInsets() )
-+	// the screen aspect can change after the menu started (ui_screenaspect)
-+	bool pixelAspectChanged = fabsf( UI_GetPixelAspect() - uiStatic.pixelAspect ) > 0.005f;
-+
-+	if( UI_UpdateWindowInsets() || pixelAspectChanged )
- 		UI_VidInit();
- 
- 	static bool loadStuff = true;
-@@ -1091,14 +1107,23 @@ int UI_VidInit( void )
- 	float width = ScreenWidth - uiStatic.safeLeft - uiStatic.safeRight;
- 	float height = ScreenHeight - uiStatic.safeTop - uiStatic.safeBottom;
- 
--	if( width * 3 < height * 4 )
-+	// When the game renders into a fixed size surface that Android stretches over
-+	// the screen with another aspect, the pixels are wider or taller than square.
-+	// The engine tells us how much, so the menu can be drawn with the right proportions.
-+	uiStatic.pixelAspect = UI_GetPixelAspect();
-+
-+	// a virtual unit must be square on the real screen: scaleX * pixelAspect == scaleY
-+	// (the real screen aspect is the render aspect multiplied by the pixel aspect)
-+	if( width * uiStatic.pixelAspect * 3 < height * 4 )
- 	{
--		uiStatic.scaleX = uiStatic.scaleY = width / 1024.0f;
-+		uiStatic.scaleX = width / 1024.0f;
-+		uiStatic.scaleY = uiStatic.scaleX * uiStatic.pixelAspect;
- 		uiStatic.yOffset = height / ( 2.0f * uiStatic.scaleY ) - 768.0f / 2.0f;
- 	}
- 	else
- 	{
--		uiStatic.scaleX = uiStatic.scaleY = height / 768.0f;
-+		uiStatic.scaleY = height / 768.0f;
-+		uiStatic.scaleX = uiStatic.scaleY / uiStatic.pixelAspect;
- 		uiStatic.yOffset = 0;
- 	}
- 
-@@ -1229,8 +1254,11 @@ void UI_Init( void )
- 	// CZ:DS has no WON menu graphics, don't let the ones from valve show through
- 	// and its background has the title in the top left corner, keep it in view when cropped
- 	const bool czds = UI_IsCZDS();
--	uiStatic.renderPicbuttonText = ( gMenu.m_gameinfo.flags & GFL_RENDER_PICBUTTON_TEXT ) || czds;
--	uiStatic.hideBanners = czds;
-+	// Counter-Strike 1.6 look: menu buttons are plain text, no bitmaps (btns_main.bmp)
-+	// and no title banners, drawn with the built-in font
-+	uiStatic.renderPicbuttonText = true;
-+	uiStatic.flatButtons = true;
-+	uiStatic.hideBanners = true;
- 	uiStatic.backgroundTopLeft = czds;
- 
- 	// trying to load colors.lst
-diff --git a/BaseMenu.h b/BaseMenu.h
-index bc66d06..28a1ac7 100755
---- a/BaseMenu.h
-+++ b/BaseMenu.h
-@@ -104,6 +104,7 @@ typedef struct
- 	int safeLeft, safeTop, safeRight, safeBottom;
- 	float	scaleX;
- 	float	scaleY;
-+	float	pixelAspect;	// shape of a rendered pixel on the real screen (width / height), 1.0 normally
- 	int		outlineWidth;
- 
- 	int		cursorX;
-@@ -126,6 +127,7 @@ typedef struct
- 	bool needMapListUpdate;
- 	bool nextFrameActive;
- 	bool renderPicbuttonText;
-+	bool flatButtons; // draw buttons as plain text without glow, like in CS 1.6
- 	bool hideBanners;
- 	bool backgroundTopLeft;
- 
-@@ -138,6 +140,12 @@ extern float	cursorDY;			// use for touch scroll
- extern bool g_bCursorDown;
- extern uiStatic_t		uiStatic;
- 
-+// horizontal stretch of text when render pixels are not square (1.0 normally)
-+static inline float UI_FontStretch( void )
-+{
-+	return ( uiStatic.scaleX > 0.0f && uiStatic.scaleY > 0.0f ) ? uiStatic.scaleX / uiStatic.scaleY : 1.0f;
-+}
-+
- #define DLG_X ((uiStatic.width - 640) / 2 - 192) // Dialogs are 640px in width
- 
- extern unsigned int	uiColorHelp;
-@@ -300,10 +308,11 @@ void UI_TouchEdit_Menu( void );
- void UI_FileDialog_Menu( void );
- void UI_TouchButtons_GetButtonList();
- void UI_MobileGyro_Menu( void );
-+void UI_LightOptions_Menu( void );
- void UI_GamePad_Menu( void );
- void UI_GamePadGyro_Menu( void );
- void UI_Zoo_Menu( void );
--void UI_ServerInfo_Menu( netadr_t adr, const char *hostname );
-+void UI_ServerInfo_Menu( netadr_t adr, const char *hostname, bool hideAddress = false );
- 
- bool UI_AdvUserOptions_IsAvailable( void );
- void UI_AdvUserOptions_Menu( void );
-@@ -313,6 +322,8 @@ void UI_InputDevices_Menu( void );
- 
- void UI_OpenUpdatePage(bool engine , bool preferstore);
- 
-+void UI_Crosshair_Menu( void );
-+
- //
- //-----------------------------------------------------
- //
 diff --git a/Btns.h b/Btns.h
 index 5a0c3e1..4f0f293 100644
 --- a/Btns.h
@@ -142,6 +10,637 @@ index 5a0c3e1..4f0f293 100644
  #define PC_GYRO          "gfx/shell/btn_gyro"
  
  #define BUTTON_NOFOCUS	0
+diff --git a/MenuStrings.cpp b/MenuStrings.cpp
+index f72f2cf..844ae68 100644
+--- a/MenuStrings.cpp
++++ b/MenuStrings.cpp
+@@ -481,6 +481,616 @@ static void Localize_InitLanguage( const char *language )
+ 	Localize_AddToDictionary( gamedir,  language );
+ }
+ 
++// Built-in menu translations: do not depend on the installed game's resource files.
++static void Localize_BuiltinMenus( const char *language )
++{
++    int index = !stricmp( language, "spanish" ) ? 2 : !stricmp( language, "portuguese" ) ? 3 : 1;
++    static const char *const strings[][4] =
++    {
++		{ "GameUI_Console", "Console", "Consola", "Console" },
++		{ "GameUI_Options", "Options", "Opciones", "Opções" },
++		{ "GameUI_Multiplayer", "Multiplayer", "Multijugador", "Multijogador" },
++		{ "GameUI_GameMenu_Quit", "Quit", "Salir", "Sair" },
++		{ "GameUI_QuitConfirmationText", "Do you wish to stop playing now?", "¿Quieres dejar de jugar?", "Deseja parar de jogar agora?" },
++		{ "GameUI_GameMenu_ResumeGame", "Resume game", "Continuar partida", "Continuar jogo" },
++		{ "GameUI_GameMenu_Disconnect", "Disconnect", "Desconectar", "Desconectar" },
++		{ "GameUI_GameMenu_CreateServer", "Create game", "Crear partida", "Criar partida" },
++		{ "GameUI_GameMenu_Customize", "Customize", "Personalizar", "Personalizar" },
++		{ "GameUI_NewGame", "New game", "Nueva partida", "Novo jogo" },
++		{ "GameUI_TrainingRoom", "Training room", "Entrenamiento", "Treinamento" },
++		{ "GameUI_ChangeGame", "Change game", "Cambiar juego", "Trocar jogo" },
++		{ "GameUI_LoadGame", "Load game", "Cargar partida", "Carregar jogo" },
++		{ "GameUI_SaveGame", "Save game", "Guardar partida", "Salvar jogo" },
++		{ "GameUI_OK", "OK", "Aceptar", "OK" },
++		{ "GameUI_Cancel", "Cancel", "Cancelar", "Cancelar" },
++		{ "GameUI_Apply", "Apply", "Aplicar", "Aplicar" },
++		{ "GameUI_UseDefaults", "Defaults", "Predeterminados", "Padrões" },
++		{ "GameUI_Action", "Action", "Acción", "Ação" },
++		{ "GameUI_Alternate", "Alternate", "Alternativa", "Alternativa" },
++		{ "GameUI_Audio", "Audio", "Audio", "Áudio" },
++		{ "GameUI_AutoAim", "Auto aim", "Apuntado automático", "Mira automática" },
++		{ "GameUI_AutoaimLabel", "Auto aim", "Apuntado automático", "Mira automática" },
++		{ "GameUI_AutoSave", "Autosave", "Guardado automático", "Salvamento automático" },
++		{ "GameUI_Brightness", "Brightness", "Brillo", "Brilho" },
++		{ "GameUI_Disconnected", "Disconnected", "Desconectado", "Desconectado" },
++		{ "GameUI_Easy", "Easy", "Fácil", "Fácil" },
++		{ "GameUI_ElapsedTime", "Elapsed time", "Tiempo transcurrido", "Tempo decorrido" },
++		{ "GameUI_EnableVoice", "Enable voice", "Activar voz", "Ativar voz" },
++		{ "GameUI_EstablishingConnection", "Establishing connection", "Estableciendo conexión", "Estabelecendo conexão" },
++		{ "GameUI_ForceGameRestart", "Restart the game", "Reiniciar el juego", "Reiniciar o jogo" },
++		{ "GameUI_Game", "Game", "Juego", "Jogo" },
++		{ "GameUI_Gamma", "Gamma", "Gamma", "Gama" },
++		{ "GameUI_HEVSuitVolume", "HEV suit volume", "Volumen del traje HEV", "Volume do traje HEV" },
++		{ "GameUI_Hard", "Hard", "Difícil", "Difícil" },
++		{ "GameUI_HighModels", "High quality models", "Modelos de alta calidad", "Modelos de alta qualidade" },
++		{ "GameUI_Joystick", "Joystick", "Mando", "Controle" },
++		{ "GameUI_JoystickLabel", "Enable joystick", "Activar mando", "Ativar controle" },
++		{ "GameUI_KeyButton", "Key / button", "Tecla / botón", "Tecla / botão" },
++		{ "GameUI_KeyboardSettingsText", "Keyboard settings", "Configuración del teclado", "Configuração do teclado" },
++		{ "GameUI_Load", "Load", "Cargar", "Carregar" },
++		{ "GameUI_LoadGameHelp", "Load a saved game", "Cargar una partida guardada", "Carregar um jogo salvo" },
++		{ "GameUI_MP3Volume", "Music volume (MP3)", "Volumen de música (MP3)", "Volume da música (MP3)" },
++		{ "GameUI_Map", "Map", "Mapa", "Mapa" },
++		{ "GameUI_MaxPlayers", "Max players", "Máx. jugadores", "Máx. jogadores" },
++		{ "GameUI_Medium", "Medium", "Normal", "Normal" },
++		{ "GameUI_MouseFilter", "Mouse filter", "Filtro de ratón", "Filtro do mouse" },
++		{ "GameUI_MouseFilterLabel", "Filter mouse movement", "Filtrar movimiento del ratón", "Filtrar movimento do mouse" },
++		{ "GameUI_MouseLook", "Mouse look", "Mirar con ratón", "Mirar com mouse" },
++		{ "GameUI_MouseLookLabel", "Use mouse to look", "Usar ratón para mirar", "Usar mouse para mirar" },
++		{ "GameUI_MouseSensitivity", "Mouse sensitivity", "Sensibilidad del ratón", "Sensibilidade do mouse" },
++		{ "GameUI_MultiplayerAdvanced", "Advanced multiplayer options", "Opciones multijugador avanzadas", "Opções avançadas multijogador" },
++		{ "GameUI_ParseServerInfo", "Parsing server info", "Leyendo información del servidor", "Lendo informações do servidor" },
++		{ "GameUI_Password", "Password", "Contraseña", "Senha" },
++		{ "GameUI_PasswordPrompt", "Enter server password", "Introduce la contraseña del servidor", "Digite a senha do servidor" },
++		{ "GameUI_PlayGame_Alt", "Play game", "Jugar", "Jogar" },
++		{ "GameUI_PlayerName", "Player name", "Nombre del jugador", "Nome do jogador" },
++		{ "GameUI_PrecachingResources", "Precaching resources", "Precargando recursos", "Pré-carregando recursos" },
++		{ "GameUI_QuickSave", "Quick save", "Guardado rápido", "Salvamento rápido" },
++		{ "GameUI_RandomMap", "Random map", "Mapa aleatorio", "Mapa aleatório" },
++		{ "GameUI_RawInput", "Raw input", "Entrada directa", "Entrada bruta" },
++		{ "GameUI_RawInputLabel", "Use raw input", "Usar entrada directa", "Usar entrada bruta" },
++		{ "GameUI_Renderer", "Renderer", "Renderizador", "Renderizador" },
++		{ "GameUI_Resolution", "Resolution", "Resolución", "Resolução" },
++		{ "GameUI_ReverseMouse", "Invert mouse", "Invertir ratón", "Inverter mouse" },
++		{ "GameUI_ReverseMouseLabel", "Invert mouse movement", "Invertir movimiento del ratón", "Inverter movimento do mouse" },
++		{ "GameUI_Save", "Save", "Guardar", "Salvar" },
++		{ "GameUI_SaveGameHelp", "Save the current game", "Guardar la partida actual", "Salvar o jogo atual" },
++		{ "GameUI_SaveGame_Current", "Current game", "Partida actual", "Jogo atual" },
++		{ "GameUI_SaveGame_New", "New saved game", "Nueva partida guardada", "Novo jogo salvo" },
++		{ "GameUI_SaveGame_NewSavedGame", "New saved game", "Nueva partida guardada", "Novo jogo salvo" },
++		{ "GameUI_ServerName", "Server name", "Nombre del servidor", "Nome do servidor" },
++		{ "GameUI_SoundEffectVolume", "Sound effects volume", "Volumen de efectos", "Volume dos efeitos" },
++		{ "GameUI_SpraypaintImage", "Spray image", "Imagen del spray", "Imagem do spray" },
++		{ "GameUI_StartingServer", "Starting server", "Iniciando servidor", "Iniciando servidor" },
++		{ "GameUI_Time", "Time", "Tiempo", "Tempo" },
++		{ "GameUI_Type", "Type", "Tipo", "Tipo" },
++		{ "GameUI_VSync", "VSync", "Sincronización vertical", "Sincronização vertical" },
++		{ "GameUI_Video", "Video", "Vídeo", "Vídeo" },
++		{ "GameUI_VoiceReceiveVolume", "Voice receive volume", "Volumen de recepción", "Volume de recepção" },
++		{ "GameUI_VoiceTransmitVolume", "Voice transmit volume", "Volumen de transmisión", "Volume de transmissão" },
++		{ "StringsList_188", "Return to game.", "Volver a la partida.", "Voltar ao jogo." },
++		{ "StringsList_189", "Start a new game.", "Empezar una nueva partida.", "Iniciar um novo jogo." },
++		{ "StringsList_190", "Learn to play.", "Aprender a jugar.", "Aprender a jogar." },
++		{ "StringsList_191", "Load a previously saved game.", "Cargar una partida guardada.", "Carregar um jogo salvo." },
++		{ "StringsList_192", "Load or save a game.", "Cargar o guardar una partida.", "Carregar ou salvar um jogo." },
++		{ "StringsList_193", "Change video, audio and control settings.", "Cambiar los ajustes de vídeo, audio y controles.", "Alterar as configurações de vídeo, áudio e controles." },
++		{ "StringsList_198", "Find online games and play with others.", "Buscar partidas en línea y jugar con otros.", "Encontrar partidas online e jogar com outras pessoas." },
++		{ "StringsList_234", "Starting training will exit the current game. Continue?", "El entrenamiento cerrará la partida actual. ¿Continuar?", "O treinamento encerrará o jogo atual. Continuar?" },
++		{ "StringsList_235", "Quit without saving the current game?", "¿Salir sin guardar la partida actual?", "Sair sem salvar o jogo atual?" },
++		{ "StringsList_400", "Find out more.", "Más información.", "Saiba mais." },
++		{ "StringsList_530", "Select a custom game", "Elegir un juego personalizado", "Selecionar um jogo personalizado" },
++		{ "Create game", "Create game", "Crear partida", "Criar partida" },
++		{ "Create a game on this device and play offline", "Create a game on this device and play offline", "Crea una partida en este dispositivo y juega sin conexión", "Crie uma partida neste dispositivo e jogue offline" },
++		{ "Find servers", "Find servers", "Buscar servidores", "Buscar servidores" },
++		{ "View list of a game internet servers and join the one of your choice", "View list of a game internet servers and join the one of your choice", "Ver la lista de servidores de Internet y unirse al que prefieras", "Veja a lista de servidores da Internet e entre no que preferir" },
++		{ "LAN game", "LAN game", "Partida LAN", "Jogo LAN" },
++		{ "Set up the game on the local area network", "Set up the game on the local area network", "Configurar la partida en la red local", "Configurar o jogo na rede local" },
++		{ "Controls", "Controls", "Controles", "Controles" },
++		{ "Change keyboard and mouse settings", "Change keyboard and mouse settings", "Cambiar los ajustes de teclado y ratón", "Alterar as configurações de teclado e mouse" },
++		{ "Done", "Done", "Volver", "Voltar" },
++		{ "Go back to the Main menu", "Go back to the Main menu", "Volver al menú principal", "Voltar ao menu principal" },
++		{ "Go back to the previous menu", "Go back to the previous menu", "Volver al menú anterior", "Voltar ao menu anterior" },
++		{ "Show console", "Show console", "Mostrar consola", "Mostrar console" },
++		{ "Really disconnect?", "Really disconnect?", "¿Desconectar?", "Desconectar?" },
++		{ "Disconnect from server", "Disconnect from server", "Desconectarse del servidor", "Desconectar do servidor" },
++		{ "Previews", "Previews", "Avances", "Prévias" },
++		{ "Choose a mission", "Choose a mission", "Elegir una misión", "Escolher uma missão" },
++		{ "Console", "Console", "Consola", "Console" },
++		{ "Options", "Options", "Opciones", "Opções" },
++		{ "Multiplayer", "Multiplayer", "Multijugador", "Multijogador" },
++		{ "Quit", "Quit", "Salir", "Sair" },
++		{ "Loading...", "Loading...", "Cargando...", "Carregando..." },
++		{ "Check the Internet for updates?", "Check the Internet for updates?", "¿Buscar actualizaciones en Internet?", "Buscar atualizações na Internet?" },
++		{ "Language", "Language", "Idioma", "Idioma" },
++		{ "Restart the game to apply the language.", "Restart the game to apply the language.", "Reinicia el juego para aplicar el idioma.", "Reinicie o jogo para aplicar o idioma." },
++		{ "Misc", "Misc", "Otros", "Outros" },
++		{ "Aceptar", "OK", "Aceptar", "OK" },
++		{ "Cancelar", "Cancel", "Cancelar", "Cancelar" },
++		{ "Aplicar", "Apply", "Aplicar", "Aplicar" },
++		{ "Cerrar", "Close", "Cerrar", "Fechar" },
++		{ "Aviso", "Notice", "Aviso", "Aviso" },
++		{ "Predeterminados", "Defaults", "Predeterminados", "Padrões" },
++		{ "Opciones", "Options", "Opciones", "Opções" },
++		{ "Multijugador", "Multiplayer", "Multijugador", "Multijogador" },
++		{ "Teclado", "Keyboard", "Teclado", "Teclado" },
++		{ "Ratón", "Mouse", "Ratón", "Mouse" },
++		{ "Audio", "Audio", "Audio", "Áudio" },
++		{ "Vídeo", "Video", "Vídeo", "Vídeo" },
++		{ "Voces", "Voice", "Voces", "Voz" },
++		{ "Táctil", "Touch", "Táctil", "Toque" },
++		{ "Jugador", "Player", "Jugador", "Jogador" },
++		{ "Nombre", "Name", "Nombre", "Nome" },
++		{ "Mira", "Crosshair", "Mira", "Mira" },
++		{ "Tamaño", "Size", "Tamaño", "Tamanho" },
++		{ "Color", "Color", "Color", "Cor" },
++		{ "Automático", "Automatic", "Automático", "Automático" },
++		{ "Pequeña", "Small", "Pequeña", "Pequena" },
++		{ "Mediana", "Medium", "Mediana", "Média" },
++		{ "Grande", "Large", "Grande", "Grande" },
++		{ "Verde", "Green", "Verde", "Verde" },
++		{ "Rojo", "Red", "Rojo", "Vermelho" },
++		{ "Azul", "Blue", "Azul", "Azul" },
++		{ "Amarillo", "Yellow", "Amarillo", "Amarelo" },
++		{ "Celeste", "Cyan", "Celeste", "Ciano" },
++		{ "Translúcida", "Translucent", "Translúcida", "Translúcida" },
++		{ "Mira avanzada...", "Advanced crosshair...", "Mira avanzada...", "Mira avançada..." },
++		{ "Descargas", "Downloads", "Descargas", "Downloads" },
++		{ "Descargas del servidor", "Server downloads", "Descargas del servidor", "Downloads do servidor" },
++		{ "Descargas en partida", "In-game downloads", "Descargas en partida", "Downloads durante o jogo" },
++		{ "Enviar mi logo (spray)", "Upload my spray", "Enviar mi logo (spray)", "Enviar meu spray" },
++		{ "Imagen del spray", "Spray image", "Imagen del spray", "Imagem do spray" },
++		{ "Sin logo", "No logo", "Sin logo", "Sem logo" },
++		{ "Elegir color del logo", "Choose logo color", "Elegir color del logo", "Escolher cor do logo" },
++		{ "No hay imágenes en la carpeta logos.", "No images in the logos folder.", "No hay imágenes en la carpeta logos.", "Não há imagens na pasta logos." },
++		{ "Asignación de teclas", "Key bindings", "Asignación de teclas", "Configuração de teclas" },
++		{ "Configurar teclas...", "Configure keys...", "Configurar teclas...", "Configurar teclas..." },
++		{ "Movimiento, armas, voz y chat.", "Movement, weapons, voice and chat.", "Movimiento, armas, voz y chat.", "Movimento, armas, voz e chat." },
++		{ "Mostrar mira del arma", "Show weapon crosshair", "Mostrar mira del arma", "Mostrar mira da arma" },
++		{ "Apuntado automático (si el servidor lo permite)", "Auto aim (if allowed by server)", "Apuntado automático (si el servidor lo permite)", "Mira automática (se o servidor permitir)" },
++		{ "Mirada con retorno (lookspring)", "Look spring", "Mirada con retorno (lookspring)", "Retorno da visão (lookspring)" },
++		{ "Desplazamiento lateral con la mirada (lookstrafe)", "Look strafe", "Desplazamiento lateral con la mirada (lookstrafe)", "Movimento lateral com a mira" },
++		{ "Sensibilidad", "Sensitivity", "Sensibilidad", "Sensibilidade" },
++		{ "Invertir ratón", "Invert mouse", "Invertir ratón", "Inverter mouse" },
++		{ "Filtro de ratón", "Mouse filter", "Filtro de ratón", "Filtro do mouse" },
++		{ "Entrada directa (raw input)", "Raw input", "Entrada directa (raw input)", "Entrada bruta (raw input)" },
++		{ "Ignorar el ratón (necesario en algunos servidores)", "Ignore mouse (required on some servers)", "Ignorar el ratón (necesario en algunos servidores)", "Ignorar mouse (necessário em alguns servidores)" },
++		{ "Volumen", "Volume", "Volumen", "Volume" },
++		{ "Volumen de efectos", "Sound effects volume", "Volumen de efectos", "Volume dos efeitos" },
++		{ "Volumen de música (MP3)", "Music volume (MP3)", "Volumen de música (MP3)", "Volume da música (MP3)" },
++		{ "Volumen del traje HEV", "HEV suit volume", "Volumen del traje HEV", "Volume do traje HEV" },
++		{ "Efectos", "Effects", "Efectos", "Efeitos" },
++		{ "Desactivar efectos DSP (eco de las salas)", "Disable DSP effects (room echo)", "Desactivar efectos DSP (eco de las salas)", "Desativar efeitos DSP (eco dos ambientes)" },
++		{ "Usar efectos DSP alfa", "Use alpha DSP effects", "Usar efectos DSP alfa", "Usar efeitos DSP alfa" },
++		{ "Silenciar el juego al perder el foco", "Mute when inactive", "Silenciar el juego al perder el foco", "Silenciar quando inativo" },
++		{ "Pantalla", "Display", "Pantalla", "Tela" },
++		{ "Resolución actual: %d x %d", "Current resolution: %d x %d", "Resolución actual: %d x %d", "Resolução atual: %d x %d" },
++		{ "Resolución y modo de vídeo...", "Resolution and video mode...", "Resolución y modo de vídeo...", "Resolução e modo de vídeo..." },
++		{ "Imagen", "Image", "Imagen", "Imagem" },
++		{ "Luz y gamma...", "Lighting and gamma...", "Luz y gamma...", "Iluminação e gama..." },
++		{ "Escalar el HUD automáticamente", "Auto scale HUD", "Escalar el HUD automáticamente", "Ajustar HUD automaticamente" },
++		{ "Texturas de detalle", "Detail textures", "Texturas de detalle", "Texturas de detalhe" },
++		{ "Usar VBO", "Use VBO", "Usar VBO", "Usar VBO" },
++		{ "Ondas en el agua", "Water ripples", "Ondas en el agua", "Ondulações na água" },
++		{ "Filtrado de texturas", "Texture filtering", "Filtrado de texturas", "Filtragem de texturas" },
++		{ "Voz", "Voice", "Voz", "Voz" },
++		{ "Activar voz en este servidor", "Enable voice on this server", "Activar voz en este servidor", "Ativar voz neste servidor" },
++		{ "Volumen de transmisión", "Transmit volume", "Volumen de transmisión", "Volume de transmissão" },
++		{ "Volumen de recepción", "Receive volume", "Volumen de recepción", "Volume de recepção" },
++		{ "Tecla de voz: Teclado > Configurar teclas.", "Voice key: Keyboard > Configure keys.", "Tecla de voz: Teclado > Configurar teclas.", "Tecla de voz: Teclado > Configurar teclas." },
++		{ "Editor", "Editor", "Editor", "Editor" },
++		{ "Editor de botones táctiles...", "Touch button editor...", "Editor de botones táctiles...", "Editor de botões de toque..." },
++		{ "Sensibilidad y ajustes...", "Sensitivity and settings...", "Sensibilidad y ajustes...", "Sensibilidade e ajustes..." },
++		{ "Giroscopio...", "Gyroscope...", "Giroscopio...", "Giroscópio..." },
++		{ "Mando...", "Gamepad...", "Mando...", "Controle..." },
++		{ "Dispositivos de entrada...", "Input devices...", "Dispositivos de entrada...", "Dispositivos de entrada..." },
++		{ "Rendimiento y red", "Performance and network", "Rendimiento y red", "Desempenho e rede" },
++		{ "Límite de FPS (fps_max)", "FPS limit (fps_max)", "Límite de FPS (fps_max)", "Limite de FPS (fps_max)" },
++		{ "Velocidad de red (rate)", "Network speed (rate)", "Velocidad de red (rate)", "Velocidade de rede (rate)" },
++		{ "Updaterate (actualiz./s)", "Updaterate (updates/s)", "Updaterate (actualiz./s)", "Updaterate (atualiz./s)" },
++		{ "Cmdrate (comandos/s)", "Cmdrate (commands/s)", "Cmdrate (comandos/s)", "Cmdrate (comandos/s)" },
++		{ "Buscar actualizaciones...", "Check for updates...", "Buscar actualizaciones...", "Buscar atualizações..." },
++		{ "Opciones de red avanzadas...", "Advanced network options...", "Opciones de red avanzadas...", "Opções avançadas de rede..." },
++		{ "Controles", "Controls", "Controles", "Controles" },
++		{ "Crear partida", "Create game", "Crear partida", "Criar partida" },
++		{ "Servidor público", "Public server", "Servidor público", "Servidor público" },
++		{ "Atravesar NAT", "NAT traversal", "Atravesar NAT", "Atravessar NAT" },
++		{ "Título", "Title", "Título", "Título" },
++		{ "Nombre del servidor", "Server name", "Nombre del servidor", "Nome do servidor" },
++		{ "Máx. jugadores", "Max players", "Máx. jugadores", "Máx. jogadores" },
++		{ "Contraseña", "Password", "Contraseña", "Senha" },
++		{ "Opciones avanzadas", "Advanced options", "Opciones avanzadas", "Opções avançadas" },
++		{ "Privado: solo en Lan o entrando por IP.", "Private: LAN or direct IP only.", "Privado: solo en LAN o entrando por IP.", "Privado: apenas LAN ou IP direto." },
++		{ "Público: se ve en la pestaña NAT de Internet.", "Public: appears in the Internet NAT tab.", "Público: se ve en la pestaña NAT de Internet.", "Público: aparece na aba NAT da Internet." },
++		{ "Público directo: necesita un puerto abierto.", "Direct public: needs an open port.", "Público directo: necesita un puerto abierto.", "Público direto: precisa de uma porta aberta." },
++		{ "Mira avanzada", "Advanced crosshair", "Mira avanzada", "Mira avançada" },
++		{ "Mira mejorada", "Enhanced crosshair", "Mira mejorada", "Mira aprimorada" },
++		{ "Mira clásica", "Classic crosshair", "Mira clásica", "Mira clássica" },
++		{ "Forma", "Shape", "Forma", "Forma" },
++		{ "Vista previa", "Preview", "Vista previa", "Prévia" },
++		{ "Alfa", "Alpha", "Alfa", "Alfa" },
++		{ "Separación", "Gap", "Separación", "Espaçamento" },
++		{ "Relleno", "Padding", "Relleno", "Preenchimento" },
++		{ "Grosor", "Thickness", "Grosor", "Espessura" },
++		{ "Escala dinámica", "Dynamic scale", "Escala dinámica", "Escala dinâmica" },
++		{ "Movimiento dinámico", "Dynamic movement", "Movimiento dinámico", "Movimento dinâmico" },
++		{ "Separación según el arma", "Weapon-dependent gap", "Separación según el arma", "Espaçamento conforme a arma" },
++		{ "Aditiva", "Additive", "Aditiva", "Aditiva" },
++		{ "Punto central", "Center dot", "Punto central", "Ponto central" },
++		{ "Forma de T", "T shape", "Forma de T", "Formato T" },
++		{ "Opciones del juego", "Game options", "Opciones del juego", "Opções do jogo" },
++		{ "Límite de FPS", "FPS limit", "Límite de FPS", "Limite de FPS" },
++		{ "Permitir descargas de archivos desde servidores", "Allow file downloads from servers", "Permitir descargas de archivos desde servidores", "Permitir downloads de arquivos dos servidores" },
++		{ "Activar la consola de desarrollador", "Enable developer console", "Activar la consola de desarrollador", "Ativar console do desenvolvedor" },
++		{ "Velocidad (rate)", "Network speed (rate)", "Velocidad (rate)", "Velocidade (rate)" },
++		{ "Modo de red:", "Network mode:", "Modo de red:", "Modo de rede:" },
++		{ "Conexión normal a internet", "Normal internet connection", "Conexión normal a internet", "Conexão normal à internet" },
++		{ "DSL o PPTP con tamaño de paquete limitado", "DSL or PPTP with limited packet size", "DSL o PPTP con tamaño de paquete limitado", "DSL ou PPTP com tamanho de pacote limitado" },
++		{ "Conexión lenta (64 kbps)", "Slow connection (64 kbps)", "Conexión lenta (64 kbps)", "Conexão lenta (64 kbps)" },
++		{ "Mando", "Gamepad", "Mando", "Controle" },
++		{ "Giro (yaw)", "Yaw", "Giro (yaw)", "Guinada (yaw)" },
++		{ "Cabeceo (pitch)", "Pitch", "Cabeceo (pitch)", "Inclinação (pitch)" },
++		{ "Gatillo derecho", "Right trigger", "Gatillo derecho", "Gatilho direito" },
++		{ "Gatillo izquierdo", "Left trigger", "Gatillo izquierdo", "Gatilho esquerdo" },
++		{ "Sin asignar", "Unassigned", "Sin asignar", "Não atribuído" },
++		{ "Mapa de ejes", "Axis binding map", "Mapa de ejes", "Mapa de eixos" },
++		{ "Perfiles predefinidos", "Presets", "Perfiles predefinidos", "Predefinições" },
++		{ "Teclado en pantalla integrado", "Built-in on-screen keyboard", "Teclado en pantalla integrado", "Teclado virtual integrado" },
++		{ "Lateral", "Side", "Lateral", "Lateral" },
++		{ "Adelante", "Forward", "Adelante", "Para frente" },
++		{ "Invertir", "Invert", "Invertir", "Inverter" },
++		{ "Mirar X", "Look X", "Mirar X", "Mirar X" },
++		{ "Mirar Y", "Look Y", "Mirar Y", "Mirar Y" },
++		{ "Activar", "Activate", "Activar", "Ativar" },
++		{ "Giroscopio", "Gyroscope", "Giroscopio", "Giroscópio" },
++		{ "Activar giroscopio del mando", "Enable gamepad gyroscope", "Activar giroscopio del mando", "Ativar giroscópio do controle" },
++		{ "Giroscopio del mando", "Gamepad gyroscope", "Giroscopio del mando", "Giroscópio do controle" },
++		{ "Activar giroscopio integrado", "Enable built-in gyroscope", "Activar giroscopio integrado", "Ativar giroscópio integrado" },
++		{ "Zonas muertas", "Deadzones", "Zonas muertas", "Zonas mortas" },
++		{ "Luz y gamma", "Lighting and gamma", "Luz y gamma", "Iluminação e gama" },
++		{ "Gamma y brillo van de 1 a 3.", "Gamma and brightness range from 1 to 3.", "Gamma y brillo van de 1 a 3.", "Gama e brilho variam de 1 a 3." },
++		{ "Servidores", "Servers", "Servidores", "Servidores" },
++		{ "Servidores (%d)", "Servers (%d)", "Servidores (%d)", "Servidores (%d)" },
++		{ "Añadir a favoritos", "Add to favorites", "Añadir a favoritos", "Adicionar aos favoritos" },
++		{ "Quitar de favoritos", "Remove from favorites", "Quitar de favoritos", "Remover dos favoritos" },
++		{ "Best", "Best", "Mejores", "Melhores" },
++		{ "Normal", "Normal", "Normal", "Normal" },
++		{ "Best: low ping + many players", "Best: low ping + many players", "Mejores: ping bajo y muchos jugadores", "Melhores: ping baixo e muitos jogadores" },
++		{ "Cambiar filtros", "Change filters", "Cambiar filtros", "Alterar filtros" },
++		{ "Actualización rápida", "Quick refresh", "Actualización rápida", "Atualização rápida" },
++		{ "Actualizar todo", "Refresh all", "Actualizar todo", "Atualizar tudo" },
++		{ "Conectar", "Connect", "Conectar", "Conectar" },
++		{ "Añadir servidor", "Add server", "Añadir servidor", "Adicionar servidor" },
++		{ "Info del servidor", "Server info", "Info del servidor", "Informações do servidor" },
++		{ "Oculta", "Hidden", "Oculta", "Oculto" },
++		{ "Editor de botones", "Button editor", "Editor de botones", "Editor de botões" },
++		{ "Ocultar", "Hide", "Ocultar", "Ocultar" },
++		{ "Aditivo", "Additive", "Aditivo", "Aditivo" },
++		{ "Solo multijugador", "Multiplayer only", "Solo multijugador", "Somente multijogador" },
++		{ "Solo un jugador", "Singleplayer only", "Solo un jugador", "Somente um jogador" },
++		{ "Bloquear", "Lock", "Bloquear", "Bloquear" },
++		{ "Precisión de mira", "Look precision", "Precisión de mira", "Precisão da mira" },
++		{ "Stick analógico", "Analog stick", "Stick analógico", "Analógico" },
++		{ "Mantener (toggle)", "Toggle", "Mantener (toggle)", "Alternar (toggle)" },
++		{ "Guardar", "Save", "Guardar", "Salvar" },
++		{ "Elegir", "Select", "Elegir", "Selecionar" },
++		{ "Nuevo botón:", "New button:", "Nuevo botón:", "Novo botão:" },
++		{ "Comando:", "Command:", "Comando:", "Comando:" },
++		{ "Textura:", "Texture:", "Textura:", "Textura:" },
++		{ "Restablecer", "Reset", "Restablecer", "Redefinir" },
++		{ "Borrar", "Delete", "Borrar", "Excluir" },
++		{ "Elegir comando", "Pick command", "Elegir comando", "Escolher comando" },
++		{ "Acción", "Action", "Acción", "Ação" },
++		{ "Opciones táctiles", "Touch options", "Opciones táctiles", "Opções de toque" },
++		{ "Perfiles", "Profiles", "Perfiles", "Perfis" },
++		{ "Cuadrícula", "Grid", "Cuadrícula", "Grade" },
++		{ "Activar controles táctiles", "Enable touch controls", "Activar controles táctiles", "Ativar controles de toque" },
++		{ "Ignorar el mouse", "Ignore mouse", "Ignorar el mouse", "Ignorar mouse" },
++		{ "Evitar el notch de la pantalla", "Avoid screen notch", "Evitar el notch de la pantalla", "Evitar o recorte da tela" },
++		{ "Activar aceleración", "Enable acceleration", "Activar aceleración", "Ativar aceleração" },
++		{ "Factor de potencia", "Power factor", "Factor de potencia", "Fator de potência" },
++		{ "Multiplicador", "Multiplier", "Multiplicador", "Multiplicador" },
++		{ "Exponente", "Exponent", "Exponente", "Expoente" },
++		{ "Nuevo perfil:", "New profile:", "Nuevo perfil:", "Novo perfil:" },
++		{ "Eliminar", "Delete", "Eliminar", "Excluir" },
++		{ "Modos de video", "Video modes", "Modos de vídeo", "Modos de vídeo" },
++		{ "Mantener", "Keep", "Mantener", "Manter" },
++		{ "Revertir", "Revert", "Revertir", "Reverter" },
++		{ "¿Mantener esta resolución? Se revierte en %i segundos", "Keep this resolution? Reverting in %i seconds", "¿Mantener esta resolución? Se revierte en %i segundos", "Manter esta resolução? Revertendo em %i segundos" },
++		{ "Reinicia el juego para aplicar el nuevo renderer", "Restart the game to apply the new renderer", "Reinicia el juego para aplicar el nuevo renderer", "Reinicie o jogo para aplicar o novo renderizador" },
++		{ "Resolución", "Resolution", "Resolución", "Resolução" },
++		{ "Tamaño personalizado", "Custom size", "Tamaño personalizado", "Tamanho personalizado" },
++		{ "Sincronización vertical (VSync)", "Vertical sync (VSync)", "Sincronización vertical (VSync)", "Sincronização vertical (VSync)" },
++		{ "Ancho", "Width", "Ancho", "Largura" },
++		{ "Alto", "Height", "Alto", "Altura" },
++		{ "Renderer", "Renderer", "Renderizador", "Renderizador" },
++		{ "Modo de ventana", "Window mode", "Modo de ventana", "Modo de janela" },
++		{ "Pantalla completa", "Fullscreen", "Pantalla completa", "Tela cheia" },
++		{ "Sin bordes", "Borderless", "Sin bordes", "Sem bordas" },
++		{ "Ventana", "Windowed", "Ventana", "Janela" },
++		{ "Página", "Page", "Página", "Página" },
++		{ "Opciones del servidor", "Server options", "Opciones del servidor", "Opções do servidor" },
++		{ "Presiona una tecla o botón", "Press a key or button", "Presiona una tecla o botón", "Pressione uma tecla ou botão" },
++		{ "¿Restablecer los controles a los valores predeterminados?", "Reset controls to defaults?", "¿Restablecer los controles a los valores predeterminados?", "Restaurar os controles para os padrões?" },
++		{ "¿Reemplazar los controles del mando por el perfil seleccionado?", "Replace gamepad controls with selected preset?", "¿Reemplazar los controles del mando por el perfil seleccionado?", "Substituir os controles pelo perfil selecionado?" },
++		{ "Activate", "Activate", "Activar", "Ativar" },
++		{ "Add server", "Add server", "Añadir servidor", "Adicionar servidor" },
++		{ "Add, remove, edit touch buttons", "Add, remove, edit touch buttons", "Añadir, eliminar y editar botones táctiles", "Adicionar, excluir e editar botões de toque" },
++		{ "Additive", "Additive", "Aditivo", "Aditivo" },
++		{ "Adv. Controls", "Adv. Controls", "Controles avanzados", "Controles avançados" },
++		{ "Adv. Options", "Adv. Options", "Opciones avanzadas", "Opções avançadas" },
++		{ "Allow download", "Allow download", "Permitir descargas", "Permitir downloads" },
++		{ "Allow download of files from servers", "Allow download of files from servers", "Permitir descargas de archivos de servidores", "Permitir downloads de arquivos dos servidores" },
++		{ "Alpha:", "Alpha:", "Alfa:", "Alfa:" },
++		{ "Apply selected profile", "Apply selected profile", "Aplicar perfil seleccionado", "Aplicar perfil selecionado" },
++		{ "Auto scale HUD", "Auto scale HUD", "Escalar HUD automáticamente", "Ajustar HUD automaticamente" },
++		{ "Axis binding map", "Axis binding map", "Mapa de ejes", "Mapa de eixos" },
++		{ "Blue:", "Blue:", "Azul:", "Azul:" },
++		{ "Borderless", "Borderless", "Sin bordes", "Sem bordas" },
++		{ "Built-in device gyroscope options", "Built-in device gyroscope options", "Opciones del giroscopio integrado", "Opções do giroscópio integrado" },
++		{ "Built-in touch actions", "Built-in touch actions", "Acciones táctiles integradas", "Ações de toque integradas" },
++		{ "Builtin on-screen keyboard", "Builtin on-screen keyboard", "Teclado virtual integrado", "Teclado virtual integrado" },
++		{ "Cancel file selection", "Cancel file selection", "Cancelar selección de archivo", "Cancelar seleção de arquivo" },
++		{ "Cap your game frame rate", "Cap your game frame rate", "Limitar los FPS del juego", "Limitar os FPS do jogo" },
++		{ "Causes the screen to 'spring' back to looking straight ahead when you move forward", "Causes the screen to 'spring' back to looking straight ahead when you move forward", "Centra la vista al avanzar", "Centraliza a visão ao avançar" },
++		{ "Change gamepad axis and button settings", "Change gamepad axis and button settings", "Cambiar los ejes y botones del mando", "Alterar eixos e botões do controle" },
++		{ "Change screen size, video mode and gamma", "Change screen size, video mode and gamma", "Cambiar tamaño de pantalla, modo de vídeo y gamma", "Alterar tamanho da tela, modo de vídeo e gama" },
++		{ "Change sound volume and quality", "Change sound volume and quality", "Cambiar volumen y calidad de sonido", "Alterar volume e qualidade do som" },
++		{ "Change touch settings and buttons", "Change touch settings and buttons", "Cambiar ajustes y botones táctiles", "Alterar configurações e botões de toque" },
++		{ "Changing level on server", "Changing level on server", "Cambiando mapa en el servidor", "Alterando mapa no servidor" },
++		{ "Check for updates", "Check for updates", "Buscar actualizaciones", "Buscar atualizações" },
++		{ "Choose logo color", "Choose logo color", "Elegir color del logo", "Escolher cor do logo" },
++		{ "Choose your player name, and select visual options for your character", "Choose your player name, and select visual options for your character", "Elegir tu nombre y apariencia", "Escolher seu nome e aparência" },
++		{ "Colors", "Colors", "Colores", "Cores" },
++		{ "Command", "Command", "Comando", "Comando" },
++		{ "Command rate (cl_cmdrate)", "Command rate (cl_cmdrate)", "Frecuencia de comandos (cl_cmdrate)", "Taxa de comandos (cl_cmdrate)" },
++		{ "Command:", "Command:", "Comando:", "Comando:" },
++		{ "Connection problem", "Connection problem", "Problema de conexión", "Problema de conexão" },
++		{ "Crosshair", "Crosshair", "Mira", "Mira" },
++		{ "DSL or PPTP with limited packet size", "DSL or PPTP with limited packet size", "DSL o PPTP con tamaño de paquete limitado", "DSL ou PPTP com tamanho de pacote limitado" },
++		{ "Deadzones", "Deadzones", "Zonas muertas", "Zonas mortas" },
++		{ "Delete", "Delete", "Eliminar", "Excluir" },
++		{ "Delete saved game", "Delete saved game", "Eliminar partida guardada", "Excluir jogo salvo" },
++		{ "Delete selected button", "Delete selected button", "Eliminar botón seleccionado", "Excluir botão selecionado" },
++		{ "Delete selected button?", "Delete selected button?", "¿Eliminar botón seleccionado?", "Excluir botão selecionado?" },
++		{ "Delete selected profile?", "Delete selected profile?", "¿Eliminar perfil seleccionado?", "Excluir perfil selecionado?" },
++		{ "Delete this saved game?", "Delete this saved game?", "¿Eliminar esta partida guardada?", "Excluir este jogo salvo?" },
++		{ "Detail textures", "Detail textures", "Texturas de detalle", "Texturas de detalhe" },
++		{ "Direct", "Direct", "Directo", "Direto" },
++		{ "Direction:", "Direction:", "Dirección:", "Direção:" },
++		{ "Disable DSP effects", "Disable DSP effects", "Desactivar efectos DSP", "Desativar efeitos DSP" },
++		{ "Downloading %s \nfrom %s", "Downloading %s \nfrom %s", "Descargando %s \nde %s", "Baixando %s \nde %s" },
++		{ "During play, you can quickly save your game by pressing %s.\nLoad this game again by pressing %s.", "During play, you can quickly save your game by pressing %s.\nLoad this game again by pressing %s.", "Guarda rápidamente con %s.\nCarga la partida con %s.", "Salve rapidamente com %s.\nCarregue o jogo com %s." },
++		{ "Enable Built-in Gyroscope", "Enable Built-in Gyroscope", "Activar giroscopio integrado", "Ativar giroscópio integrado" },
++		{ "Enable Gamepad Gyroscope", "Enable Gamepad Gyroscope", "Activar giroscopio del mando", "Ativar giroscópio do controle" },
++		{ "Enable acceleration", "Enable acceleration", "Activar aceleración", "Ativar aceleração" },
++		{ "Enable builtin on-screen keyboard in case your platform doesn't have any", "Enable builtin on-screen keyboard in case your platform doesn't have any", "Activar teclado virtual si tu plataforma no tiene uno", "Ativar teclado virtual se sua plataforma não tiver um" },
++		{ "Enable developer console", "Enable developer console", "Activar consola de desarrollador", "Ativar console do desenvolvedor" },
++		{ "Enable or disable grid", "Enable or disable grid", "Activar o desactivar cuadrícula", "Ativar ou desativar grade" },
++		{ "Enable or disable touch controls", "Enable or disable touch controls", "Activar o desactivar controles táctiles", "Ativar ou desativar controles de toque" },
++		{ "Enable the weapon aiming crosshair", "Enable the weapon aiming crosshair", "Activar la mira del arma", "Ativar a mira da arma" },
++		{ "Enable touch", "Enable touch", "Activar táctil", "Ativar toque" },
++		{ "Enable using game controller in game", "Enable using game controller in game", "Activar mando en el juego", "Ativar controle no jogo" },
++		{ "Enable vibration", "Enable vibration", "Activar vibración", "Ativar vibração" },
++		{ "Enter server Internet address\n(e.g., 209.255.10.255:27015)", "Enter server Internet address\n(e.g., 209.255.10.255:27015)", "Introduce la dirección del servidor\n(p. ej. 209.255.10.255:27015)", "Digite o endereço do servidor\n(ex.: 209.255.10.255:27015)" },
++		{ "Evdev input (root)", "Evdev input (root)", "Entrada Evdev (root)", "Entrada Evdev (root)" },
++		{ "Exponent", "Exponent", "Exponente", "Expoente" },
++		{ "Exponent factor, more aggressive (touch_exp_mult)", "Exponent factor, more aggressive (touch_exp_mult)", "Factor exponencial, más agresivo (touch_exp_mult)", "Fator exponencial, mais agressivo (touch_exp_mult)" },
++		{ "FPS limit", "FPS limit", "Límite de FPS", "Limite de FPS" },
++		{ "Favorite", "Favorite", "Favorito", "Favorito" },
++		{ "Favorites", "Favorites", "Favoritos", "Favoritos" },
++		{ "Forward", "Forward", "Adelante", "Para frente" },
++		{ "Forward movement sensitivity", "Forward movement sensitivity", "Sensibilidad de avance", "Sensibilidade de avanço" },
++		{ "Fullscreen", "Fullscreen", "Pantalla completa", "Tela cheia" },
++		{ "Game options", "Game options", "Opciones del juego", "Opções do jogo" },
++		{ "Green:", "Green:", "Verde:", "Verde:" },
++		{ "Grid", "Grid", "Cuadrícula", "Grade" },
++		{ "Gyro pitch deadzone", "Gyro pitch deadzone", "Zona muerta vertical del giroscopio", "Zona morta vertical do giroscópio" },
++		{ "Gyro roll deadzone", "Gyro roll deadzone", "Zona muerta de inclinación del giroscopio", "Zona morta lateral do giroscópio" },
++		{ "Gyro yaw deadzone", "Gyro yaw deadzone", "Zona muerta horizontal del giroscopio", "Zona morta horizontal do giroscópio" },
++		{ "Gyroscope", "Gyroscope", "Giroscopio", "Giroscópio" },
++		{ "Hide", "Hide", "Ocultar", "Ocultar" },
++		{ "History", "History", "Historial", "Histórico" },
++		{ "Horizontal", "Horizontal", "Horizontal", "Horizontal" },
++		{ "Horizontal gyro sensitivity", "Horizontal gyro sensitivity", "Sensibilidad horizontal del giroscopio", "Sensibilidade horizontal do giroscópio" },
++		{ "Horizontal look sensitivity", "Horizontal look sensitivity", "Sensibilidad horizontal de mira", "Sensibilidade horizontal da mira" },
++		{ "Horizontal wheel", "Horizontal wheel", "Rueda horizontal", "Roda horizontal" },
++		{ "How many commands sent to server per second", "How many commands sent to server per second", "Comandos enviados al servidor por segundo", "Comandos enviados ao servidor por segundo" },
++		{ "How many updates sent from server per second", "How many updates sent from server per second", "Actualizaciones recibidas del servidor por segundo", "Atualizações recebidas do servidor por segundo" },
++		{ "If you do not have touchscreen, or joystick, you will not be able to play without mouse.\nAre you sure to disable mouse?", "If you do not have touchscreen, or joystick, you will not be able to play without mouse.\nAre you sure to disable mouse?", "Sin pantalla táctil o mando no podrás jugar sin ratón.\n¿Desactivar el ratón?", "Sem tela sensível ao toque ou controle, não poderá jogar sem mouse.\nDesativar o mouse?" },
++		{ "Ignore mouse", "Ignore mouse", "Ignorar ratón", "Ignorar mouse" },
++		{ "Ignore mouse input", "Ignore mouse input", "Ignorar entrada del ratón", "Ignorar entrada do mouse" },
++		{ "In combination with your mouse look modifier, causes left-right movements to strafe instead of turn", "In combination with your mouse look modifier, causes left-right movements to strafe instead of turn", "Con el modificador de mira, el movimiento lateral desplaza en vez de girar", "Com o modificador de mira, o movimento lateral desloca em vez de girar" },
++		{ "Increase look precision", "Increase look precision", "Aumentar precisión de mira", "Aumentar precisão da mira" },
++		{ "Input devices", "Input devices", "Dispositivos de entrada", "Dispositivos de entrada" },
++		{ "Internet game", "Internet game", "Partida en Internet", "Jogo pela Internet" },
++		{ "Invalid address", "Invalid address", "Dirección inválida", "Endereço inválido" },
++		{ "Invalid maxplayers value entered.\nPlease enter a value from 2 to %d.", "Invalid maxplayers value entered.\nPlease enter a value from 2 to %d.", "Cantidad de jugadores inválida.\nIntroduce un valor de 2 a %d.", "Quantidade de jogadores inválida.\nDigite um valor de 2 a %d." },
++		{ "Invalid protocol", "Invalid protocol", "Protocolo inválido", "Protocolo inválido" },
++		{ "Invert", "Invert", "Invertir", "Inverter" },
++		{ "Invert forward movement axis", "Invert forward movement axis", "Invertir eje de avance", "Inverter eixo de avanço" },
++		{ "Invert horizontal gyro axis", "Invert horizontal gyro axis", "Invertir eje horizontal del giroscopio", "Inverter eixo horizontal do giroscópio" },
++		{ "Invert pitch axis", "Invert pitch axis", "Invertir eje vertical", "Inverter eixo vertical" },
++		{ "Invert roll gyro axis", "Invert roll gyro axis", "Invertir eje de inclinación del giroscopio", "Inverter eixo lateral do giroscópio" },
++		{ "Invert side movement axis", "Invert side movement axis", "Invertir eje lateral", "Inverter eixo lateral" },
++		{ "Invert vertical gyro axis", "Invert vertical gyro axis", "Invertir eje vertical del giroscopio", "Inverter eixo vertical do giroscópio" },
++		{ "Invert yaw axis", "Invert yaw axis", "Invertir eje horizontal", "Inverter eixo horizontal" },
++		{ "Join a network game will exit any current game, OK to exit?", "Join a network game will exit any current game, OK to exit?", "Unirse a una partida cerrará la actual. ¿Continuar?", "Entrar em uma partida encerrará a atual. Continuar?" },
++		{ "Join game", "Join game", "Unirse a partida", "Entrar no jogo" },
++		{ "Keep this resolution? %i seconds remaining", "Keep this resolution? %i seconds remaining", "¿Mantener esta resolución? Quedan %i segundos", "Manter esta resolução? Restam %i segundos" },
++		{ "Kills", "Kills", "Bajas", "Abates" },
++		{ "Limit traffic (bytes per second)", "Limit traffic (bytes per second)", "Limitar tráfico (bytes por segundo)", "Limitar tráfego (bytes por segundo)" },
++		{ "Lock", "Lock", "Bloquear", "Bloquear" },
++		{ "Lock button editing", "Lock button editing", "Bloquear edición de botón", "Bloquear edição do botão" },
++		{ "Logo Color", "Logo Color", "Color del logo", "Cor do logo" },
++		{ "Look (touchpad)", "Look (touchpad)", "Mirar (panel táctil)", "Mirar (touchpad)" },
++		{ "Look X", "Look X", "Mirar X", "Mirar X" },
++		{ "Look Y", "Look Y", "Mirar Y", "Mirar Y" },
++		{ "Look precision", "Look precision", "Precisión de mira", "Precisão da mira" },
++		{ "Look spring", "Look spring", "Retorno de mirada", "Retorno da visão" },
++		{ "Look strafe", "Look strafe", "Desplazamiento con la mirada", "Movimento lateral com a mira" },
++		{ "Move (D-Pad)", "Move (D-Pad)", "Mover (cruceta)", "Mover (direcional)" },
++		{ "Move (centered joystick)", "Move (centered joystick)", "Mover (mando centrado)", "Mover (controle centralizado)" },
++		{ "Move (joystick)", "Move (joystick)", "Mover (mando)", "Mover (controle)" },
++		{ "Mute when inactive", "Mute when inactive", "Silenciar al perder foco", "Silenciar quando inativo" },
++		{ "Name", "Name", "Nombre", "Nome" },
++		{ "Need for some servers. Will disable mouse in menu too", "Need for some servers. Will disable mouse in menu too", "Necesario en algunos servidores. También desactiva el ratón en el menú", "Necessário em alguns servidores. Também desativa o mouse no menu" },
++		{ "Network speed (rate)", "Network speed (rate)", "Velocidad de red (rate)", "Velocidade de rede (rate)" },
++		{ "New Button:", "New Button:", "Nuevo botón:", "Novo botão:" },
++		{ "New Profile:", "New Profile:", "Nuevo perfil:", "Novo perfil:" },
++		{ "No logo", "No logo", "Sin logo", "Sem logo" },
++		{ "No preview", "No preview", "Sin vista previa", "Sem prévia" },
++		{ "Nonlinear looking (touch_nonlinear_look)", "Nonlinear looking (touch_nonlinear_look)", "Mirada no lineal (touch_nonlinear_look)", "Mira não linear (touch_nonlinear_look)" },
++		{ "Normal internet connection", "Normal internet connection", "Conexión normal a Internet", "Conexão normal à Internet" },
++		{ "Not supported on your GPU", "Not supported on your GPU", "No compatible con tu GPU", "Não compatível com sua GPU" },
++		{ "On-screen controls for touchscreen", "On-screen controls for touchscreen", "Controles en pantalla táctil", "Controles na tela sensível ao toque" },
++		{ "Open interactive editor", "Open interactive editor", "Abrir editor interactivo", "Abrir editor interativo" },
++		{ "Overbrights", "Overbrights", "Sobrebrillo", "Brilho extra" },
++		{ "Pick", "Pick", "Elegir", "Escolher" },
++		{ "Pick command", "Pick command", "Elegir comando", "Escolher comando" },
++		{ "Pick command from key bindings list", "Pick command from key bindings list", "Elegir comando de la lista de teclas", "Escolher comando da lista de teclas" },
++		{ "Pitch", "Pitch", "Inclinación vertical", "Inclinação vertical" },
++		{ "Play the demo chapter on selected difficulty", "Play the demo chapter on selected difficulty", "Jugar el capítulo de demostración en la dificultad elegida", "Jogar o capítulo de demonstração na dificuldade escolhida" },
++		{ "Player Name", "Player Name", "Nombre del jugador", "Nome do jogador" },
++		{ "Players", "Players", "Jugadores", "Jogadores" },
++		{ "Please, choose another player name", "Please, choose another player name", "Elige otro nombre de jugador", "Escolha outro nome de jogador" },
++		{ "Power acceleration factor (touch_pow_factor)", "Power acceleration factor (touch_pow_factor)", "Factor de aceleración (touch_pow_factor)", "Fator de aceleração (touch_pow_factor)" },
++		{ "Power factor", "Power factor", "Factor de potencia", "Fator de potência" },
++		{ "Power multiplier", "Power multiplier", "Multiplicador de potencia", "Multiplicador de potência" },
++		{ "Pre-multiplier for pow (touch_pow_mult)", "Pre-multiplier for pow (touch_pow_mult)", "Premultiplicador de potencia (touch_pow_mult)", "Pré-multiplicador de potência (touch_pow_mult)" },
++		{ "Preset:", "Preset:", "Preajuste:", "Predefinição:" },
++		{ "Presets:", "Presets:", "Preajustes:", "Predefinições:" },
++		{ "Press a key or button", "Press a key or button", "Presiona una tecla o botón", "Pressione uma tecla ou botão" },
++		{ "Press this to enable full mouse and keyboard control on Android", "Press this to enable full mouse and keyboard control on Android", "Pulsa para activar control completo con teclado y ratón en Android", "Pressione para ativar controle completo com teclado e mouse no Android" },
++		{ "Profiles:", "Profiles:", "Perfiles:", "Perfis:" },
++		{ "Red:", "Red:", "Rojo:", "Vermelho:" },
++		{ "Refresh", "Refresh", "Actualizar", "Atualizar" },
++		{ "Reset", "Reset", "Restablecer", "Redefinir" },
++		{ "Reset all buttons?", "Reset all buttons?", "¿Restablecer todos los botones?", "Restaurar todos os botões?" },
++		{ "Reset sensitivity options?", "Reset sensitivity options?", "¿Restablecer sensibilidad?", "Restaurar sensibilidade?" },
++		{ "Reset touch to default state", "Reset touch to default state", "Restaurar controles táctiles predeterminados", "Restaurar controles de toque padrão" },
++		{ "Restart the game to apply changes", "Restart the game to apply changes", "Reinicia el juego para aplicar los cambios", "Reinicie o jogo para aplicar as alterações" },
++		{ "Roll", "Roll", "Inclinación lateral", "Inclinação lateral" },
++		{ "Save as new button", "Save as new button", "Guardar como nuevo botón", "Salvar como novo botão" },
++		{ "Save changed and go back to the Customize Menu", "Save changed and go back to the Customize Menu", "Guardar cambios y volver a personalización", "Salvar alterações e voltar à personalização" },
++		{ "Save new profile", "Save new profile", "Guardar perfil nuevo", "Salvar novo perfil" },
++		{ "Save\\Load Game", "Save\\Load Game", "Guardar/cargar partida", "Salvar/carregar jogo" },
++		{ "Screen size", "Screen size", "Tamaño de pantalla", "Tamanho da tela" },
++		{ "Select", "Select", "Elegir", "Selecionar" },
++		{ "Select network mode:", "Select network mode:", "Elegir modo de red:", "Selecionar modo de rede:" },
++		{ "Select texture from list", "Select texture from list", "Elegir textura de la lista", "Selecionar textura da lista" },
++		{ "Sensitivity", "Sensitivity", "Sensibilidad", "Sensibilidade" },
++		{ "Server 'ping' time:", "Server 'ping' time:", "Ping del servidor:", "Ping do servidor:" },
++		{ "Server IP address:", "Server IP address:", "Dirección IP del servidor:", "Endereço IP do servidor:" },
++		{ "Server Options", "Server Options", "Opciones del servidor", "Opções do servidor" },
++		{ "Server Rule", "Server Rule", "Regla del servidor", "Regra do servidor" },
++		{ "Server already in favorites", "Server already in favorites", "El servidor ya está en favoritos", "O servidor já está nos favoritos" },
++		{ "Server hostname:", "Server hostname:", "Nombre del servidor:", "Nome do servidor:" },
++		{ "Set axis binding", "Set axis binding", "Asignar eje", "Configurar eixo" },
++		{ "Set button additive draw mode", "Set button additive draw mode", "Activar modo aditivo del botón", "Ativar modo aditivo do botão" },
++		{ "Set grid size", "Set grid size", "Ajustar tamaño de cuadrícula", "Ajustar tamanho da grade" },
++		{ "Set video modes and configure 3D accelerators.", "Set video modes and configure 3D accelerators.", "Configurar modos de vídeo y aceleradores 3D.", "Configurar modos de vídeo e aceleradores 3D." },
++		{ "Set video options such as screen size, gamma and image quality.", "Set video options such as screen size, gamma and image quality.", "Configurar tamaño de pantalla, gamma y calidad de imagen.", "Configurar tamanho da tela, gama e qualidade de imagem." },
++		{ "Show 3D preview", "Show 3D preview", "Mostrar vista previa 3D", "Mostrar prévia 3D" },
++		{ "Show button only in multiplayer", "Show button only in multiplayer", "Mostrar botón solo en multijugador", "Mostrar botão apenas no multijogador" },
++		{ "Show button only in singleplayer", "Show button only in singleplayer", "Mostrar botón solo en un jugador", "Mostrar botão apenas no modo individual" },
++		{ "Show/hide button", "Show/hide button", "Mostrar/ocultar botón", "Mostrar/ocultar botão" },
++		{ "Side", "Side", "Lateral", "Lateral" },
++		{ "Side movement sensitivity", "Side movement sensitivity", "Sensibilidad de movimiento lateral", "Sensibilidade de movimento lateral" },
++		{ "Sideways tilt gyro sensitivity", "Sideways tilt gyro sensitivity", "Sensibilidad de inclinación lateral del giroscopio", "Sensibilidade de inclinação lateral do giroscópio" },
++		{ "Size", "Size", "Tamaño", "Tamanho" },
++		{ "Skip", "Skip", "Omitir", "Pular" },
++		{ "Slow connection mode (64kbps)", "Slow connection mode (64kbps)", "Modo conexión lenta (64 kbps)", "Modo conexão lenta (64 kbps)" },
++		{ "Spectate game", "Spectate game", "Observar partida", "Assistir ao jogo" },
++		{ "Spectate internet games", "Spectate internet games", "Observar partidas de Internet", "Assistir a jogos pela Internet" },
++		{ "Starting a new game will exit any current game, OK to exit?", "Starting a new game will exit any current game, OK to exit?", "Iniciar una partida cerrará la actual. ¿Continuar?", "Iniciar um novo jogo encerrará o atual. Continuar?" },
++		{ "Stripes:", "Stripes:", "Rayas:", "Listras:" },
++		{ "Texture alpha channel", "Texture alpha channel", "Canal alfa de textura", "Canal alfa da textura" },
++		{ "Texture blue channel", "Texture blue channel", "Canal azul de textura", "Canal azul da textura" },
++		{ "Texture filtering", "Texture filtering", "Filtrado de texturas", "Filtragem de texturas" },
++		{ "Texture green channel", "Texture green channel", "Canal verde de textura", "Canal verde da textura" },
++		{ "Texture red channel", "Texture red channel", "Canal rojo de textura", "Canal vermelho da textura" },
++		{ "Texture:", "Texture:", "Textura:", "Textura:" },
++		{ "Time", "Time", "Tiempo", "Tempo" },
++		{ "Title", "Title", "Título", "Título" },
++		{ "Toggle mouse, touch controls", "Toggle mouse, touch controls", "Alternar ratón y controles táctiles", "Alternar mouse e controles de toque" },
++		{ "Too many lost packets while connecting!\nPlease select network settings", "Too many lost packets while connecting!\nPlease select network settings", "¡Demasiados paquetes perdidos al conectar!\nElige ajustes de red", "Muitos pacotes perdidos ao conectar!\nSelecione as configurações de rede" },
++		{ "Touch", "Touch", "Táctil", "Toque" },
++		{ "Touch buttons", "Touch buttons", "Botones táctiles", "Botões de toque" },
++		{ "Touch options", "Touch options", "Opciones táctiles", "Opções de toque" },
++		{ "Touch sensitivity and profile options", "Touch sensitivity and profile options", "Sensibilidad táctil y perfiles", "Sensibilidade de toque e perfis" },
++		{ "Turns on console when engine was run without -console or -dev parameter", "Turns on console when engine was run without -console or -dev parameter", "Activa consola cuando el motor inició sin -console o -dev", "Ativa console quando o motor iniciou sem -console ou -dev" },
++		{ "Unfavorite", "Unfavorite", "Quitar de favoritos", "Remover dos favoritos" },
++		{ "Update", "Update", "Actualizar", "Atualizar" },
++		{ "Update rate (cl_updaterate)", "Update rate (cl_updaterate)", "Frecuencia de actualizaciones (cl_updaterate)", "Taxa de atualizações (cl_updaterate)" },
++		{ "Use Alpha DSP effects", "Use Alpha DSP effects", "Usar efectos DSP alfa", "Usar efeitos DSP alfa" },
++		{ "Use NAT Bypass instead of direct mode", "Use NAT Bypass instead of direct mode", "Usar NAT Bypass en vez de modo directo", "Usar NAT Bypass em vez de modo direto" },
++		{ "Use VBO", "Use VBO", "Usar VBO", "Usar VBO" },
++		{ "Use device motion sensors for aiming", "Use device motion sensors for aiming", "Usar sensores de movimiento para apuntar", "Usar sensores de movimento para mirar" },
++		{ "Use gamepad motion sensors for aiming", "Use gamepad motion sensors for aiming", "Usar sensores del mando para apuntar", "Usar sensores do controle para mirar" },
++		{ "Use selected file", "Use selected file", "Usar archivo seleccionado", "Usar arquivo selecionado" },
++		{ "Value", "Value", "Valor", "Valor" },
++		{ "Vertical", "Vertical", "Vertical", "Vertical" },
++		{ "Vertical gyro sensitivity", "Vertical gyro sensitivity", "Sensibilidad vertical del giroscopio", "Sensibilidade vertical do giroscópio" },
++		{ "Vertical look sensitivity", "Vertical look sensitivity", "Sensibilidad vertical de mira", "Sensibilidade vertical da mira" },
++		{ "Vertical wheel", "Vertical wheel", "Rueda vertical", "Roda vertical" },
++		{ "Vibration", "Vibration", "Vibración", "Vibração" },
++		{ "Video modes", "Video modes", "Modos de vídeo", "Modos de vídeo" },
++		{ "Video options", "Video options", "Opciones de vídeo", "Opções de vídeo" },
++		{ "View game info", "View game info", "Ver información de partida", "Ver informações do jogo" },
++		{ "Visit web site", "Visit web site", "Visitar sitio web", "Visitar site" },
++		{ "WON background is not available", "WON background is not available", "Fondo WON no disponible", "Fundo WON indisponível" },
++		{ "Water ripples", "Water ripples", "Ondas en el agua", "Ondulações na água" },
++		{ "Window mode", "Window mode", "Modo de ventana", "Modo de janela" },
++		{ "Windowed", "Windowed", "Ventana", "Janela" },
++		{ "Yaw", "Yaw", "Giro horizontal", "Guinada horizontal" },
++		{ "any", "any", "cualquiera", "qualquer" },
++		{ "any map", "any map", "cualquier mapa", "qualquer mapa" },
++		{ "empty", "empty", "vacío", "vazio" },
++		{ "full", "full", "lleno", "cheio" },
++		{ "not empty", "not empty", "no vacío", "não vazio" },
++		{ "not full", "not full", "no lleno", "não cheio" },
++		{ "* Uses Opus Codec.\nOpen, royalty-free, highly versatile audio codec.", "* Uses Opus Codec.\nOpen, royalty-free, highly versatile audio codec.", "* Usa códec Opus.\nCódec de audio abierto, libre y versátil.", "* Usa codec Opus.\nCodec de áudio aberto, livre e versátil." },
++		{ "^1WARNING: This is an experimental option and turning it on might break mods!^7\n\nReload the game or reconnect to the server to apply the settings.", "^1WARNING: This is an experimental option and turning it on might break mods!^7\n\nReload the game or reconnect to the server to apply the settings.", "^1AVISO: ¡Opción experimental que puede afectar a los mods!^7\n\nReinicia o reconecta para aplicar los ajustes.", "^1AVISO: Opção experimental que pode afetar mods!^7\n\nReinicie ou reconecte para aplicar os ajustes." },
++		{ "Tecla / botón", "Key / button", "Tecla / botón", "Tecla / botão" },
++		{ "Pequeño", "Small", "Pequeño", "Pequeno" },
++		{ "Eje 1", "Axis 1", "Eje 1", "Eixo 1" },
++		{ "Eje 2", "Axis 2", "Eje 2", "Eixo 2" },
++		{ "Eje 3", "Axis 3", "Eje 3", "Eixo 3" },
++		{ "Eje 4", "Axis 4", "Eje 4", "Eixo 4" },
++		{ "Eje 5", "Axis 5", "Eje 5", "Eixo 5" },
++		{ "Eje 6", "Axis 6", "Eje 6", "Eixo 6" },
++		{ "Eje N", "Axis N", "Eje N", "Eixo N" },
++		{ "nativa", "native", "nativa", "nativa" },
++		{ "Favoritos", "Favorites", "Favoritos", "Favoritos" },
++		{ "Historial", "History", "Historial", "Histórico" },
++		{ "Partida", "Game", "Partida", "Jogo" },
++		{ "Jugadores", "Players", "Jugadores", "Jogadores" },
++		{ "Mapa", "Map", "Mapa", "Mapa" },
++		{ "Latencia", "Latency", "Latencia", "Latência" },
++		{ "Alternativa", "Alternate", "Alternativa", "Alternativa" },
++		{ "All", "All", "Todos", "Todos" },
++		{ "Comando", "Command", "Comando", "Comando" },
++		{ "Perfil", "Profile", "Perfil", "Perfil" },
++		{ "StringsList_200", "Play on easy difficulty", "Jugar en dificultad fácil", "Jogar na dificuldade fácil" },
++		{ "StringsList_201", "Play on normal difficulty", "Jugar en dificultad normal", "Jogar na dificuldade normal" },
++		{ "StringsList_202", "Play on hard difficulty", "Jugar en dificultad difícil", "Jogar na dificuldade difícil" },
++		{ "StringsList_240", "Starting a new game will exit any current game. Continue?", "Iniciar una partida cerrará la actual. ¿Continuar?", "Iniciar um novo jogo encerrará o atual. Continuar?" },
++		{ "CZERO_WorldMap", "World map", "Mapa mundial", "Mapa mundial" },
++		{ "CZERO_Mission", "Mission", "Misión", "Missão" },
++		{ "CZERO_Cancel", "Cancel", "Cancelar", "Cancelar" },
++		{ "CZERO_Okay", "OK", "Aceptar", "OK" },
++		{ "CZERO_Resume", "Resume", "Continuar", "Continuar" },
++		{ "Personalizado", "Custom", "Personalizado", "Personalizado" },
++		{ "Mediano", "Medium", "Mediano", "Médio" },
++		{ "Auto", "Auto", "Automático", "Automático" },
++		{ "Ver", "Ver.", "Versión", "Versão" },
++		{ "%ix%i  (nativa)", "%ix%i  (native)", "%ix%i  (nativa)", "%ix%i  (nativa)" },
++		{ "%d of %d %s", "%d of %d %s", "%d de %d %s", "%d de %d %s" },
++    };
++    for( int i = 0; i < V_ARRAYSIZE( strings ); ++i )
++        Dictionary_Insert( strings[i][0], strings[i][index] );
++}
++
+ static void Localize_Init( void )
+ {
+ 	EngFuncs::ClientCmd( true, "exec mainui.cfg\n" );
+@@ -508,6 +1118,9 @@ static void Localize_Init( void )
+ 	if( language[0] && strcmp( language, "english" ))
+ 		Localize_InitLanguage( language );
+ 
++	// Override menu translations with the built-in catalogue.
++	Localize_BuiltinMenus( language );
++
+ 	// strings.lst compatible aliasstrings then
+ 	UI_InitAliasStrings ();
+ }
 diff --git a/Utils.h b/Utils.h
 index e764f12..ef7842a 100644
 --- a/Utils.h
@@ -183,7 +682,7 @@ index db3ec6c..80c10b2 100644
  		break;
 diff --git a/controls/CS16Style.h b/controls/CS16Style.h
 new file mode 100644
-index 0000000..b96739d
+index 0000000..e35fafc
 --- /dev/null
 +++ b/controls/CS16Style.h
 @@ -0,0 +1,557 @@
@@ -627,7 +1126,7 @@ index 0000000..b96739d
 +		const int cx = x + bw + Px() * 2;
 +		const int cw = w - bw * 2 - Px() * 4;
 +		Bevel( cx, y, cw, h, CS_LIST, false );
-+		DrawText( font, cx, y, cw, h, GetDisplay(), col, m_scChSize, QM_CENTER );
++		DrawText( font, cx, y, cw, h, L( GetDisplay() ), col, m_scChSize, QM_CENTER );
 +	}
 +
 +	int labelW; // virtual units, space at the left of the control for the label
@@ -990,7 +1489,7 @@ index e38f09d..dbecb41 100644
  private:
  	float Step( void );
 diff --git a/controls/YesNoMessageBox.cpp b/controls/YesNoMessageBox.cpp
-index 6489702..1bf5e10 100644
+index 6489702..b953c8f 100644
 --- a/controls/YesNoMessageBox.cpp
 +++ b/controls/YesNoMessageBox.cpp
 @@ -19,6 +19,7 @@ GNU General Public License for more details.
@@ -1019,7 +1518,7 @@ index 6489702..1bf5e10 100644
 +		alertTitle.szName = m_szTitle;
 +
 +		alertClose.szName = "X";
-+		alertOk.szName = "Cerrar";
++		alertOk.szName = L( "Cerrar" );
 +		alertClose.onReleased = CEventCallback( AlertCb, this );
 +		alertOk.onReleased = CEventCallback( AlertCb, this );
 +	}
@@ -1162,7 +1661,7 @@ index 6489702..1bf5e10 100644
 +		}
 +	}
 +
-+	Q_strncpy( m_szTitle, title[0] ? title : "Aviso", sizeof( m_szTitle ));
++	Q_strncpy( m_szTitle, title[0] ? title : L( "Aviso" ), sizeof( m_szTitle ));
 +	WrapMessage( body, 560 - 32 - 16 );
 +	dlgMessage1.szName = m_szBody;
 +}
@@ -5484,7 +5983,7 @@ index 6e0a981..b0ff255 100644
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/ConnectionProgress.cpp b/menus/ConnectionProgress.cpp
-index 3581908..9b4ecf7 100644
+index 3581908..451becf 100644
 --- a/menus/ConnectionProgress.cpp
 +++ b/menus/ConnectionProgress.cpp
 @@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5509,6 +6008,15 @@ index 3581908..9b4ecf7 100644
  		m_iState = STATE_CONNECTING;
  	}
  	void HandleStufftext( float flProgress, const char *pszText )
+@@ -71,7 +75,7 @@ public:
+ 		if( strstr( pszFileName, ".bsp" ) )
+ 			uiStatic.needMapListUpdate = true;
+ 		snprintf( sDownloadString, sizeof( sDownloadString ) - 1, L( "Downloading %s \nfrom %s" ), pszFileName, pszServerName );
+-		snprintf( sCommonString, sizeof( sCommonString ) - 1, "%d of %d %s", iCurrent + 1, iTotal, comment );
++		snprintf( sCommonString, sizeof( sCommonString ) - 1, L( "%d of %d %s" ), iCurrent + 1, iTotal, comment );
+ 		m_iState = STATE_DOWNLOAD;
+ 		commonProgress.SetValue( (float)iCurrent/iTotal +  0.01f / iTotal * EngFuncs::GetCvarFloat("scr_download") );
+ 	}
 @@ -91,6 +95,7 @@ public:
  		}
  
@@ -5670,7 +6178,7 @@ index 3581908..9b4ecf7 100644
  
 -	background.bForceColor = true;
 -	background.colorBase = uiPromptBgColor;
-+	title.szName = "Loading...";
++	title.szName = L( "Loading..." );
  
 -	consoleButton.SetPicture( PC_CONSOLE );
 -	consoleButton.szName = L( "GameUI_Console" );
@@ -5909,7 +6417,7 @@ index 3581908..9b4ecf7 100644
  
  void UI_ConnectionProgress_f( void )
 diff --git a/menus/Controls.cpp b/menus/Controls.cpp
-index b4f1aac..618c793 100644
+index b4f1aac..3c1dab7 100644
 --- a/menus/Controls.cpp
 +++ b/menus/Controls.cpp
 @@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -5946,7 +6454,7 @@ index b4f1aac..618c793 100644
  void CMenuControls::_Init( void )
  {
 -	banner.SetPicture( ART_BANNER );
-+	frame.AddTo( this, "Controles" );
++	frame.AddTo( this, L( "Controles" ) );
  
 -	keysList.SetRect( 360, 230, -20, 465 );
  	keysList.SetModel( &keysListModel );
@@ -5954,17 +6462,17 @@ index b4f1aac..618c793 100644
 -	keysList.SetupColumn( 1, L( "GameUI_KeyButton" ), 0.25f );
 -	keysList.SetupColumn( 2, L( "GameUI_Alternate" ), 0.25f );
 +	keysList.SetCharSize( QM_LISTFONT );
-+	keysList.SetupColumn( 0, "Acci\xC3\xB3n", 0.50f );
-+	keysList.SetupColumn( 1, "Tecla / bot\xC3\xB3n", 0.25f );
-+	keysList.SetupColumn( 2, "Alternativa", 0.25f );
++	keysList.SetupColumn( 0, L( "Acci\xC3\xB3n" ), 0.50f );
++	keysList.SetupColumn( 1, L( "Tecla / bot\xC3\xB3n" ), 0.25f );
++	keysList.SetupColumn( 2, L( "Alternativa" ), 0.25f );
 +	cs16::StyleTable( keysList );
  
 -	msgBox1.SetMessage( L( "Press a key or button" ) );
-+	msgBox1.SetMessage( "Presiona una tecla o bot\xC3\xB3n" );
++	msgBox1.SetMessage( L( "Presiona una tecla o bot\xC3\xB3n" ) );
  	msgBox1.Link( this );
  
 -	msgBox2.SetMessage( L( "GameUI_KeyboardSettingsText" ) );
-+	msgBox2.SetMessage( "\xC2\xBF" "Restablecer los controles a los valores predeterminados?" );
++	msgBox2.SetMessage( L( "\xC2\xBF" "Restablecer los controles a los valores predeterminados?" ) );
  	msgBox2.onPositive = VoidCb( &CMenuControls::ResetKeysList );
  	msgBox2.Link( this );
  
@@ -5973,11 +6481,11 @@ index b4f1aac..618c793 100644
 -	AddButton( L( "Adv. Controls" ), nullptr, PC_ADV_CONTROLS, UI_AdvControls_Menu );
 -	AddButton( L( "GameUI_OK" ), nullptr, PC_OK, VoidCb( &CMenuControls::SaveAndPopMenu ));
 -	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuControls::Cancel ));
-+	csDefaults.szName = "Predeterminados";
++	csDefaults.szName = L( "Predeterminados" );
 +	csDefaults.onReleased = msgBox2.MakeOpenEvent();
-+	csOk.szName = "Aceptar";
++	csOk.szName = L( "Aceptar" );
 +	csOk.onReleased = VoidCb( &CMenuControls::SaveAndPopMenu );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuControls::Cancel );
 +
 +	AddItem( csDefaults );
@@ -6014,7 +6522,7 @@ index b4f1aac..618c793 100644
  	msgBox1.pos.x += uiStatic.xOffset;
  	msgBox1.pos.y += uiStatic.yOffset;
 diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
-index 00deec5..df7440e 100644
+index 00deec5..a660781 100644
 --- a/menus/CreateGame.cpp
 +++ b/menus/CreateGame.cpp
 @@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -6056,15 +6564,15 @@ index 00deec5..df7440e 100644
 -	nat.szName = L( "Use NAT Bypass instead of direct mode" );
 -	nat.bChecked = false;
 -	nat.LinkCvar( "sv_nat" );
-+	pub.szName = "Servidor público";
++	pub.szName = L( "Servidor público" );
 +	pub.bChecked = false;
 +
-+	nat.szName = "Atravesar NAT";
++	nat.szName = L( "Atravesar NAT" );
 +	nat.bChecked = true; // needed by phones and most home routers
 +
 +	hint.col = cs16::CS_DIM;
 +
-+	frame.AddTo( this, "Crear partida" );
++	frame.AddTo( this, L( "Crear partida" ) );
  
  	// add them here, so "done" button can be used by mapsListModel::Update
 -	AddItem( banner );
@@ -6078,13 +6586,13 @@ index 00deec5..df7440e 100644
 -	mapsList.SetupColumn( 0, L( "GameUI_Map" ), 0.5f );
 -	mapsList.SetupColumn( 1, L( "Title" ), 0.5f );
 +	mapsList.SetCharSize( QM_LISTFONT );
-+	mapsList.SetupColumn( 0, "Mapa", 0.5f );
-+	mapsList.SetupColumn( 1, "Título", 0.5f );
++	mapsList.SetupColumn( 0, L( "Mapa" ), 0.5f );
++	mapsList.SetupColumn( 1, L( "Título" ), 0.5f );
  	mapsList.SetModel( &mapsListModel );
 +	cs16::StyleTable( mapsList );
  
 -	hostName.szName = L( "GameUI_ServerName" );
-+	hostName.szName = "Nombre del servidor";
++	hostName.szName = L( "Nombre del servidor" );
  	hostName.iMaxLength = 28;
  	SET_EVENT_MULTI( hostName.onCvarGet,
  	{
@@ -6093,7 +6601,7 @@ index 00deec5..df7440e 100644
  	maxClients.iMaxLength = 3;
  	maxClients.bNumbersOnly = true;
 -	maxClients.szName = L( "GameUI_MaxPlayers" );
-+	maxClients.szName = "Máx. jugadores";
++	maxClients.szName = L( "Máx. jugadores" );
  	SET_EVENT_MULTI( maxClients.onChanged,
  	{
  		CMenuField *self = (CMenuField*)pSelf;
@@ -6102,7 +6610,7 @@ index 00deec5..df7440e 100644
  	maxClients.LinkCvar( "maxplayers" );
  
 -	password.szName = L( "GameUI_Password" );
-+	password.szName = "Contraseña";
++	password.szName = L( "Contraseña" );
  	password.iMaxLength = 16;
 -	password.eTextAlignment = QM_CENTER;
  	password.bHideInput = true;
@@ -6116,13 +6624,13 @@ index 00deec5..df7440e 100644
 +	for( int i = 0; i < m_iBtnsNum; i++ )
 +		m_apBtns[i]->Hide();
 +
-+	csAdv.szName = "Opciones avanzadas";
++	csAdv.szName = L( "Opciones avanzadas" );
 +	csAdv.onReleased = UI_AdvServerOptions_Menu;
 +	csAdv.SetGrayed( !UI_AdvServerOptions_IsAvailable() );
-+	csOk.szName = "Aceptar";
++	csOk.szName = L( "Aceptar" );
 +	csOk.onReleased = Begin;
 +	csOk.onReleasedClActive = msgBox.MakeOpenEvent();
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuCreateGame::Hide );
 +
 +	AddItem( mapsList );
@@ -6154,11 +6662,11 @@ index 00deec5..df7440e 100644
  
 -	mapsList.SetRect( 590, 230, -20, 465 );
 +	if( !pub.bChecked )
-+		hint.szName = "Privado: solo en Lan o entrando por IP.";
++		hint.szName = L( "Privado: solo en Lan o entrando por IP." );
 +	else if( nat.bChecked )
-+		hint.szName = "Público: se ve en la pestaña NAT de Internet.";
++		hint.szName = L( "Público: se ve en la pestaña NAT de Internet." );
 +	else
-+		hint.szName = "Público directo: necesita un puerto abierto.";
++		hint.szName = L( "Público directo: necesita un puerto abierto." );
  
 -	hostName.SetRect( 350, 260, 205, 32 );
 -	maxClients.SetRect( 350, 360, 205, 32 );
@@ -6238,7 +6746,7 @@ index 00deec5..df7440e 100644
  void CMenuCreateGame::Reload( void )
 diff --git a/menus/Crosshair.cpp b/menus/Crosshair.cpp
 new file mode 100644
-index 0000000..2153f19
+index 0000000..5633d6e
 --- /dev/null
 +++ b/menus/Crosshair.cpp
 @@ -0,0 +1,663 @@
@@ -6309,7 +6817,7 @@ index 0000000..2153f19
 +	void Draw() override
 +	{
 +		const char *value = ( idx >= 0 && idx < count ) ? items[idx] : "Personalizado";
-+		snprintf( text, sizeof( text ), "%s: %s", label, value );
++		snprintf( text, sizeof( text ), "%s: %s", L( label ), L( value ) );
 +		szName = text;
 +		cs16::CSButton::Draw();
 +	}
@@ -6535,51 +7043,51 @@ index 0000000..2153f19
 +
 +void CMenuCrosshair::_Init()
 +{
-+	frame.AddTo( this, "Mira avanzada" );
++	frame.AddTo( this, L( "Mira avanzada" ) );
 +
-+	useXhair.szName = "Mira mejorada";
++	useXhair.szName = L( "Mira mejorada" );
 +	useXhair.LinkCvar( "xhair_enable" );
 +	useXhair.onChanged = VoidCb( &CMenuCrosshair::ToggleMenu );
 +
-+	colorHead.szName = "Color";
++	colorHead.szName = L( "Color" );
 +	colorHead.col = cs16::CS_YEL;
-+	shapeHead.szName = "Forma";
++	shapeHead.szName = L( "Forma" );
 +	shapeHead.col = cs16::CS_YEL;
-+	classicHead.szName = "Mira cl\xC3\xA1sica";
++	classicHead.szName = L( "Mira cl\xC3\xA1sica" );
 +	classicHead.col = cs16::CS_YEL;
-+	previewHead.szName = "Vista previa";
++	previewHead.szName = L( "Vista previa" );
 +	previewHead.col = cs16::CS_YEL;
 +
-+	r.szName = "Rojo";
-+	g.szName = "Verde";
-+	b.szName = "Azul";
-+	a.szName = "Alfa";
++	r.szName = L( "Rojo" );
++	g.szName = L( "Verde" );
++	b.szName = L( "Azul" );
++	a.szName = L( "Alfa" );
 +	r.Setup( 0, 255, 1 );
 +	g.Setup( 0, 255, 1 );
 +	b.Setup( 0, 255, 1 );
 +	a.Setup( 0, 255, 1 );
 +
-+	gap.szName = "Separaci\xC3\xB3n";
++	gap.szName = L( "Separaci\xC3\xB3n" );
 +	gap.Setup( -6, 15, 1 );
-+	pad.szName = "Relleno";
++	pad.szName = L( "Relleno" );
 +	pad.Setup( 0, 16, 1 );
-+	size.szName = "Tama\xC3\xB1o";
++	size.szName = L( "Tama\xC3\xB1o" );
 +	size.Setup( 0, 32, 1 );
-+	thick.szName = "Grosor";
++	thick.szName = L( "Grosor" );
 +	thick.Setup( 0, 32, 1 );
-+	dynamicScale.szName = "Escala din\xC3\xA1mica";
++	dynamicScale.szName = L( "Escala din\xC3\xA1mica" );
 +	dynamicScale.Setup( 0, 3.0f, 0.1f );
 +	dynamicScale.decimals = 1;
 +
-+	dynamicMove.szName = "Movimiento din\xC3\xA1mico";
++	dynamicMove.szName = L( "Movimiento din\xC3\xA1mico" );
 +	dynamicMove.LinkCvar( "xhair_dynamic_move" );
-+	gapUseWeaponValue.szName = "Separaci\xC3\xB3n seg\xC3\xBAn el arma";
++	gapUseWeaponValue.szName = L( "Separaci\xC3\xB3n seg\xC3\xBAn el arma" );
 +	gapUseWeaponValue.LinkCvar( "xhair_gap_useweaponvalue" );
-+	additive.szName = "Aditiva";
++	additive.szName = L( "Aditiva" );
 +	additive.LinkCvar( "xhair_additive" );
-+	dot.szName = "Punto central";
++	dot.szName = L( "Punto central" );
 +	dot.LinkCvar( "xhair_dot" );
-+	xhairT.szName = "Forma de T";
++	xhairT.szName = L( "Forma de T" );
 +	xhairT.LinkCvar( "xhair_t" );
 +
 +	previewAdv.owner = this;
@@ -6596,15 +7104,15 @@ index 0000000..2153f19
 +	classicColor.count = V_ARRAYSIZE( g_CrosshairColors );
 +	classicColor.label = "Color";
 +
-+	translucent.szName = "Transl\xC3\xBA" "cida";
++	translucent.szName = L( "Transl\xC3\xBA" "cida" );
 +	translucent.LinkCvar( "cl_crosshair_translucent" );
 +
 +	previewClassic.owner = this;
 +	previewClassic.Load();
 +
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuCrosshair::SaveAndPopMenu );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
 +
 +	AddItem( csDone );
@@ -6668,7 +7176,7 @@ index 0000000..2153f19
 +	int labelW = 0;
 +	for ( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
 +	{
-+		int w = (int)( g_FontMgr->GetTextWideScaled( fnt + 1, names[i], (int)( cs16::FontH( fnt ) * uiStatic.scaleY ) ) / uiStatic.scaleX );
++		int w = (int)( g_FontMgr->GetTextWideScaled( fnt + 1, L( names[i] ), (int)( cs16::FontH( fnt ) * uiStatic.scaleY ) ) / uiStatic.scaleX );
 +		if ( w > labelW )
 +			labelW = w;
 +	}
@@ -6906,7 +7414,7 @@ index 0000000..2153f19
 +
 +ADD_MENU( menu_crosshair, CMenuCrosshair, UI_Crosshair_Menu );
 diff --git a/menus/GameOptions.cpp b/menus/GameOptions.cpp
-index 202e98b..89d5841 100644
+index 202e98b..a9d793a 100644
 --- a/menus/GameOptions.cpp
 +++ b/menus/GameOptions.cpp
 @@ -18,51 +18,42 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -7056,22 +7564,22 @@ index 202e98b..89d5841 100644
 -	maxFPS.Setup( 20, 500, 20 );
 -	maxFPS.LinkCvar( "fps_max", CMenuEditable::CVAR_VALUE );
 -	maxFPS.SetRect( 360, 260, 220, 32 );
-+	frame.AddTo( this, "Opciones del juego" );
++	frame.AddTo( this, L( "Opciones del juego" ) );
  
 -	//hand.SetNameAndStatus( "Use left hand", "Draw gun at left side" );
 -	//hand.LinkCvar( "cl_righthand" );
 -	//hand.SetCoord( 240, 330 );
-+	maxFPS.szName = "L\xC3\xADmite de FPS";
++	maxFPS.szName = L( "L\xC3\xADmite de FPS" );
 +	maxFPS.Setup( 20, 500, 20 );
  
 -	allowDownload.SetNameAndStatus( L( "Allow download" ), L( "Allow download of files from servers" ) );
-+	allowDownload.szName = "Permitir descargas de archivos desde servidores";
++	allowDownload.szName = L( "Permitir descargas de archivos desde servidores" );
  	allowDownload.LinkCvar( "cl_allowdownload" );
 -	allowDownload.SetCoord( 360, 315 );
  
 -	allowConsole.SetNameAndStatus( L( "Enable developer console" ), L( "Turns on console when engine was run without -console or -dev parameter" ));
 -	allowConsole.SetCoord( 360, 365 );
-+	allowConsole.szName = "Activar la consola de desarrollador";
++	allowConsole.szName = L( "Activar la consola de desarrollador" );
  	allowConsole.onReleased.SetCommand( false, "ui_allowconsole\n" );
  
 -	cmdrate.SetRect( 600, 470, 200, 32 );
@@ -7087,7 +7595,7 @@ index 202e98b..89d5841 100644
 -	updaterate.SetNameAndStatus( L( "Update rate (cl_updaterate)" ), L( "How many updates sent from server per second" ) );
 -
 -	rate.SetRect( 600, 670, 200, 32 );
-+	rate.szName = "Velocidad (rate)";
++	rate.szName = L( "Velocidad (rate)" );
  	rate.Setup( 2500, 90000, 500 );
 -	rate.LinkCvar( "rate", CMenuEditable::CVAR_VALUE );
 -	rate.SetNameAndStatus( L( "Network speed (rate)" ), L( "Limit traffic (bytes per second)" ) );
@@ -7114,14 +7622,14 @@ index 202e98b..89d5841 100644
 -		pSelf->GetParent(CMenuGameOptions)->SetNetworkMode( 1200, 1000, 30, 60, 25000 );
 -		((CMenuCheckBox*)pSelf)->bChecked = true;
 -	});
-+	networkMode.szName = "Modo de red:";
++	networkMode.szName = L( "Modo de red:" );
 +	networkMode.col = cs16::CS_YEL;
  
-+	normal.szName = "Conexi\xC3\xB3n normal a internet";
++	normal.szName = L( "Conexi\xC3\xB3n normal a internet" );
 +	normal.onChanged = CEventCallback( NetModeCb, (void *)(intptr_t)0 );
-+	dsl.szName = "DSL o PPTP con tama\xC3\xB1o de paquete limitado";
++	dsl.szName = L( "DSL o PPTP con tama\xC3\xB1o de paquete limitado" );
 +	dsl.onChanged = CEventCallback( NetModeCb, (void *)(intptr_t)1 );
-+	slowest.szName = "Conexi\xC3\xB3n lenta (64 kbps)";
++	slowest.szName = L( "Conexi\xC3\xB3n lenta (64 kbps)" );
 +	slowest.onChanged = CEventCallback( NetModeCb, (void *)(intptr_t)2 );
  
 -	slowest.SetRect( 77, 580, 32, 32 );
@@ -7135,9 +7643,9 @@ index 202e98b..89d5841 100644
 -	AddItem( banner );
 -	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuGameOptions::SaveCb ) );
 -	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuGameOptions::RestoreCb ) );
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuGameOptions::SaveCb );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
  
 +	AddItem( csDone );
@@ -7185,7 +7693,7 @@ index 202e98b..89d5841 100644
 +	int labelW = 0;
 +	for ( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
 +	{
-+		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX );
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, L( names[i] ), (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX );
 +		if ( w > labelW )
 +			labelW = w;
 +	}
@@ -7230,7 +7738,7 @@ index 202e98b..89d5841 100644
 +
  ADD_MENU( menu_gameoptions, CMenuGameOptions, UI_GameOptions_Menu );
 diff --git a/menus/Gamepad.cpp b/menus/Gamepad.cpp
-index 4bc5497..17c5618 100644
+index 4bc5497..e478ec8 100644
 --- a/menus/Gamepad.cpp
 +++ b/menus/Gamepad.cpp
 @@ -32,6 +32,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -7335,21 +7843,21 @@ index 4bc5497..17c5618 100644
  	static CStringArrayModel model( axisNames, V_ARRAYSIZE( axisNames ) );
  
 -	banner.SetPicture( ART_BANNER );
-+	frame.AddTo( this, "Mando" );
++	frame.AddTo( this, L( "Mando" ) );
  
 -	enableOsk.SetNameAndStatus( L( "Builtin on-screen keyboard" ), L( "Enable builtin on-screen keyboard in case your platform doesn't have any" ));
-+	axisHead.szName = "Mapa de ejes";
++	axisHead.szName = L( "Mapa de ejes" );
 +	axisHead.col = cs16::CS_YEL;
-+	sensHead.szName = "Sensibilidad";
++	sensHead.szName = L( "Sensibilidad" );
 +	sensHead.col = cs16::CS_YEL;
-+	presetHead.szName = "Perfiles predefinidos";
++	presetHead.szName = L( "Perfiles predefinidos" );
 +	presetHead.col = cs16::CS_YEL;
  
 -	axisBind_label.eTextAlignment = QM_CENTER;
 -	axisBind_label.iFlags = QMF_INACTIVE|QMF_DROPSHADOW;
 -	axisBind_label.colorBase = uiColorHelp;
 -	axisBind_label.szName = L( "Axis binding map" );
-+	enableOsk.szName = "Teclado en pantalla integrado";
++	enableOsk.szName = L( "Teclado en pantalla integrado" );
 +	enableOsk.LinkCvar( "osk_enable" );
  
 -	for( i = 0, y = 230; i < 6; i++, y += 50 )
@@ -7357,54 +7865,54 @@ index 4bc5497..17c5618 100644
 +	for( i = 0; i < 6; i++ )
  	{
 -		axisBind[i].szStatusText = L( "Set axis binding" );
-+		axisBind[i].szName = axisLabels[i];
++		axisBind[i].szName = L( axisLabels[i] );
  		axisBind[i].Setup( &model );
  	}
  
  	side.Setup( 0.0f, 1.0f, 0.1f );
 -	side.SetNameAndStatus( L( "Side" ), L( "Side movement sensitivity" ) );
 -	invSide.SetNameAndStatus( L( "Invert" ), L( "Invert side movement axis" ) );
-+	side.szName = "Lateral";
++	side.szName = L( "Lateral" );
 +	side.decimals = 1;
-+	invSide.szName = "Invertir";
++	invSide.szName = L( "Invertir" );
  
  	forward.Setup( 0.0f, 1.0f, 0.1f );
 -	forward.SetNameAndStatus( L( "Forward" ), L( "Forward movement sensitivity" ) );
 -	invFwd.SetNameAndStatus( L( "Invert" ), L( "Invert forward movement axis" ) );
-+	forward.szName = "Adelante";
++	forward.szName = L( "Adelante" );
 +	forward.decimals = 1;
-+	invFwd.szName = "Invertir";
++	invFwd.szName = L( "Invertir" );
  
  	pitch.Setup( 0.0f, 200.0f, 0.1f );
 -	pitch.SetNameAndStatus( L( "Look X" ), L( "Horizontal look sensitivity" ) );
 -	invPitch.SetNameAndStatus( L( "Invert" ), L( "Invert pitch axis" ) );
-+	pitch.szName = "Mirar X";
++	pitch.szName = L( "Mirar X" );
 +	pitch.decimals = 1;
 +	pitch.valueW = 76;
-+	invPitch.szName = "Invertir";
++	invPitch.szName = L( "Invertir" );
  
  	yaw.Setup( 0.0f, 200.0f, 0.1f );
 -	yaw.SetNameAndStatus( L( "Look Y" ), L( "Vertical look sensitivity" ) );
 -	invYaw.SetNameAndStatus( L( "Invert" ), L( "Invert yaw axis" ) );
-+	yaw.szName = "Mirar Y";
++	yaw.szName = L( "Mirar Y" );
 +	yaw.decimals = 1;
 +	yaw.valueW = 76;
-+	invYaw.szName = "Invertir";
++	invYaw.szName = L( "Invertir" );
  
  	presets.SetModel( &presetsModel );
 -	presets.SetupColumn( 0, L( "Presets" ), 1.0f );
 +	presets.SetCharSize( QM_LISTFONT );
-+	presets.SetupColumn( 0, "Perfil", 1.0f );
++	presets.SetupColumn( 0, L( "Perfil" ), 1.0f );
  	presets.SetupColumn( 1, NULL, 32.0f, true );
 +	cs16::StyleTable( presets );
  
 -	applyPreset.SetNameAndStatus( L( "Activate" ), L( "Apply selected preset" ) );
 -	applyPreset.SetPicture( PC_ACTIVATE );
-+	applyPreset.szName = "Activar";
++	applyPreset.szName = L( "Activar" );
  	applyPreset.onReleased = msgBox.MakeOpenEvent();
  
 -	msgBox.SetMessage( L( "Replace gamepad bindings with the selected preset?" ) );
-+	msgBox.SetMessage( "\xC2\xBF" "Reemplazar los controles del mando por el perfil seleccionado?" );
++	msgBox.SetMessage( L( "\xC2\xBF" "Reemplazar los controles del mando por el perfil seleccionado?" ) );
  	msgBox.onPositive = VoidCb( &CMenuGamePad::ApplyPreset );
  	msgBox.Link( this );
  
@@ -7412,13 +7920,13 @@ index 4bc5497..17c5618 100644
 -	AddButton( L( "Controls" ), nullptr, PC_CONTROLS, UI_Controls_Menu );
 -	AddButton( L( "Gyroscope" ), nullptr, PC_GYRO, UI_GamePadGyro_Menu, QMF_NOTIFY, 'g' );
 -	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuGamePad::SaveAndPopMenu ) );	// Обе строки уже встречались ранее !!
-+	csControls.szName = "Controles";
++	csControls.szName = L( "Controles" );
 +	csControls.onReleased = UI_Controls_Menu;
-+	csGyro.szName = "Giroscopio";
++	csGyro.szName = L( "Giroscopio" );
 +	csGyro.onReleased = UI_GamePadGyro_Menu;
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuGamePad::SaveAndPopMenu );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
 +
 +	AddItem( csControls );
@@ -7476,7 +7984,7 @@ index 4bc5497..17c5618 100644
 +	presetHead.SetRect( xC, py, wC, rowH );
 +
 +	// axis binding: "Eje N" label at the left, the value picker at the right
-+	int axisLabelW = (int)( g_FontMgr->GetTextWideScaled( font + 1, "Eje 6", (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++	int axisLabelW = (int)( g_FontMgr->GetTextWideScaled( font + 1, L( "Eje 6" ), (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
 +	for( int i = 0; i < 6; i++ )
  	{
 -		axisBind[i].SetRect( 360, y, 256, invSide.size.h );
@@ -7500,7 +8008,7 @@ index 4bc5497..17c5618 100644
 +	int labelW = 0;
 +	for( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
 +	{
-+		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, L( names[i] ), (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
 +		if( w > labelW )
 +			labelW = w;
 +	}
@@ -7554,7 +8062,7 @@ index 4bc5497..17c5618 100644
  	GetConfig();
  }
 diff --git a/menus/Gyro.cpp b/menus/Gyro.cpp
-index 1ed8bbd..c6db2a0 100644
+index 1ed8bbd..cef6136 100644
 --- a/menus/Gyro.cpp
 +++ b/menus/Gyro.cpp
 @@ -22,12 +22,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -7606,7 +8114,7 @@ index 1ed8bbd..c6db2a0 100644
  	if( m_bGamepadMode )
  	{
 -		enable.SetNameAndStatus( L( "Enable Gamepad Gyroscope" ), L( "Use gamepad motion sensors for aiming" ) );
-+		enable.szName = "Activar giroscopio del mando";
++		enable.szName = L( "Activar giroscopio del mando" );
  		enable.LinkCvar( "joy_gyro_enable" );
  
  		_pitch = EngFuncs::GetCvarFloat( "joy_gyro_pitch" );
@@ -7619,12 +8127,12 @@ index 1ed8bbd..c6db2a0 100644
 +		dPitch.SetCurrentValue( EngFuncs::GetCvarFloat( "joy_gyro_pitch_deadzone" ));
 +		dYaw.SetCurrentValue( EngFuncs::GetCvarFloat( "joy_gyro_yaw_deadzone" ));
 +		dRoll.SetCurrentValue( EngFuncs::GetCvarFloat( "joy_gyro_roll_deadzone" ));
-+		frame.title.szName = "Giroscopio del mando";
++		frame.title.szName = L( "Giroscopio del mando" );
  	}
  	else
  	{
 -		enable.SetNameAndStatus( L( "Enable Built-in Gyroscope" ), L( "Use device motion sensors for aiming" ) );
-+		enable.szName = "Activar giroscopio integrado";
++		enable.szName = L( "Activar giroscopio integrado" );
  		enable.LinkCvar( "gyro_enable" );
  
  		_pitch = EngFuncs::GetCvarFloat( "gyro_pitch" );
@@ -7637,7 +8145,7 @@ index 1ed8bbd..c6db2a0 100644
 +		dPitch.SetCurrentValue( EngFuncs::GetCvarFloat( "gyro_pitch_deadzone" ));
 +		dYaw.SetCurrentValue( EngFuncs::GetCvarFloat( "gyro_yaw_deadzone" ));
 +		dRoll.SetCurrentValue( EngFuncs::GetCvarFloat( "gyro_roll_deadzone" ));
-+		frame.title.szName = "Giroscopio";
++		frame.title.szName = L( "Giroscopio" );
  	}
  
 -	pitch.SetCurrentValue( fabs( _pitch ) );
@@ -7708,14 +8216,14 @@ index 1ed8bbd..c6db2a0 100644
 -	pitch.Setup( 0.0f, 20.0f, 0.1f );
 -	pitch.SetNameAndStatus( L( "Pitch" ), L( "Vertical gyro sensitivity" ) );
 -	invPitch.SetNameAndStatus( L( "Invert" ), L( "Invert vertical gyro axis" ) );
-+	frame.AddTo( this, "Giroscopio" );
++	frame.AddTo( this, L( "Giroscopio" ) );
  
 -	yaw.Setup( 0.0f, 20.0f, 0.1f );
 -	yaw.SetNameAndStatus( L( "Yaw" ), L( "Horizontal gyro sensitivity" ) );
 -	invYaw.SetNameAndStatus( L( "Invert" ), L( "Invert horizontal gyro axis" ) );
-+	sensitivity_label.szName = "Sensibilidad";
++	sensitivity_label.szName = L( "Sensibilidad" );
 +	sensitivity_label.col = cs16::CS_YEL;
-+	deadzone_label.szName = "Zonas muertas";
++	deadzone_label.szName = L( "Zonas muertas" );
 +	deadzone_label.col = cs16::CS_YEL;
  
 -	roll.Setup( 0.0f, 20.0f, 0.1f );
@@ -7736,23 +8244,23 @@ index 1ed8bbd..c6db2a0 100644
 -	dYaw.SetNameAndStatus( L( "Yaw" ), L( "Gyro yaw deadzone" ) );
 +	for( int i = 0; i < 6; i++ )
 +	{
-+		sliders[i]->szName = names[i];
++		sliders[i]->szName = L( names[i] );
 +		sliders[i]->decimals = 1;
 +		sliders[i]->Setup( 0.0f, 10.0f, 0.1f ); // sensitivity and dead zones: 0 to 10
 +	}
  
 -	dRoll.Setup( 0.0f, 10.0f, 0.1f );
 -	dRoll.SetNameAndStatus( L( "Roll" ), L( "Gyro roll deadzone" ) );
-+	invPitch.szName = "Invertir";
-+	invYaw.szName = "Invertir";
-+	invRoll.szName = "Invertir";
++	invPitch.szName = L( "Invertir" );
++	invYaw.szName = L( "Invertir" );
++	invRoll.szName = L( "Invertir" );
  
 -	AddItem( banner );
 -	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuGyro::SaveAndPopMenu ) );
 -	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuFramework::Hide ) );
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuGyro::SaveAndPopMenu );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
  
 +	AddItem( csDone );
@@ -7873,7 +8381,7 @@ index 1ed8bbd..c6db2a0 100644
  }
 diff --git a/menus/LightOptions.cpp b/menus/LightOptions.cpp
 new file mode 100644
-index 0000000..b77b36d
+index 0000000..b052bb6
 --- /dev/null
 +++ b/menus/LightOptions.cpp
 @@ -0,0 +1,186 @@
@@ -7984,11 +8492,11 @@ index 0000000..b77b36d
 +*/
 +void CMenuLightOptions::_Init( void )
 +{
-+	frame.AddTo( this, "Luz y gamma" );
++	frame.AddTo( this, L( "Luz y gamma" ) );
 +
-+	imageLabel.szName = "Imagen";
++	imageLabel.szName = L( "Imagen" );
 +	imageLabel.col = cs16::CS_YEL;
-+	hint.szName = "Gamma y brillo van de 1 a 3.";
++	hint.szName = L( "Gamma y brillo van de 1 a 3." );
 +	hint.col = cs16::CS_DIM;
 +
 +	for( int i = 0; i < ROW_COUNT; i++ )
@@ -7998,11 +8506,11 @@ index 0000000..b77b36d
 +		slider[i].Setup( rows[i].mn, rows[i].mx, rows[i].step );
 +	}
 +
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuLightOptions::SaveAndPopMenu );
-+	csApply.szName = "Aplicar";
++	csApply.szName = L( "Aplicar" );
 +	csApply.onReleased = VoidCb( &CMenuLightOptions::ApplyCb );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
 +
 +	AddItem( csDone );
@@ -8064,7 +8572,7 @@ index 0000000..b77b36d
 +
 +ADD_MENU( menu_lightoptions, CMenuLightOptions, UI_LightOptions_Menu );
 diff --git a/menus/Main.cpp b/menus/Main.cpp
-index 843aa9f..2490ac7 100644
+index 843aa9f..02fff70 100644
 --- a/menus/Main.cpp
 +++ b/menus/Main.cpp
 @@ -71,6 +71,7 @@ private:
@@ -8096,7 +8604,7 @@ index 843aa9f..2490ac7 100644
  	multiPlayer.iFlags |= QMF_NOTIFY;
  	multiPlayer.onReleased = UI_MultiPlayer_Menu;
  
-+	createGame.SetNameAndStatus( "Create game", "Create a game on this device and play offline" );
++	createGame.SetNameAndStatus( L( "Create game" ), L( "Create a game on this device and play offline" ) );
 +	createGame.SetPicture( PC_CREATE_GAME );
 +	createGame.iFlags |= QMF_NOTIFY;
 +	SET_EVENT_MULTI( createGame.onReleased,
@@ -8172,10 +8680,10 @@ index a4dd599..d624a8d 100644
  }
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..fbe96dc
+index 0000000..d0aeae7
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1572 @@
+@@ -0,0 +1,1583 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -8616,7 +9124,7 @@ index 0000000..fbe96dc
 +		Bevel( m_scBoxX, m_scPos.y, m_scBoxW, m_scSize.h, CS_LIST, false );
 +
 +		if( m_count > 0 && m_names )
-+			DrawText( font, m_scBoxX, m_scPos.y, m_scBoxW, m_scSize.h, m_names[cur], focus ? CS_YEL : CS_TEXT, m_scChSize, QM_CENTER );
++			DrawText( font, m_scBoxX, m_scPos.y, m_scBoxW, m_scSize.h, L( m_names[cur] ), focus ? CS_YEL : CS_TEXT, m_scChSize, QM_CENTER );
 +
 +		int aw = m_scSize.h;
 +		DrawText( font, m_scBoxX, m_scPos.y, aw, m_scSize.h, "<", arrow, m_scChSize, QM_CENTER );
@@ -8755,7 +9263,7 @@ index 0000000..fbe96dc
 +
 +		if( !hImage )
 +		{
-+			DrawText( font, x, y, w, h, "Sin logo", CS_DIM, m_scChSize, QM_CENTER );
++			DrawText( font, x, y, w, h, L( "Sin logo" ), CS_DIM, m_scChSize, QM_CENTER );
 +		}
 +		else if( !colorable || stripeCount <= 1 || !stripes )
 +		{
@@ -9153,6 +9661,8 @@ index 0000000..fbe96dc
 +
 +void CMenuOptionsDialog::ApplyChanges()
 +{
++	char oldLanguage[32];
++	Q_strncpy( oldLanguage, EngFuncs::GetCvarString( "ui_language" ), sizeof( oldLanguage ));
 +	FOR_EACH_VEC( m_editables, i )
 +	{
 +		EdRef &r = m_editables[i];
@@ -9171,6 +9681,8 @@ index 0000000..fbe96dc
 +		m_logoDirty = false;
 +	}
 +
++	if( stricmp( oldLanguage, EngFuncs::GetCvarString( "ui_language" )))
++		EngFuncs::ClientCmd( false, "ui_save_language\n" );
 +	EngFuncs::ClientCmd( false, "host_writeconfig\n" );
 +}
 +
@@ -9251,7 +9763,7 @@ index 0000000..fbe96dc
 +	if( m_resolution )
 +	{
 +		static char text[96];
-+		snprintf( text, sizeof( text ), "Resolución actual: %d x %d", (int)ScreenWidth, (int)ScreenHeight );
++		snprintf( text, sizeof( text ), L( "Resolución actual: %d x %d" ), (int)ScreenWidth, (int)ScreenHeight );
 +		m_resolution->szName = text;
 +	}
 +
@@ -9489,7 +10001,7 @@ index 0000000..fbe96dc
 +	AddItem( win );
 +	m_owned.AddToTail( win );
 +
-+	CSLabel *title = Label( -1, "Opciones", WIN_X, WIN_Y + 10, WIN_W, 28 );
++	CSLabel *title = Label( -1, L( "Opciones" ), WIN_X, WIN_Y + 10, WIN_W, 28 );
 +	title->align = QM_CENTER;
 +
 +	m_pane = new CSBox( CSBox::PANE );
@@ -9503,7 +10015,7 @@ index 0000000..fbe96dc
 +	{
 +		CSTab *tab = Add<CSTab>( -1, tx, WIN_Y + 44, tabs[p].w, 32 );
 +
-+		tab->szName = tabs[p].name;
++		tab->szName = L( tabs[p].name );
 +		tab->page = p;
 +		tab->onPressed = CEventCallback( TabCb, this );
 +		m_tabs[p] = tab;
@@ -9517,11 +10029,11 @@ index 0000000..fbe96dc
 +		CSButton *cancel = Add<CSButton>( -1, WIN_X + WIN_W - 14 - 2 * 120 - 10, by, 120, 32 );
 +		CSButton *apply = Add<CSButton>( -1, WIN_X + WIN_W - 14 - 120, by, 120, 32 );
 +
-+		ok->szName = "Aceptar";
++		ok->szName = L( "Aceptar" );
 +		ok->onReleased = VoidCb( &CMenuOptionsDialog::AcceptCb );
-+		cancel->szName = "Cancelar";
++		cancel->szName = L( "Cancelar" );
 +		cancel->onReleased = VoidCb( &CMenuOptionsDialog::CancelCb );
-+		apply->szName = "Aplicar";
++		apply->szName = L( "Aplicar" );
 +		apply->onReleased = VoidCb( &CMenuOptionsDialog::ApplyCb );
 +	}
 +
@@ -9537,8 +10049,8 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_MULTIPLAYER;
 +
-+		Group( P, "Jugador", L0, Y0, W0, 78 );
-+		Label( P, "Nombre", L0 + 20, Y0 + 30, 150 );
++		Group( P, L( "Jugador" ), L0, Y0, W0, 78 );
++		Label( P, L( "Nombre" ), L0 + 20, Y0 + 30, 150 );
 +		CSField *name = Add<CSField>( P, L0 + 180, Y0 + 30, 360, 32 );
 +		name->iMaxLength = 32;
 +		name->LinkCvar( "name" );
@@ -9546,24 +10058,24 @@ index 0000000..fbe96dc
 +
 +		const int GY = Y0 + 90;
 +
-+		Group( P, "Mira", L0, GY, HALF, 202 );
-+		CSChoice *size = Choice( P, "Tamaño", L0 + 20, GY + 34, HALF - 40, 110 );
++		Group( P, L( "Mira" ), L0, GY, HALF, 202 );
++		CSChoice *size = Choice( P, L( "Tamaño" ), L0 + 20, GY + 34, HALF - 40, 110 );
 +		size->Setup( g_sizeNames, g_sizeVals, 4 );
 +		size->LinkCvar( "cl_crosshair_size", CMenuEditable::CVAR_STRING );
 +		Track( size );
-+		CSChoice *color = Choice( P, "Color", L0 + 20, GY + 76, HALF - 40, 110 );
++		CSChoice *color = Choice( P, L( "Color" ), L0 + 20, GY + 76, HALF - 40, 110 );
 +		color->Setup( g_colorNames, g_colorVals, 5 );
 +		color->LinkCvar( "cl_crosshair_color", CMenuEditable::CVAR_STRING );
 +		Track( color );
-+		Check( P, "Translúcida", "cl_crosshair_translucent", L0 + 20, GY + 120, HALF - 40 );
-+		Button( P, "Mira avanzada...", L0 + 20, GY + 156, 260, UI_Crosshair_Menu );
++		Check( P, L( "Translúcida" ), "cl_crosshair_translucent", L0 + 20, GY + 120, HALF - 40 );
++		Button( P, L( "Mira avanzada..." ), L0 + 20, GY + 156, 260, UI_Crosshair_Menu );
 +
-+		Group( P, "Descargas", L0, GY + 214, HALF, 156 );
-+		Check( P, "Descargas del servidor", "cl_allowdownload", L0 + 20, GY + 214 + 34, HALF - 40 );
-+		Check( P, "Descargas en partida", "cl_download_ingame", L0 + 20, GY + 214 + 76, HALF - 40 );
-+		Check( P, "Enviar mi logo (spray)", "cl_allowupload", L0 + 20, GY + 214 + 118, HALF - 40 );
++		Group( P, L( "Descargas" ), L0, GY + 214, HALF, 156 );
++		Check( P, L( "Descargas del servidor" ), "cl_allowdownload", L0 + 20, GY + 214 + 34, HALF - 40 );
++		Check( P, L( "Descargas en partida" ), "cl_download_ingame", L0 + 20, GY + 214 + 76, HALF - 40 );
++		Check( P, L( "Enviar mi logo (spray)" ), "cl_allowupload", L0 + 20, GY + 214 + 118, HALF - 40 );
 +
-+		Group( P, "Imagen del spray", R0, GY, HALF, 370 );
++		Group( P, L( "Imagen del spray" ), R0, GY, HALF, 370 );
 +
 +		if( m_logosModel.GetRows() > 0 )
 +		{
@@ -9577,14 +10089,14 @@ index 0000000..fbe96dc
 +			m_logoSpin->onChanged = VoidCb( &CMenuOptionsDialog::LogoChanged );
 +
 +			m_btnLogoColor = Add<CSButton>( P, R0 + 20, GY + 310, HALF - 40, 32 );
-+			m_btnLogoColor->szName = "Elegir color del logo";
++			m_btnLogoColor->szName = L( "Elegir color del logo" );
 +			m_btnLogoColor->onReleased = VoidCb( &CMenuOptionsDialog::ShowColorPicker );
 +
 +			UpdateLogo();
 +		}
 +		else
 +		{
-+			Label( P, "No hay imágenes en la carpeta logos.", R0 + 20, GY + 40, HALF - 40 )->col = CS_DIM;
++			Label( P, L( "No hay imágenes en la carpeta logos." ), R0 + 20, GY + 40, HALF - 40 )->col = CS_DIM;
 +		}
 +	}
 +
@@ -9594,15 +10106,15 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_KEYBOARD;
 +
-+		Group( P, "Asignación de teclas", L0, Y0, W0, 100 );
-+		Button( P, "Configurar teclas...", L0 + 20, Y0 + 34, 260, UI_Controls_Menu );
-+		Label( P, "Movimiento, armas, voz y chat.", L0 + 300, Y0 + 34, W0 - 320 );
++		Group( P, L( "Asignación de teclas" ), L0, Y0, W0, 100 );
++		Button( P, L( "Configurar teclas..." ), L0 + 20, Y0 + 34, 260, UI_Controls_Menu );
++		Label( P, L( "Movimiento, armas, voz y chat." ), L0 + 300, Y0 + 34, W0 - 320 );
 +
-+		Group( P, "Opciones", L0, Y0 + 116, W0, 210 );
-+		Check( P, "Mostrar mira del arma", "crosshair", L0 + 20, Y0 + 150, 400 );
-+		Check( P, "Apuntado automático (si el servidor lo permite)", "sv_aim", L0 + 20, Y0 + 192, 600 );
-+		Check( P, "Mirada con retorno (lookspring)", "lookspring", L0 + 20, Y0 + 234, 600 );
-+		Check( P, "Desplazamiento lateral con la mirada (lookstrafe)", "lookstrafe", L0 + 20, Y0 + 276, 640 );
++		Group( P, L( "Opciones" ), L0, Y0 + 116, W0, 210 );
++		Check( P, L( "Mostrar mira del arma" ), L( "crosshair" ), L0 + 20, Y0 + 150, 400 );
++		Check( P, L( "Apuntado automático (si el servidor lo permite)" ), "sv_aim", L0 + 20, Y0 + 192, 600 );
++		Check( P, L( "Mirada con retorno (lookspring)" ), "lookspring", L0 + 20, Y0 + 234, 600 );
++		Check( P, L( "Desplazamiento lateral con la mirada (lookstrafe)" ), "lookstrafe", L0 + 20, Y0 + 276, 640 );
 +	}
 +
 +	// =====================================================================
@@ -9611,19 +10123,19 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_MOUSE;
 +
-+		Group( P, "Ratón", L0, Y0, W0, 300 );
-+		Slider( P, "Sensibilidad", "sensitivity", 0.1f, 20.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 36, W0 - 40, 250 );
++		Group( P, L( "Ratón" ), L0, Y0, W0, 300 );
++		Slider( P, L( "Sensibilidad" ), L( "sensitivity" ), 0.1f, 20.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 36, W0 - 40, 250 );
 +
 +		CSCheck *inv = Add<CSCheck>( P, L0 + 20, Y0 + 90, 400, 30 );
-+		inv->szName = "Invertir ratón";
++		inv->szName = L( "Invertir ratón" );
 +		inv->onCvarGet = InvertMouseGet;
 +		inv->onCvarWrite = InvertMouseWrite;
 +		inv->LinkCvar( "m_pitch" );
 +		Track( inv );
 +
-+		Check( P, "Filtro de ratón", "look_filter", L0 + 20, Y0 + 132, 400 );
-+		Check( P, "Entrada directa (raw input)", "m_rawinput", L0 + 20, Y0 + 174, 500 );
-+		Check( P, "Ignorar el ratón (necesario en algunos servidores)", "m_ignore", L0 + 20, Y0 + 216, 640 );
++		Check( P, L( "Filtro de ratón" ), "look_filter", L0 + 20, Y0 + 132, 400 );
++		Check( P, L( "Entrada directa (raw input)" ), "m_rawinput", L0 + 20, Y0 + 174, 500 );
++		Check( P, L( "Ignorar el ratón (necesario en algunos servidores)" ), "m_ignore", L0 + 20, Y0 + 216, 640 );
 +	}
 +
 +	// =====================================================================
@@ -9632,15 +10144,15 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_AUDIO;
 +
-+		Group( P, "Volumen", L0, Y0, W0, 190 );
-+		Slider( P, "Volumen de efectos", "volume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 36, W0 - 40, 250 );
-+		Slider( P, "Volumen de música (MP3)", "MP3Volume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
-+		Slider( P, "Volumen del traje HEV", "suitvolume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
++		Group( P, L( "Volumen" ), L0, Y0, W0, 190 );
++		Slider( P, L( "Volumen de efectos" ), "volume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 36, W0 - 40, 250 );
++		Slider( P, L( "Volumen de música (MP3)" ), "MP3Volume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
++		Slider( P, L( "Volumen del traje HEV" ), "suitvolume", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
 +
-+		Group( P, "Efectos", L0, Y0 + 206, W0, 170 );
-+		Check( P, "Desactivar efectos DSP (eco de las salas)", "room_off", L0 + 20, Y0 + 240, 640 );
-+		Check( P, "Usar efectos DSP alfa", "dsp_coeff_table", L0 + 20, Y0 + 282, 500 );
-+		Check( P, "Silenciar el juego al perder el foco", "snd_mute_losefocus", L0 + 20, Y0 + 324, 600 );
++		Group( P, L( "Efectos" ), L0, Y0 + 206, W0, 170 );
++		Check( P, L( "Desactivar efectos DSP (eco de las salas)" ), "room_off", L0 + 20, Y0 + 240, 640 );
++		Check( P, L( "Usar efectos DSP alfa" ), "dsp_coeff_table", L0 + 20, Y0 + 282, 500 );
++		Check( P, L( "Silenciar el juego al perder el foco" ), "snd_mute_losefocus", L0 + 20, Y0 + 324, 600 );
 +	}
 +
 +	// =====================================================================
@@ -9649,28 +10161,28 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_VIDEO;
 +
-+		Group( P, "Pantalla", L0, Y0, W0, 100 );
++		Group( P, L( "Pantalla" ), L0, Y0, W0, 100 );
 +		m_resolution = Label( P, "", L0 + 20, Y0 + 32, W0 - 40 );
-+		Button( P, "Resolución y modo de vídeo...", L0 + 20, Y0 + 58, 340, UI_VidModes_Menu );
++		Button( P, L( "Resolución y modo de vídeo..." ), L0 + 20, Y0 + 58, 340, UI_VidModes_Menu );
 +
 +		const int IY = Y0 + 114;
 +
-+		Group( P, "Imagen", L0, IY, W0, 174 );
-+		Button( P, "Luz y gamma...", L0 + 20, IY + 24, 340, UI_LightOptions_Menu );
++		Group( P, L( "Imagen" ), L0, IY, W0, 174 );
++		Button( P, L( "Luz y gamma..." ), L0 + 20, IY + 24, 340, UI_LightOptions_Menu );
 +
-+		CSCheck *hud = Check( P, "Escalar el HUD automáticamente", "hud_scale", L0 + 20, IY + 62, HALF - 40 );
++		CSCheck *hud = Check( P, L( "Escalar el HUD automáticamente" ), "hud_scale", L0 + 20, IY + 62, HALF - 40 );
 +		hud->onCvarGet = HudScaleGet;
 +		hud->onCvarWrite = HudScaleWrite;
 +		hud->UpdateCvar( true );
 +
-+		m_glOnly.AddToTail( Check( P, "Texturas de detalle", "r_detailtextures", L0 + 20, IY + 104, HALF - 40 ));
-+		m_vbo = Check( P, "Usar VBO", "gl_vbo", L0 + 20, IY + 146, HALF - 40 );
++		m_glOnly.AddToTail( Check( P, L( "Texturas de detalle" ), "r_detailtextures", L0 + 20, IY + 104, HALF - 40 ));
++		m_vbo = Check( P, L( "Usar VBO" ), "gl_vbo", L0 + 20, IY + 146, HALF - 40 );
 +		m_glOnly.AddToTail( m_vbo );
 +
-+		m_glOnly.AddToTail( Check( P, "Ondas en el agua", "r_ripple", R0 + 20, IY + 62, HALF - 40 ));
-+		m_glOnly.AddToTail( Check( P, "Overbrights", "gl_overbright", R0 + 20, IY + 104, HALF - 40 ));
++		m_glOnly.AddToTail( Check( P, L( "Ondas en el agua" ), "r_ripple", R0 + 20, IY + 62, HALF - 40 ));
++		m_glOnly.AddToTail( Check( P, L( "Overbrights" ), "gl_overbright", R0 + 20, IY + 104, HALF - 40 ));
 +
-+		m_filtering = Check( P, "Filtrado de texturas", "gl_texture_nearest", R0 + 20, IY + 146, HALF - 40 );
++		m_filtering = Check( P, L( "Filtrado de texturas" ), "gl_texture_nearest", R0 + 20, IY + 146, HALF - 40 );
 +		m_filtering->onCvarGet = TexFilterGet;
 +		m_filtering->onCvarWrite = TexFilterWrite;
 +		m_filtering->UpdateCvar( true );
@@ -9682,11 +10194,11 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_VOICE;
 +
-+		Group( P, "Voz", L0, Y0, W0, 214 );
-+		Check( P, "Activar voz en este servidor", "voice_modenable", L0 + 20, Y0 + 34, 520 );
-+		Slider( P, "Volumen de transmisión", "voice_transmit_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
-+		Slider( P, "Volumen de recepción", "voice_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
-+		Label( P, "Tecla de voz: Teclado > Configurar teclas.", L0 + 20, Y0 + 170, W0 - 40 )->col = CS_DIM;
++		Group( P, L( "Voz" ), L0, Y0, W0, 214 );
++		Check( P, L( "Activar voz en este servidor" ), "voice_modenable", L0 + 20, Y0 + 34, 520 );
++		Slider( P, L( "Volumen de transmisión" ), "voice_transmit_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
++		Slider( P, L( "Volumen de recepción" ), "voice_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
++		Label( P, L( "Tecla de voz: Teclado > Configurar teclas." ), L0 + 20, Y0 + 170, W0 - 40 )->col = CS_DIM;
 +	}
 +
 +	// =====================================================================
@@ -9695,12 +10207,12 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_TOUCH;
 +
-+		Group( P, "Editor", L0, Y0, W0, 250 );
-+		Button( P, "Editor de botones táctiles...", L0 + 20, Y0 + 34, W0 - 40, UI_TouchButtons_Menu );
-+		Button( P, "Sensibilidad y ajustes...", L0 + 20, Y0 + 82, W0 - 40, UI_TouchOptions_Menu );
-+		Button( P, "Giroscopio...", L0 + 20, Y0 + 130, ( W0 - 56 ) / 2, UI_MobileGyro_Menu );
-+		Button( P, "Mando...", L0 + 36 + ( W0 - 56 ) / 2, Y0 + 130, ( W0 - 56 ) / 2, UI_GamePad_Menu );
-+		Button( P, "Dispositivos de entrada...", L0 + 20, Y0 + 178, W0 - 40, UI_InputDevices_Menu );
++		Group( P, L( "Editor" ), L0, Y0, W0, 250 );
++		Button( P, L( "Editor de botones táctiles..." ), L0 + 20, Y0 + 34, W0 - 40, UI_TouchButtons_Menu );
++		Button( P, L( "Sensibilidad y ajustes..." ), L0 + 20, Y0 + 82, W0 - 40, UI_TouchOptions_Menu );
++		Button( P, L( "Giroscopio..." ), L0 + 20, Y0 + 130, ( W0 - 56 ) / 2, UI_MobileGyro_Menu );
++		Button( P, L( "Mando..." ), L0 + 36 + ( W0 - 56 ) / 2, Y0 + 130, ( W0 - 56 ) / 2, UI_GamePad_Menu );
++		Button( P, L( "Dispositivos de entrada..." ), L0 + 20, Y0 + 178, W0 - 40, UI_InputDevices_Menu );
 +	}
 +
 +	// =====================================================================
@@ -9709,15 +10221,22 @@ index 0000000..fbe96dc
 +	{
 +		const int P = PAGE_MISC;
 +
-+		Group( P, "Rendimiento y red", L0, Y0, W0, 236 );
-+		Slider( P, "Límite de FPS (fps_max)", "fps_max", 20, 500, 10, CSSlider::FMT_INT, L0 + 20, Y0 + 36, W0 - 40, 300 );
-+		Slider( P, "Velocidad de red (rate)", "rate", 2500, 100000, 500, CSSlider::FMT_INT, L0 + 20, Y0 + 84, W0 - 40, 300 );
-+		Slider( P, "Updaterate (actualiz./s)", "cl_updaterate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 132, W0 - 40, 300 );
-+		Slider( P, "Cmdrate (comandos/s)", "cl_cmdrate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 180, W0 - 40, 300 );
++		Group( P, L( "Rendimiento y red" ), L0, Y0, W0, 236 );
++		Slider( P, L( "Límite de FPS (fps_max)" ), "fps_max", 20, 500, 10, CSSlider::FMT_INT, L0 + 20, Y0 + 36, W0 - 40, 300 );
++		Slider( P, L( "Velocidad de red (rate)" ), "rate", 2500, 100000, 500, CSSlider::FMT_INT, L0 + 20, Y0 + 84, W0 - 40, 300 );
++		Slider( P, L( "Updaterate (actualiz./s)" ), "cl_updaterate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 132, W0 - 40, 300 );
++		Slider( P, L( "Cmdrate (comandos/s)" ), "cl_cmdrate", 20, 102, 1, CSSlider::FMT_INT, L0 + 20, Y0 + 180, W0 - 40, 300 );
 +
 +		Group( P, "Xash3D", L0, Y0 + 252, W0, 124 );
-+		ButtonEv( P, "Buscar actualizaciones...", L0 + 20, Y0 + 288, 300, UpdateCb );
-+		Button( P, "Opciones de red avanzadas...", L0 + 340, Y0 + 288, 340, UI_GameOptions_Menu );
++		ButtonEv( P, L( "Buscar actualizaciones..." ), L0 + 20, Y0 + 288, 300, UpdateCb );
++		Button( P, L( "Opciones de red avanzadas..." ), L0 + 340, Y0 + 288, 340, UI_GameOptions_Menu );
++		static const char *const languageNames[] = { "English", "Español", "Português" };
++		static const char *const languageValues[] = { "english", "spanish", "portuguese" };
++		CSChoice *language = Choice( P, L( "Language" ), L0 + 20, Y0 + 332, 300, 100 );
++		language->Setup( languageNames, languageValues, 3 );
++		language->LinkCvar( "ui_language", CMenuEditable::CVAR_STRING );
++		Track( language );
++		Label( P, L( "Restart the game to apply the language." ), L0 + 340, Y0 + 332, W0 - 360 )->col = CS_DIM;
 +	}
 +
 +	// every control is created and linked, show the first page
@@ -9798,7 +10317,7 @@ index edcbe50..616065d 100644
  	if( !hideLogos )
  	{
 diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
-index b374a97..decef64 100644
+index b374a97..48b2771 100644
 --- a/menus/ServerBrowser.cpp
 +++ b/menus/ServerBrowser.cpp
 @@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -10365,7 +10884,7 @@ index b374a97..decef64 100644
 -	Q_strncpy( ipstr, EngFuncs::NET_AdrToString( adr ), sizeof( ipstr ));
 +	// servers made with Create Game ("type" l) that are not in the local network keep their address private
 +	hideAddr = !strcmp( Info_ValueForKey( info, "type" ), "l" ) && !IsLocalNetworkAdr( adr );
-+	Q_strncpy( ipstr, hideAddr ? "oculta" : EngFuncs::NET_AdrToString( adr ), sizeof( ipstr ));
++	Q_strncpy( ipstr, hideAddr ? L( "oculta" ) : EngFuncs::NET_AdrToString( adr ), sizeof( ipstr ));
  	numcl = atoi( Info_ValueForKey( info, "numcl" ));
  	maxcl = atoi( Info_ValueForKey( info, "maxcl" ));
 -	snprintf( clientsstr, sizeof( clientsstr ), "%d\\%d", numcl, maxcl );
@@ -10600,13 +11119,13 @@ index b374a97..decef64 100644
  	{
  		favorite->szName = L( "Favorite" );
  		favorite->SetPicture( PC_FAVORITE, 'o' );
-+		csFav.szName = "Añadir a favoritos";
++		csFav.szName = L( "Añadir a favoritos" );
  	}
  	else
  	{
  		favorite->szName = L( "Unfavorite" );
  		favorite->SetPicture( PC_UNFAVORITE, 'o' );
-+		csFav.szName = "Quitar de favoritos";
++		csFav.szName = L( "Quitar de favoritos" );
  	}
  }
  
@@ -11073,7 +11592,7 @@ index b374a97..decef64 100644
 +	csFav.SetGrayed( FBitSet( favorite->iFlags, QMF_GRAYED ));
 +	csRefreshAll.SetGrayed( FBitSet( refresh->iFlags, QMF_GRAYED ) && !m_bLanOnly );
 +
-+	snprintf( title, sizeof( title ), "Servidores (%d)", gameListModel.GetRows( ));
++	snprintf( title, sizeof( title ), L( "Servidores (%d)" ), gameListModel.GetRows( ));
 +	gameList.SetHeaderText( COLUMN_NAME, title );
 +}
 +
@@ -11280,7 +11799,7 @@ index b374a97..decef64 100644
 +	AddItem( csDim );
 +	AddItem( csWindow );
 +
-+	csTitle.szName = "Servidores";
++	csTitle.szName = L( "Servidores" );
 +	csTitle.align = QM_CENTER;
 +	AddItem( csTitle );
 +	AddItem( csPane );
@@ -11290,7 +11809,7 @@ index b374a97..decef64 100644
 +
 +		for( int i = 0; i < 5; i++ )
 +		{
-+			csTabs[i].szName = tabNames[i];
++			csTabs[i].szName = L( tabNames[i] );
 +			csTabs[i].page = i;
 +			csTabs[i].onPressed = CEventCallback( TabCb, this );
 +			AddItem( csTabs[i] );
@@ -11325,11 +11844,11 @@ index b374a97..decef64 100644
 -	gameList.SetupColumn( COLUMN_MAP, L( "GameUI_Map" ), 0.25f );
 -	gameList.SetupColumn( COLUMN_PLAYERS, L( "Players" ), 100.0f, true );
 -	gameList.SetupColumn( COLUMN_PING, L( "Ping" ), 120.0f, true );
-+	gameList.SetupColumn( COLUMN_NAME, "Servidores", 0.42f );
-+	gameList.SetupColumn( COLUMN_GAME, "Partida", 0.18f );
-+	gameList.SetupColumn( COLUMN_PLAYERS, "Jugadores", 120.0f, true );
-+	gameList.SetupColumn( COLUMN_MAP, "Mapa", 0.20f );
-+	gameList.SetupColumn( COLUMN_PING, "Latencia", 110.0f, true );
++	gameList.SetupColumn( COLUMN_NAME, L( "Servidores" ), 0.42f );
++	gameList.SetupColumn( COLUMN_GAME, L( "Partida" ), 0.18f );
++	gameList.SetupColumn( COLUMN_PLAYERS, L( "Jugadores" ), 120.0f, true );
++	gameList.SetupColumn( COLUMN_MAP, L( "Mapa" ), 0.20f );
++	gameList.SetupColumn( COLUMN_PING, L( "Latencia" ), 110.0f, true );
  	gameList.SetupColumn( COLUMN_IP, L( "IP" ), 0, true );
 +	gameList.iBackgroundColor = cs16::CS_LIST;
 +	gameList.iHeaderColor = cs16::CS_TEXT;
@@ -11417,7 +11936,7 @@ index b374a97..decef64 100644
 +	filterBest.iFgTextColor = uiInputFgColor - 0x00151515;
 +	filterBest.SetCharSize( QM_DEFAULTFONT );
 +	filterBest.SetSize( 130, 44 );
-+	filterBest.szStatusText = "Best: low ping + many players";
++	filterBest.szStatusText = L( "Best: low ping + many players" );
 +	SET_EVENT_MULTI( filterBest.onChanged,
 +	{
 +		CMenuDropDownInt *self = (CMenuDropDownInt*)pSelf;
@@ -11432,20 +11951,20 @@ index b374a97..decef64 100644
  	AddItem( gameList );
  	AddItem( tabSwitch );
  
-+	csFilters.szName = "Cambiar filtros";
++	csFilters.szName = L( "Cambiar filtros" );
 +	csFilters.onReleased = VoidCb( &CMenuServerBrowser::ToggleFilters );
-+	csQuick.szName = "Actualización rápida";
++	csQuick.szName = L( "Actualización rápida" );
 +	csQuick.onReleased = VoidCb( &CMenuServerBrowser::QuickRefresh );
-+	csRefreshAll.szName = "Actualizar todo";
++	csRefreshAll.szName = L( "Actualizar todo" );
 +	csRefreshAll.onReleased = VoidCb( &CMenuServerBrowser::RefreshList );
-+	csConnect.szName = "Conectar";
++	csConnect.szName = L( "Conectar" );
 +	csConnect.onReleased = VoidCb( &CMenuServerBrowser::JoinGame );
 +	csConnect.onReleasedClActive = msgBox.MakeOpenEvent();
-+	csAdd.szName = "Añadir servidor";
++	csAdd.szName = L( "Añadir servidor" );
 +	csAdd.onReleased = VoidCb( &CMenuServerBrowser::ShowAddServerBox );
-+	csFav.szName = "Añadir a favoritos";
++	csFav.szName = L( "Añadir a favoritos" );
 +	csFav.onReleased = VoidCb( &CMenuServerBrowser::FavoriteServer );
-+	csInfo.szName = "Info del servidor";
++	csInfo.szName = L( "Info del servidor" );
 +	csInfo.onReleased = VoidCb( &CMenuServerBrowser::ViewGameInfo );
 +
 +	AddItem( csFilters );
@@ -11677,7 +12196,7 @@ index b374a97..decef64 100644
 +}
 +ADD_COMMAND( menu_serverrefresh, UI_MenuServerRefresh_f );
 diff --git a/menus/ServerInfo.cpp b/menus/ServerInfo.cpp
-index dae0958..4ad78d1 100644
+index dae0958..7414578 100644
 --- a/menus/ServerInfo.cpp
 +++ b/menus/ServerInfo.cpp
 @@ -189,14 +189,15 @@ class CMenuServerInfo : public CMenuFramework
@@ -11694,7 +12213,7 @@ index dae0958..4ad78d1 100644
  
 -		Q_strncpy( server_address_str, EngFuncs::NET_AdrToString( adr ), sizeof( server_address_str ));
 +		// the address is still used to ask for the players and rules, only it is not shown
-+		Q_strncpy( server_address_str, hideAddress ? "Oculta" : EngFuncs::NET_AdrToString( adr ), sizeof( server_address_str ));
++		Q_strncpy( server_address_str, hideAddress ? L( "Oculta" ) : EngFuncs::NET_AdrToString( adr ), sizeof( server_address_str ));
  		server_address.szName = server_address_str;
  	}
  
@@ -11712,7 +12231,7 @@ index dae0958..4ad78d1 100644
  }
  
 diff --git a/menus/TouchButtons.cpp b/menus/TouchButtons.cpp
-index eb3b3cc..1764c79 100644
+index eb3b3cc..6baafa6 100644
 --- a/menus/TouchButtons.cpp
 +++ b/menus/TouchButtons.cpp
 @@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -11817,129 +12336,129 @@ index eb3b3cc..1764c79 100644
  	model.initialized = true;
  
 -	banner.SetPicture(ART_BANNER);
-+	frame.AddTo( this, "Editor de botones" );
++	frame.AddTo( this, L( "Editor de botones" ) );
  
 -	done.szName = L( "Done" );
 -	done.SetPicture( PC_DONE );
-+	done.szName = "Aceptar";
++	done.szName = L( "Aceptar" );
  	done.onReleased = ExitMenuCb;
  	done.onReleased.pExtra = (void*)"touch_writeconfig\n";
  
 -	cancel.szName = L( "GameUI_Cancel" );
 -	cancel.SetPicture( PC_CANCEL );
-+	cancel.szName = "Cancelar";
++	cancel.szName = L( "Cancelar" );
  	cancel.onReleased = ExitMenuCb;
  	cancel.onReleased.pExtra = (void*)"touch_reloadconfig\n";
  
 -	red.eFocusAnimation = QM_PULSEIFFOCUS;
 -	red.SetNameAndStatus( L( "Red:" ), L( "Texture red channel" ) );
-+	red.szName = "Rojo";
++	red.szName = L( "Rojo" );
  	red.Setup( 0, 255, 1 );
 -
 -	green.eFocusAnimation = QM_PULSEIFFOCUS;
 -	green.SetNameAndStatus( L( "Green:" ), L( "Texture green channel" ) );
-+	green.szName = "Verde";
++	green.szName = L( "Verde" );
  	green.Setup( 0, 255, 1 );
 -
 -	blue.eFocusAnimation = QM_PULSEIFFOCUS;
 -	blue.SetNameAndStatus( L( "Blue:" ), L( "Texture blue channel" ) );
-+	blue.szName = "Azul";
++	blue.szName = L( "Azul" );
  	blue.Setup( 0, 255, 1 );
 -
 -	alpha.eFocusAnimation = QM_PULSEIFFOCUS;
 -	alpha.SetNameAndStatus( L( "Alpha:" ), L( "Texture alpha channel" ) );
-+	alpha.szName = "Alfa";
++	alpha.szName = L( "Alfa" );
  	alpha.Setup( 0, 255, 1 );
  
 -	hide.SetNameAndStatus( L( "Hide" ), L( "Show/hide button" ) );
-+	hide.szName = "Ocultar";
++	hide.szName = L( "Ocultar" );
  	hide.iMask = TOUCH_FL_HIDE;
  	hide.onChanged.pExtra = &curflags;
  	hide.onChanged = CMenuCheckBox::BitMaskCb;
  
 -	additive.SetNameAndStatus( L( "Additive" ), L( "Set button additive draw mode" ) );
-+	additive.szName = "Aditivo";
++	additive.szName = L( "Aditivo" );
  	additive.iMask = TOUCH_FL_DRAW_ADDITIVE;
  	additive.onChanged.pExtra = &curflags;
  	additive.onChanged = CMenuCheckBox::BitMaskCb;
  
 -	mp.SetNameAndStatus( L( "MP" ), L( "Show button only in multiplayer" ) );
-+	mp.szName = "Solo multijugador";
++	mp.szName = L( "Solo multijugador" );
  	mp.onChanged = VoidCb( &CMenuTouchButtons::UpdateMP );
  
 -	sp.SetNameAndStatus( L( "SP" ), L( "Show button only in singleplayer" ) );
-+	sp.szName = "Solo un jugador";
++	sp.szName = L( "Solo un jugador" );
  	sp.onChanged = VoidCb( &CMenuTouchButtons::UpdateSP );
  
 -	lock.SetNameAndStatus( L( "Lock" ), L( "Lock button editing" ) );
-+	lock.szName = "Bloquear";
++	lock.szName = L( "Bloquear" );
  	lock.iMask = TOUCH_FL_NOEDIT;
  	lock.onChanged.pExtra = &curflags;
  	lock.onChanged = CMenuCheckBox::BitMaskCb;
  
 -	precision.SetNameAndStatus( L( "Look precision" ), L( "Increase look precision" ) );
-+	precision.szName = "Precisión de mira";
++	precision.szName = L( "Precisión de mira" );
  	precision.iMask = TOUCH_FL_PRECISION;
  	precision.onChanged.pExtra = &curflags;
  	precision.onChanged = CMenuCheckBox::BitMaskCb;
  
 -	stick.SetNameAndStatus( L( "Analog stick" ), L( "Move with an analog stick, for _joy buttons" ) );
-+	stick.szName = "Stick analógico";
++	stick.szName = L( "Stick analógico" );
  	stick.iMask = TOUCH_FL_STICK;
  	stick.onChanged.pExtra = &curflags;
  	stick.onChanged = CMenuCheckBox::BitMaskCb;
  
 -	latch.SetNameAndStatus( L( "Toggle" ), L( "Press once to hold, press again to release, for + commands" ) );
-+	latch.szName = "Mantener (toggle)";
++	latch.szName = L( "Mantener (toggle)" );
  	latch.iMask = TOUCH_FL_COMMAND_LATCH;
  	latch.onChanged.pExtra = &curflags;
  	latch.onChanged = CMenuCheckBox::BitMaskCb;
  
 -	save.SetNameAndStatus( L( "GameUI_Save" ), L( "Save as new button" ) );
 -	save.SetPicture( PC_TOUCH_SAVE );
-+	save.szName = "Guardar";
++	save.szName = L( "Guardar" );
  	save.onReleased = VoidCb( &CMenuTouchButtons::SaveButton );
  
 -	editor.SetNameAndStatus( L( "Editor" ), L( "Open interactive editor" ) );
 -	editor.SetPicture( PC_TOUCH_EDITOR );
-+	editor.szName = "Editor";
++	editor.szName = L( "Editor" );
  	editor.onReleased = UI_TouchEdit_Menu;
  
 -	select.SetNameAndStatus( L( "Select" ), L( "Select texture from list" ) );
 -	select.SetPicture( PC_TOUCH_SELECT );
-+	select.szName = "Elegir";
++	select.szName = L( "Elegir" );
  	select.onReleased = VoidCb( &CMenuTouchButtons::OpenFileDialog );
  
 -	selectCmd.SetNameAndStatus( L( "Pick" ), L( "Pick command from key bindings list" ) );
 -	selectCmd.SetPicture( PC_TOUCH_SELECT );
-+	selectCmd.szName = "Elegir";
++	selectCmd.szName = L( "Elegir" );
  	selectCmd.onReleased = VoidCb( &CMenuTouchButtons::OpenCommandPicker );
  	cmdPicker.pCaller = this;
  	cmdPicker.Link( this );
  
 -	name.szName = L( "New Button:" );
-+	name.szName = "Nuevo botón:";
++	name.szName = L( "Nuevo botón:" );
  	name.iMaxLength = 255;
  
 -	command.szName = L( "Command:" );
-+	command.szName = "Comando:";
++	command.szName = L( "Comando:" );
  	command.iMaxLength = 255;
  	command.onChanged = VoidCb( &CMenuTouchButtons::UpdateCommandFlags );
  
 -	texture.szName = L( "Texture:" );
-+	texture.szName = "Textura:";
++	texture.szName = L( "Textura:" );
  	texture.iMaxLength = 255;
  	texture.onChanged = VoidCb( &CMenuTouchButtons::UpdateTexture );
 -	texture.eTextAlignment = QM_RIGHT;
  
 -	reset.SetNameAndStatus( L( "Reset" ), L( "Reset touch to default state" ) );
 -	reset.SetPicture( PC_TOUCH_RESET );
-+	reset.szName = "Restablecer";
++	reset.szName = L( "Restablecer" );
  	reset.onReleased = VoidCb( &CMenuTouchButtons::ResetMsgBox );
  
 -	remove.SetNameAndStatus( L( "Delete" ), L( "Delete selected button" ) );		// Delete - уже было раньше
 -	remove.SetPicture( PC_DELETE );
-+	remove.szName = "Borrar";
++	remove.szName = L( "Borrar" );
  	remove.onReleased = VoidCb( &CMenuTouchButtons::RemoveMsgBox );
  
 +	buttonList.SetCharSize( QM_LISTFONT );
@@ -12112,7 +12631,7 @@ index eb3b3cc..1764c79 100644
 -	title.eTextAlignment = QM_TOP;
 -	title.SetCharSize( QM_DEFAULTFONT );
 -	title.SetRect( 0, 16, 720, 32 );
-+	title.szName = "Elegir comando";
++	title.szName = L( "Elegir comando" );
 +	title.align = QM_CENTER;
 +	title.SetRect( 0, 10, 860, 30 );
  
@@ -12122,14 +12641,14 @@ index eb3b3cc..1764c79 100644
  	list.SetModel( &model );
 -	list.SetupColumn( 0, L( "GameUI_Action" ), 0.6f );
 -	list.SetupColumn( 1, L( "Command" ), 0.4f );
-+	list.SetupColumn( 0, "Acción", 0.6f );
-+	list.SetupColumn( 1, "Comando", 0.4f );
++	list.SetupColumn( 0, L( "Acción" ), 0.6f );
++	list.SetupColumn( 1, L( "Comando" ), 0.4f );
 +	cs16::StyleTable( list );
  
 -	ok.szName = L( "GameUI_OK" );
 -	ok.SetPicture( PC_OK );
 -	ok.SetRect( 720 / 2 - UI_BUTTONS_WIDTH / 2 - 8, 480 - 56, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
-+	ok.szName = "Aceptar";
++	ok.szName = L( "Aceptar" );
 +	ok.SetRect( 860 / 2 - 190 - 8, 560 - 50 - 16, 190, 50 );
  	SET_EVENT_MULTI( ok.onReleased,
  	{
@@ -12139,7 +12658,7 @@ index eb3b3cc..1764c79 100644
 -	cancel.szName = L( "GameUI_Cancel" );
 -	cancel.SetPicture( PC_CANCEL );
 -	cancel.SetRect( 720 / 2 + 8, 480 - 56, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
-+	cancel.szName = "Cancelar";
++	cancel.szName = L( "Cancelar" );
 +	cancel.SetRect( 860 / 2 + 8, 560 - 50 - 16, 190, 50 );
  	SET_EVENT_MULTI( cancel.onReleased,
  	{
@@ -12173,7 +12692,7 @@ index eb3b3cc..1764c79 100644
  	BaseClass::Draw();
  }
 diff --git a/menus/TouchOptions.cpp b/menus/TouchOptions.cpp
-index 1f6f6db..a57b2a0 100644
+index 1f6f6db..10ae2a1 100644
 --- a/menus/TouchOptions.cpp
 +++ b/menus/TouchOptions.cpp
 @@ -18,24 +18,23 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -12335,25 +12854,25 @@ index 1f6f6db..a57b2a0 100644
  void CMenuTouchOptions::_Init( void )
  {
 -	banner.SetPicture(ART_BANNER);
-+	frame.AddTo( this, "Opciones t\xC3\xA1" "ctiles" );
++	frame.AddTo( this, L( "Opciones t\xC3\xA1" "ctiles" ) );
  
 -	done.szName = L( "Done" );
 -	done.SetPicture( PC_DONE );
 -	done.onReleased = VoidCb( &CMenuTouchOptions::SaveAndPopMenu );
-+	sensHead.szName = "Sensibilidad";
++	sensHead.szName = L( "Sensibilidad" );
 +	sensHead.col = cs16::CS_YEL;
-+	profHead.szName = "Perfiles";
++	profHead.szName = L( "Perfiles" );
 +	profHead.col = cs16::CS_YEL;
-+	otherHead.szName = "Opciones";
++	otherHead.szName = L( "Opciones" );
 +	otherHead.col = cs16::CS_YEL;
  
 -	lookX.SetNameAndStatus( L( "Look X" ), L( "Horizontal look sensitivity" ) );
-+	lookX.szName = "Mirar X";
++	lookX.szName = L( "Mirar X" );
  	lookX.Setup( 50, 500, 5 );
 -	lookX.LinkCvar( "touch_yaw" );
 -
 -	lookY.SetNameAndStatus( L( "Look Y" ), L( "Vertical look sensitivity" ) );
-+	lookY.szName = "Mirar Y";
++	lookY.szName = L( "Mirar Y" );
  	lookY.Setup( 50, 500, 5 );
 -	lookY.LinkCvar( "touch_pitch" );
 -
@@ -12370,32 +12889,32 @@ index 1f6f6db..a57b2a0 100644
 -	gridsize.LinkCvar( "touch_grid_count", CMenuEditable::CVAR_VALUE );
 -
 -	grid.SetNameAndStatus( L( "Grid" ), L( "Enable or disable grid" ) );
-+	moveX.szName = "Lateral";
++	moveX.szName = L( "Lateral" );
 +	moveX.Setup( 0.02f, 1.0f, 0.01f );
 +	moveX.decimals = 2;
-+	moveY.szName = "Adelante";
++	moveY.szName = L( "Adelante" );
 +	moveY.Setup( 0.02f, 1.0f, 0.01f );
 +	moveY.decimals = 2;
 +
-+	grid.szName = "Cuadr\xC3\xAD" "cula";
++	grid.szName = L( "Cuadr\xC3\xAD" "cula" );
  	grid.LinkCvar( "touch_grid_enable" );
-+	gridsize.szName = "Tama\xC3\xB1o";
++	gridsize.szName = L( "Tama\xC3\xB1o" );
 +	gridsize.Setup( 25, 100, 5 );
  
 -	enable.SetNameAndStatus( L( "Enable touch" ), L( "Enable or disable touch controls" ) );
-+	enable.szName = "Activar controles t\xC3\xA1" "ctiles";
++	enable.szName = L( "Activar controles t\xC3\xA1" "ctiles" );
  	enable.LinkCvar( "touch_enable" );
 -
 -	nomouse.SetNameAndStatus( L( "Ignore mouse" ), L( "Ignore mouse input" ) );
-+	nomouse.szName = "Ignorar el mouse";
++	nomouse.szName = L( "Ignorar el mouse" );
  	nomouse.LinkCvar( "m_ignore" );
 -
 -	safearea.SetNameAndStatus( L( "Avoid screen notch" ), L( "Keep touch controls clear of the screen notch and camera cutout" ) );
-+	safearea.szName = "Evitar el notch de la pantalla";
++	safearea.szName = L( "Evitar el notch de la pantalla" );
  	safearea.LinkCvar( "touch_safearea" );
 -
 -	acceleration.SetNameAndStatus( L( "Enable acceleration" ), L( "Nonlinear looking (touch_nonlinear_look)" ) );
-+	acceleration.szName = "Activar aceleraci\xC3\xB3n";
++	acceleration.szName = L( "Activar aceleraci\xC3\xB3n" );
  	acceleration.LinkCvar( "touch_nonlinear_look" );
  
 -	power.SetNameAndStatus( L( "Power factor" ), L( "Power acceleration factor (touch_pow_factor)" ) );
@@ -12403,16 +12922,16 @@ index 1f6f6db..a57b2a0 100644
 -	power.LinkCvar( "touch_pow_factor" );
 -
 -	multiplier.SetNameAndStatus( L( "Power multiplier" ), L( "Pre-multiplier for pow (touch_pow_mult)" ) );
-+	power.szName = "Factor de potencia";
++	power.szName = L( "Factor de potencia" );
 +	power.Setup( 1.0f, 1.7f, 0.01f );
 +	power.decimals = 2;
-+	multiplier.szName = "Multiplicador";
++	multiplier.szName = L( "Multiplicador" );
  	multiplier.Setup( 100, 1000, 1 );
 -	multiplier.LinkCvar( "touch_pow_mult" );
 -
 -	exponent.SetNameAndStatus( L( "Exponent" ), L( "Exponent factor, more aggressive (touch_exp_mult)" ) );
 +	multiplier.valueW = 70;
-+	exponent.szName = "Exponente";
++	exponent.szName = L( "Exponente" );
  	exponent.Setup( 0, 100, 1 );
 -	exponent.LinkCvar( "touch_exp_mult" );
  
@@ -12423,32 +12942,32 @@ index 1f6f6db..a57b2a0 100644
  	profiles.onChanged = VoidCb( &CMenuTouchOptions::UpdateProfilies );
  
 -	profilename.szName = L( "New Profile:" );
-+	profilename.szName = "Nuevo perfil:";
++	profilename.szName = L( "Nuevo perfil:" );
  	profilename.iMaxLength = 16;
  
 -	reset.szName = L( "Reset" );
 -	reset.SetPicture( PC_TOUCH_RESET );
-+	reset.szName = "Restablecer";
++	reset.szName = L( "Restablecer" );
  	reset.onReleased = VoidCb( &CMenuTouchOptions::ResetMsgBox );
 -
 -	remove.SetNameAndStatus( L( "Delete" ), L( "Delete saved game" ) );
 -	remove.SetPicture( PC_DELETE );
-+	remove.szName = "Eliminar";
++	remove.szName = L( "Eliminar" );
  	remove.onReleased = VoidCb( &CMenuTouchOptions::DeleteMsgBox );
 -
 -	apply.SetNameAndStatus( L( "Activate" ), L( "Apply selected profile" ) );
 -	apply.SetPicture( PC_ACTIVATE );
-+	apply.szName = "Activar";
++	apply.szName = L( "Activar" );
  	apply.onReleased = VoidCb( &CMenuTouchOptions::Apply );
 -
 -	save.SetNameAndStatus( L( "GameUI_Save" ), L( "Save new profile" ) );
 -	save.SetPicture( PC_TOUCH_SAVE );
-+	save.szName = "Guardar";
++	save.szName = L( "Guardar" );
  	save.onReleased = VoidCb( &CMenuTouchOptions::Save );
  
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuTouchOptions::SaveAndPopMenu );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
 +
  	msgBox.SetPositiveButton( L( "GameUI_OK" ), PC_OK );
@@ -12545,7 +13064,7 @@ index 1f6f6db..a57b2a0 100644
 +	int labelA = 0, labelC = 0;
 +	for ( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
 +	{
-+		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, L( names[i] ), (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
 +		if ( i < 5 && w > labelA )
 +			labelA = w;
 +		if ( i >= 5 && w > labelC )
@@ -12611,7 +13130,7 @@ index 1f6f6db..a57b2a0 100644
  
  ADD_MENU( menu_touchoptions, CMenuTouchOptions, UI_TouchOptions_Menu );
 diff --git a/menus/VideoModes.cpp b/menus/VideoModes.cpp
-index 28f1ef6..ec59e37 100644
+index 28f1ef6..5b0e0aa 100644
 --- a/menus/VideoModes.cpp
 +++ b/menus/VideoModes.cpp
 @@ -18,22 +18,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -12817,7 +13336,7 @@ index 28f1ef6..ec59e37 100644
 +		{
 +			if( m_modes[i].w == nw && m_modes[i].h == nh )
 +			{
-+				snprintf( m_modes[i].text, sizeof( m_modes[i].text ), "%ix%i  (nativa)", nw, nh );
++				snprintf( m_modes[i].text, sizeof( m_modes[i].text ), L( "%ix%i  (nativa)" ), nw, nh );
 +				break;
 +			}
 +		}
@@ -12922,8 +13441,8 @@ index 28f1ef6..ec59e37 100644
 +	else
 +		ovNo.Hide();
 +
-+	ovYes.szName = mode == 1 ? "Mantener" : "Aceptar";
-+	ovNo.szName = "Revertir";
++	ovYes.szName = mode == 1 ? L( "Mantener" ) : L( "Aceptar" );
++	ovNo.szName = L( "Revertir" );
 +}
 +
 +void CMenuVidModes::HideOverlay()
@@ -13103,11 +13622,11 @@ index 28f1ef6..ec59e37 100644
 +			return;
  		}
 +
-+		snprintf( testModeMsg, sizeof( testModeMsg ), "\xC2\xBFMantener esta resoluci\xC3\xB3n? Se revierte en %i segundos", left );
++		snprintf( testModeMsg, sizeof( testModeMsg ), L( "\xC2\xBFMantener esta resoluci\xC3\xB3n? Se revierte en %i segundos" ), left );
  	}
 +	else
 +	{
-+		snprintf( testModeMsg, sizeof( testModeMsg ), "Reinicia el juego para aplicar el nuevo renderer" );
++		snprintf( testModeMsg, sizeof( testModeMsg ), L( "Reinicia el juego para aplicar el nuevo renderer" ) );
 +	}
 +
 +	ovText.szName = testModeMsg;
@@ -13140,11 +13659,11 @@ index 28f1ef6..ec59e37 100644
  	static CStringArrayModel windowModeModel( windowModeStr, V_ARRAYSIZE( windowModeStr ));
  
 -	banner.SetPicture( ART_BANNER );
-+	frame.AddTo( this, "Modos de video" );
++	frame.AddTo( this, L( "Modos de video" ) );
 +
-+	resHead.szName = "Resoluci\xC3\xB3n";
++	resHead.szName = L( "Resoluci\xC3\xB3n" );
 +	resHead.col = cs16::CS_YEL;
-+	customHead.szName = "Tama\xC3\xB1o personalizado";
++	customHead.szName = L( "Tama\xC3\xB1o personalizado" );
 +	customHead.col = cs16::CS_YEL;
 +	sizeSep.szName = "x";
 +	sizeSep.align = QM_CENTER;
@@ -13158,7 +13677,7 @@ index 28f1ef6..ec59e37 100644
  
 -	vsync.szName = L( "GameUI_VSync" );
 -	vsync.SetCoord( 360, 670 );
-+	vsync.szName = "Sincronizaci\xC3\xB3n vertical (VSync)";
++	vsync.szName = L( "Sincronizaci\xC3\xB3n vertical (VSync)" );
  	vsync.LinkCvar( "gl_vsync" );
  
 -	testModeMsgBox.SetMessage( testModeMsg );
@@ -13169,14 +13688,14 @@ index 28f1ef6..ec59e37 100644
 -	restartMsgBox.SetMessage( L( "Restart the game to apply changes" ) );
 -	restartMsgBox.onPositive = VoidCb( &CMenuVidModes::Hide );
 -	restartMsgBox.Link( this );
-+	widthField.szName = "Ancho";
++	widthField.szName = L( "Ancho" );
 +	widthField.iMaxLength = 5;
-+	heightField.szName = "Alto";
++	heightField.szName = L( "Alto" );
 +	heightField.iMaxLength = 5;
  
  	renderersModel.Update();
 -	renderers.szName = L( "GameUI_Renderer" );
-+	renderers.szName = "Renderer";
++	renderers.szName = L( "Renderer" );
  	renderers.Setup( &renderersModel );
 -	renderers.SetRect( 80, 480, 250, 32 );
 -	renderers.SetCharSize( QM_SMALLFONT );
@@ -13184,7 +13703,7 @@ index 28f1ef6..ec59e37 100644
  	renderers.onCvarWrite = VoidCb( &CMenuVidModes::WriteRendererConfig );
  
 -	windowMode.szName = L( "Window mode" );
-+	windowMode.szName = "Modo de ventana";
++	windowMode.szName = L( "Modo de ventana" );
  	windowMode.Setup( &windowModeModel );
 -	windowMode.SetRect( 80, 550, 250, 32 );
 -	windowMode.SetCharSize( QM_SMALLFONT );
@@ -13200,16 +13719,16 @@ index 28f1ef6..ec59e37 100644
 -	AddButton( L( "GameUI_Apply" ), nullptr, PC_OK, VoidCb( &CMenuVidModes::SetConfig ) );
 -	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuVidModes::Hide ) );
 +
-+	csApply.szName = "Aplicar";
++	csApply.szName = L( "Aplicar" );
 +	csApply.onReleased = VoidCb( &CMenuVidModes::SetConfig );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuFramework::Hide );
 +
 +	// confirmation dialog
 +	ovText.align = QM_CENTER;
-+	ovYes.szName = "Mantener";
++	ovYes.szName = L( "Mantener" );
 +	ovYes.onReleased = VoidCb( &CMenuVidModes::OnOverlayYes );
-+	ovNo.szName = "Revertir";
++	ovNo.szName = L( "Revertir" );
 +	ovNo.onReleased = VoidCb( &CMenuVidModes::OnOverlayNo );
 +
 +	AddItem( csApply );
@@ -13272,7 +13791,7 @@ index 28f1ef6..ec59e37 100644
 +	int labelW = 0;
 +	for( size_t i = 0; i < V_ARRAYSIZE( names ); i++ )
 +	{
-+		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, names[i], (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
++		int w = (int)( g_FontMgr->GetTextWideScaled( font + 1, L( names[i] ), (int)( cs16::FontH( font ) * uiStatic.scaleY ) ) / uiStatic.scaleX ) + 16;
 +		if( w > labelW )
 +			labelW = w;
 +	}
@@ -13385,7 +13904,7 @@ index 69dd50a..37dad4b 100644
  
  	gammaIntensity.SetOriginalValue( val1 );
 diff --git a/menus/dynamic/ScriptMenu.cpp b/menus/dynamic/ScriptMenu.cpp
-index 2c601f7..832f32f 100644
+index 2c601f7..6325c9b 100644
 --- a/menus/dynamic/ScriptMenu.cpp
 +++ b/menus/dynamic/ScriptMenu.cpp
 @@ -29,6 +29,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -13519,11 +14038,11 @@ index 2c601f7..832f32f 100644
 -	AddItem( banner );
 -	AddButton( L( "Done" ), nullptr, PC_DONE, VoidCb( &CMenuScriptConfig::SaveAndPopMenu ) );
 -	AddButton( L( "GameUI_Cancel" ), nullptr, PC_CANCEL, VoidCb( &CMenuScriptConfig::Hide ) );
-+	frame.AddTo( this, szName ? szName : "Opciones" );
++	frame.AddTo( this, szName ? szName : L( "Opciones" ) );
 +
-+	csDone.szName = "Aceptar";
++	csDone.szName = L( "Aceptar" );
 +	csDone.onReleased = VoidCb( &CMenuScriptConfig::SaveAndPopMenu );
-+	csCancel.szName = "Cancelar";
++	csCancel.szName = L( "Cancelar" );
 +	csCancel.onReleased = VoidCb( &CMenuScriptConfig::Hide );
 +	AddItem( csDone );
 +	AddItem( csCancel );
@@ -13533,7 +14052,7 @@ index 2c601f7..832f32f 100644
  
 -	// RemoveItem( unavailable );
 -	pageSelector.SetRect( 780, 180, 160, 32 );
-+	pageSelector.szName = "P\xC3\xA1gina";
++	pageSelector.szName = L( "P\xC3\xA1gina" );
  	AddItem( pageSelector );
  
 -
@@ -13681,7 +14200,7 @@ index 2c601f7..832f32f 100644
  {
 -	menu_serveroptions->banner.SetPicture( ART_BANNER_SERVER );
 -	menu_serveroptions->szName = L( "Server Options" );
-+	menu_serveroptions->szName = "Opciones del servidor";
++	menu_serveroptions->szName = L( "Opciones del servidor" );
  	menu_serveroptions->Show();
  }
  
@@ -13689,7 +14208,7 @@ index 2c601f7..832f32f 100644
  {
 -	menu_useroptions->banner.SetPicture( ART_BANNER_USER );
 -	menu_useroptions->szName = L( "GameUI_MultiplayerAdvanced" );
-+	menu_useroptions->szName = "Opciones avanzadas";
++	menu_useroptions->szName = L( "Opciones avanzadas" );
  	menu_useroptions->Show();
  }
  
