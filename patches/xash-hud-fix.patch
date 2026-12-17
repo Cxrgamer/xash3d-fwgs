@@ -8354,10 +8354,10 @@ index b873fb9..3f53260 100644
  touch_addbutton "gren_left" "touch_hud/d_flash" "use weapon_flashbang" 0.707317 0.356481 0.804878 0.578704 255 255 255 255 73795 1
  touch_addbutton "gren_right" "touch_hud/d_smoke" "use weapon_smokegrenade" 0.813008 0.356481 0.910569 0.578704 255 255 255 255 73795 1
 diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
-index a0f7234..b75ff51 100644
+index 891e6a1..3eeefba 100644
 --- a/engine/client/input/in_touch.c
 +++ b/engine/client/input/in_touch.c
-@@ -99,6 +99,7 @@ static struct touch_s
+@@ -102,6 +102,7 @@ static struct touch_s
  	touchState state;
  
  	int weapon_id; // weapon in hands, from CurWeapon
@@ -8365,7 +8365,7 @@ index a0f7234..b75ff51 100644
  
  	// radial menu that is open
  	touch_button_t *radial;
-@@ -132,6 +133,7 @@ static struct touch_s
+@@ -135,6 +136,7 @@ static struct touch_s
  	touch_button_t *selection;
  	touch_button_t *hidebutton;
  	int resize_finger;
@@ -8373,7 +8373,7 @@ index a0f7234..b75ff51 100644
  	qboolean showeditbuttons;
  
  	// other features
-@@ -180,11 +182,17 @@ static CVAR_DEFINE_AUTO( touch_highlight_r, "1.0", 0, "highlight r color" );
+@@ -183,11 +185,17 @@ static CVAR_DEFINE_AUTO( touch_highlight_r, "1.0", 0, "highlight r color" );
  static CVAR_DEFINE_AUTO( touch_highlight_g, "1.0", 0, "highlight g color" );
  static CVAR_DEFINE_AUTO( touch_highlight_b, "1.0", 0, "highlight b color" );
  static CVAR_DEFINE_AUTO( touch_highlight_a, "1.0", 0, "highlight alpha" );
@@ -8392,7 +8392,7 @@ index a0f7234..b75ff51 100644
  static CVAR_DEFINE_AUTO( touch_safearea, "1", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "keep touch controls inside the screen safe area, away from display cutouts" );
  static CVAR_DEFINE( touch_emulate, "_touch_emulate", "0", FCVAR_PRIVILEGED, "emulate touch with mouse" );
  
-@@ -263,6 +271,26 @@ static inline float Touch_AspectRatio( void )
+@@ -267,6 +275,26 @@ static inline float Touch_AspectRatio( void )
  	return ratio;
  }
  
@@ -8419,7 +8419,7 @@ index a0f7234..b75ff51 100644
  static void Touch_ConfigAspectRatio_f( void )
  {
  	touch.config_aspect_ratio = Q_atof( Cmd_Argv( 1 ));
-@@ -300,7 +328,7 @@ static void Touch_ExportButtonToConfig( file_t *f, const touch_button_t *button,
+@@ -304,7 +332,7 @@ static void Touch_ExportButtonToConfig( file_t *f, const touch_button_t *button,
  
  	if( keepAspect )
  	{
@@ -8428,7 +8428,7 @@ index a0f7234..b75ff51 100644
  		FS_Printf( f, " %g\n", aspect );
  	}
  	else FS_Printf( f, "\n" );
-@@ -468,7 +496,7 @@ static void Touch_GenerateCode_f( void )
+@@ -494,7 +522,7 @@ static void Touch_GenerateCode_f( void )
  		if( FBitSet( flags, TOUCH_FL_DEF_HIDE ))
  			SetBits( flags, TOUCH_FL_HIDE );
  
@@ -8437,7 +8437,7 @@ index a0f7234..b75ff51 100644
  
  		if( memcmp( c, button->color, sizeof( c )))
  		{
-@@ -668,6 +696,8 @@ nothing is used.
+@@ -694,6 +722,8 @@ nothing is used.
  */
  static const char *const touch_radial_sides[4] = { "up", "down", "left", "right" };
  
@@ -8446,7 +8446,7 @@ index a0f7234..b75ff51 100644
  static touch_button_t *Touch_RadialItem( const touch_button_t *trigger, int side )
  {
  	string name;
-@@ -726,6 +756,15 @@ static void Touch_RadialMove( float x, float y )
+@@ -752,6 +782,15 @@ static void Touch_RadialMove( float x, float y )
  			side = dy < 0 ? 0 : 1;
  
  		pick = Touch_RadialItem( touch.radial, side );
@@ -8462,7 +8462,7 @@ index a0f7234..b75ff51 100644
  	}
  
  	if( pick == touch.radial_pick )
-@@ -1119,7 +1158,7 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
+@@ -1148,7 +1187,7 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
  	IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
  
  	if( round == round_aspect )
@@ -8471,7 +8471,7 @@ index a0f7234..b75ff51 100644
  
  	touch_button_t *button = Touch_AddButton( &touch.list_user, name, texture, command, x1, y1, x2, y2, color, true );
  	SetBits( button->flags, TOUCH_FL_CLIENT | TOUCH_FL_NOEDIT );
-@@ -1136,6 +1175,14 @@ static void Touch_LoadDefaults_f( void )
+@@ -1165,6 +1204,14 @@ static void Touch_LoadDefaults_f( void )
  		return;
  	}
  
@@ -8486,7 +8486,7 @@ index a0f7234..b75ff51 100644
  	for( int i = 0; i < g_DefaultButtonsLength; i++ )
  	{
  		touch_button_t *button;
-@@ -1151,7 +1198,7 @@ static void Touch_LoadDefaults_f( void )
+@@ -1180,7 +1227,7 @@ static void Touch_LoadDefaults_f( void )
  			if( g_DefaultButtons[i].texture[0] == '#' )
  				y2 = y1 + ( (float)clgame.scrInfo.iCharHeight / (float)clgame.scrInfo.iHeight ) * g_DefaultButtons[i].aspect + touch.swidth * 2.0f / refState.height;
  			else
@@ -8495,7 +8495,7 @@ index a0f7234..b75ff51 100644
  		}
  
  		IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
-@@ -1255,7 +1302,7 @@ static void Touch_AddButton_f( void )
+@@ -1284,7 +1331,7 @@ static void Touch_AddButton_f( void )
  		if( aspect )
  		{
  			if( button->texture[0] != '#' )
@@ -8504,7 +8504,7 @@ index a0f7234..b75ff51 100644
  			button->aspect = aspect;
  		}
  	}
-@@ -1440,6 +1487,12 @@ void Touch_Init( void )
+@@ -1470,6 +1517,12 @@ void Touch_Init( void )
  	Cvar_RegisterVariable( &touch_highlight_g );
  	Cvar_RegisterVariable( &touch_highlight_b );
  	Cvar_RegisterVariable( &touch_highlight_a );
@@ -8517,7 +8517,7 @@ index a0f7234..b75ff51 100644
  	Cvar_RegisterVariable( &touch_dpad_radius );
  	Cvar_RegisterVariable( &touch_joy_radius );
  	Cvar_RegisterVariable( &touch_move_indicator );
-@@ -1453,9 +1506,107 @@ void Touch_Init( void )
+@@ -1483,9 +1536,107 @@ void Touch_Init( void )
  	touch.initialized = true;
  }
  
@@ -8622,15 +8622,15 @@ index a0f7234..b75ff51 100644
  {
 +	qboolean layout_updated = false;
 +
- 	if( !touch.initialized || !host.config_executed || touch.config_loaded )
+ 	if( !touch.initialized || !host.config_executed || touch.config_loaded || touch.config_loading )
  		return;
  
-@@ -1465,13 +1616,24 @@ static void Touch_InitConfig( void )
+@@ -1498,13 +1649,28 @@ static void Touch_InitConfig( void )
  	{
  		Cbuf_AddTextf( "exec \"%s\"\n", touch_config_file.string );
  		Cbuf_Execute();
 +
-+		// changes made to an old layout have to be saved, or they are made again on every start
++		// Persist the existing HUD layout migrations, including their new buttons.
 +		touch.configchanged = false;
 +		Touch_FixSquares();
 +		Touch_AddExtraButtons();
@@ -8639,8 +8639,12 @@ index a0f7234..b75ff51 100644
 +	else
 +	{
 +		Touch_LoadDefaults_f();
-+		Cvar_DirectSet( &touch_extras, "1" ); // the layout of the game has them
++		// The cs2 default preset is queued by Touch_LoadDefaults_f.
++		// Execute it before the options menu reads its sensitivity values.
++		Cbuf_Execute();
++		Cvar_DirectSet( &touch_extras, "1" );
 +		Cvar_DirectSet( &touch_squares, "2" );
++		layout_updated = touch.configchanged;
  	}
 -	else Touch_LoadDefaults_f();
  
@@ -8650,9 +8654,9 @@ index a0f7234..b75ff51 100644
 -	touch.configchanged = false;
 +	touch.configchanged = layout_updated;
  	touch.config_loaded = true;
- }
- 
-@@ -1543,6 +1705,99 @@ static int Touch_LoadWeaponIcon( const char *prefix, int id )
+ 	touch.config_loading = false;
+ 	Touch_ProfileValuesChanged( true );
+@@ -1599,6 +1765,99 @@ static int Touch_LoadWeaponIcon( const char *prefix, int id )
  void Touch_SetCurrentWeapon( int id )
  {
  	touch.weapon_id = id;
@@ -8752,7 +8756,7 @@ index a0f7234..b75ff51 100644
  }
  
  static qboolean Touch_IsVisible( touch_button_t *button )
-@@ -1751,8 +2006,9 @@ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
+@@ -1807,8 +2066,9 @@ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
  		ClearBits( touch_stick_texture.flags, FCVAR_CHANGED );
  		touch.sticktexture = ref.dllFuncs.GL_LoadTexture( touch_stick_texture.string, NULL, 0, TF_IMAGE );
  	}
@@ -8764,7 +8768,7 @@ index a0f7234..b75ff51 100644
  }
  
  /*
-@@ -2022,6 +2278,76 @@ static void Touch_DrawEditorPanel( void )
+@@ -2078,6 +2338,76 @@ static void Touch_DrawEditorPanel( void )
  		Touch_DrawFittedText( x + pad, y + pad + th * i, maxw, lines[i], i == 0 ? orange : white );
  }
  
@@ -8841,7 +8845,7 @@ index a0f7234..b75ff51 100644
  static void Touch_DrawButtons( touchbuttonlist_t *list )
  {
  	for( touch_button_t *b = list->first; b; b = b->next )
-@@ -2063,6 +2389,12 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2119,6 +2449,12 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  				color[3] = 255;
  			}
  
@@ -8854,7 +8858,7 @@ index a0f7234..b75ff51 100644
  			color[3] *= b->fade;
  
  			if( b->texture[0] == '#' )
-@@ -2074,18 +2406,32 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2130,18 +2466,32 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  			}
  			else if( b->texture[0] )
  			{
@@ -8896,7 +8900,7 @@ index a0f7234..b75ff51 100644
  				}
  
  				if( FBitSet( b->flags, TOUCH_FL_DRAW_ADDITIVE ))
-@@ -2093,7 +2439,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2149,7 +2499,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  				else
  					ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
  
@@ -8917,7 +8921,7 @@ index a0f7234..b75ff51 100644
  				if( FBitSet( b->flags, TOUCH_FL_STICK ) && b->type == touch_joy)
  					Touch_DrawStickThumb( b, color );
  			}
-@@ -2248,13 +2606,16 @@ static void IN_TouchEditClear( void )
+@@ -2306,13 +2668,16 @@ static void IN_TouchEditClear( void )
  		touch.edit->finger = -1;
  
  	touch.resize_finger = -1;
@@ -8935,7 +8939,7 @@ index a0f7234..b75ff51 100644
  	{
  		if( type == event_up ) // shutdown button move
  		{
-@@ -2708,6 +3069,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+@@ -2766,6 +3131,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
  	{
  		if( type == event_down )
  		{
@@ -8946,7 +8950,7 @@ index a0f7234..b75ff51 100644
  			if( x > button->x1 && x < button->x2 && y > button->y1 && y < button->y2 )
  			{
  				button->finger = fingerID;
-@@ -2717,6 +3082,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+@@ -2775,6 +3144,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
  					continue;
  
  				touch.edit = button;
