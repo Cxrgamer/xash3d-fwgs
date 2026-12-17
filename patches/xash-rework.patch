@@ -1549,7 +1549,7 @@ index 74220429..3c64da41 100644
  	if( success )
  	{
 diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
-index 44477754..ec8b7c48 100644
+index 4447775..73ae55f 100644
 --- a/engine/client/cl_view.c
 +++ b/engine/client/cl_view.c
 @@ -275,6 +275,43 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height,
@@ -1573,7 +1573,7 @@ index 44477754..ec8b7c48 100644
 +	*fov_y = V_CalcFov( fov_x, width, height );
 +
 +	// Off or invalid: retain the exact original projection path.
-+	if( !( aspect >= 1.0f && aspect <= 4.0f ) || width < 1.0f || height < 1.0f )
++	if( r_virtual_aspect_mode.value == 0.0f || !( aspect >= 1.0f && aspect <= 2.3f ) || width < 1.0f || height < 1.0f )
 +	{
 +		if( wide && r_adjust_fov.value )
 +			V_AdjustFov( fov_x, fov_y, width, height, false );
@@ -2588,15 +2588,15 @@ index 73d6c562..e606e50b 100644
  		g_scaled_font.charHeight *= scale;
  		for( int i = 0; i < ARRAYSIZE( g_scaled_font.charWidths ); i++ )
 diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
-index 8ea38dc5..89d8015d 100644
+index 8ea38dc..8693bb3 100644
 --- a/engine/client/dll_int/ref_common.c
 +++ b/engine/client/dll_int/ref_common.c
 @@ -36,6 +36,8 @@ CVAR_DEFINE_AUTO( gl_vsync, "1", FCVAR_ARCHIVE,  "enable vertical syncronization
  CVAR_DEFINE_AUTO( r_showtextures, "0", FCVAR_CHEAT, "show all uploaded textures" );
  CVAR_DEFINE_AUTO( r_showtextures_zoom, "1.0", FCVAR_ARCHIVE, "r_showtextures atlas preview scale" );
  CVAR_DEFINE_AUTO( r_adjust_fov, "1", FCVAR_ARCHIVE, "making FOV adjustment for wide-screens" );
-+CVAR_DEFINE_AUTO( r_virtual_aspect, "0", FCVAR_ARCHIVE, "virtual render aspect width/height, 0 = normal; 2.333333 = 21:9" );
-+CVAR_DEFINE_AUTO( r_virtual_aspect_mode, "1", FCVAR_ARCHIVE, "1 = preserve output proportions, 2 = stretch virtual FOV" );
++CVAR_DEFINE_AUTO( r_virtual_aspect, "1", 0, "virtual render aspect width/height, range 1.0 to 2.3" );
++CVAR_DEFINE_AUTO( r_virtual_aspect_mode, "0", 0, "0 = off, 1 = preserve output proportions, 2 = stretch virtual FOV" );
  CVAR_DEFINE_AUTO( r_decals, "4096", FCVAR_ARCHIVE, "sets the maximum number of decals" );
  CVAR_DEFINE_AUTO( gl_msaa_samples, "0", FCVAR_GLCONFIG, "samples number for multisample anti-aliasing" );
  CVAR_DEFINE_AUTO( gl_clear, "0", FCVAR_ARCHIVE, "clearing screen after each frame" );
@@ -2812,10 +2812,107 @@ index c470af21..517484e5 100644
  void NET_MasterReceived( netadr_t from, int count );
  #if !XASH_DEDICATED
 diff --git a/engine/common/cvar.c b/engine/common/cvar.c
-index 68742c74..55c438e7 100644
+index 68742c7..567b02b 100644
 --- a/engine/common/cvar.c
 +++ b/engine/common/cvar.c
-@@ -1002,6 +1002,10 @@ qboolean Cvar_CommandWithPrivilegeCheck( convar_t *v, qboolean isPrivileged )
+@@ -17,6 +17,47 @@ GNU General Public License for more details.
+ #include "common.h"
+ #include "base_cmd.h"
+ 
++// These three presentation settings are session-only, with defaults in code.
++typedef enum
++{
++	DISPLAY_VAR_NONE,
++	DISPLAY_VAR_ASPECT,
++	DISPLAY_VAR_MODE,
++	DISPLAY_VAR_ZOOM
++} display_var_kind_t;
++
++static display_var_kind_t Cvar_DisplayVarKind( const char *name )
++{
++	if( !name ) return DISPLAY_VAR_NONE;
++	if( !Q_stricmp( name, "r_virtual_aspect" )) return DISPLAY_VAR_ASPECT;
++	if( !Q_stricmp( name, "r_virtual_aspect_mode" )) return DISPLAY_VAR_MODE;
++	if( !Q_stricmp( name, "r_scene_zoom" )) return DISPLAY_VAR_ZOOM;
++	return DISPLAY_VAR_NONE;
++}
++
++qboolean Cvar_IsEngineDisplayVar( const char *name )
++{
++	return Cvar_DisplayVarKind( name ) != DISPLAY_VAR_NONE;
++}
++
++static const char *Cvar_ClampDisplayValue( display_var_kind_t kind, const char *value, char *buffer, size_t size )
++{
++	if( kind == DISPLAY_VAR_NONE )
++		return value;
++
++	float number = Q_atof( value );
++	if( kind == DISPLAY_VAR_MODE )
++		return number >= 2.0f ? "2" : number >= 1.0f ? "1" : "0";
++
++	float maximum = kind == DISPLAY_VAR_ASPECT ? 2.3f : 2.0f;
++	if( !( number >= 1.0f )) number = 1.0f; // also handles NaN
++	if( number > maximum ) number = maximum;
++	Q_snprintf( buffer, size, "%.7g", number );
++	return buffer;
++}
++
++#define DISPLAY_VAR_SAVE_FLAGS (FCVAR_ARCHIVE|FCVAR_GLCONFIG|FCVAR_RENDERINFO)
++
+ static convar_t	*cvar_vars = NULL; // head of list
+ static poolhandle_t cvar_pool;
+ CVAR_DEFINE_AUTO( cmd_scripting, "0", FCVAR_ARCHIVE|FCVAR_PRIVILEGED, "enable simple condition checking and variable operations" );
+@@ -393,8 +434,21 @@ convar_t *Cvar_Get( const char *name, const char *value, uint32_t flags, const c
+ 		return NULL;
+ 	}
+ 
++	char display_value[32];
++	display_var_kind_t display_kind = Cvar_DisplayVarKind( name );
++	if( display_kind != DISPLAY_VAR_NONE )
++	{
++		flags &= ~DISPLAY_VAR_SAVE_FLAGS;
++		value = Cvar_ClampDisplayValue( display_kind, value, display_value, sizeof( display_value ));
++	}
++
+ 	BaseCmd_FindAll( name, &cmd, &alias, &var );
+ 
++	if( var && display_kind != DISPLAY_VAR_NONE )
++		ClearBits( var->flags, DISPLAY_VAR_SAVE_FLAGS );
++	else if( !var && display_kind != DISPLAY_VAR_NONE )
++		flags |= FCVAR_TEMPORARY; // renderer may register the real cvar later
++
+ 	// check for command coexisting
+ 	if( cmd )
+ 	{
+@@ -591,6 +645,15 @@ can set any protected cvars
+ */
+ void Cvar_DirectFullSet( convar_t *var, const char *value, uint32_t flags )
+ {
++	char display_value[32];
++	display_var_kind_t display_kind = Cvar_DisplayVarKind( var->name );
++	if( display_kind != DISPLAY_VAR_NONE )
++	{
++		flags &= ~DISPLAY_VAR_SAVE_FLAGS;
++		ClearBits( var->flags, DISPLAY_VAR_SAVE_FLAGS );
++		value = Cvar_ClampDisplayValue( display_kind, value, display_value, sizeof( display_value ));
++	}
++
+ 	size_t len = Q_strlen( value ) + 1;
+ 
+ 	var->string = Mem_Realloc( cvar_pool, var->string, len );
+@@ -926,6 +989,10 @@ As Cvar_Set, but also flags it as glconfig
+ */
+ static void Cvar_SetGL( const char *name, const char *value )
+ {
++	// Ignore legacy copies in the auto-generated renderer configuration.
++	if( Cvar_IsEngineDisplayVar( name ))
++		return;
++
+ 	convar_t *var = Cvar_FindVar( name );
+ 
+ 	if( var && !FBitSet( var->flags, FCVAR_GLCONFIG ))
+@@ -1002,6 +1069,10 @@ qboolean Cvar_CommandWithPrivilegeCheck( convar_t *v, qboolean isPrivileged )
  	// perform a variable print or set
  	if( Cmd_Argc() == 1 )
  	{
@@ -2826,6 +2923,15 @@ index 68742c74..55c438e7 100644
  		if( FBitSet( v->flags, FCVAR_ALLOCATED|FCVAR_EXTENDED ))
  			Con_Printf( "\"%s\" is \"%s\" ( ^3\"%s\"^7 )\n", v->name, v->string, v->def_string );
  		else Con_Printf( "\"%s\" is \"%s\"\n", v->name, v->string );
+@@ -1038,7 +1109,7 @@ void Cvar_WriteVariables( file_t *f, int group )
+ {
+ 	for( convar_t *var = cvar_vars; var; var = var->next )
+ 	{
+-		if( FBitSet( var->flags, group ))
++		if( FBitSet( var->flags, group ) && !Cvar_IsEngineDisplayVar( var->name ))
+ 			FS_Printf( f, "%s \"%s\"\n", var->name, var->string );
+ 	}
+ }
 diff --git a/engine/common/dedicated.c b/engine/common/dedicated.c
 index 4be46bd4..909d91c9 100644
 --- a/engine/common/dedicated.c
@@ -3410,14 +3516,14 @@ index 1a9b439..937b870 100644
  //
  // engine shared convars
 diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
-index 9163182..2f2cea3 100644
+index 9163182..d53e8e2 100644
 --- a/ref/gl/gl_opengl.c
 +++ b/ref/gl/gl_opengl.c
 @@ -43,6 +43,8 @@ CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable la
  CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
  
  
-+CVAR_DEFINE_AUTO( r_scene_zoom, "1.0", FCVAR_GLCONFIG, "centered 3D viewport zoom (1.0 to 2.0), simulation FOV and HUD unchanged" );
++CVAR_DEFINE_AUTO( r_scene_zoom, "1.0", 0, "centered 3D viewport zoom (1.0 to 2.0), simulation FOV and HUD unchanged" );
 +
  gl_globals_t	tr;
  glconfig_t	glConfig;
@@ -3610,3 +3716,102 @@ index 37845a2..147d9c9 100644
  
  	GL_CheckRenderTargets();
  
+diff --git a/engine/common/con_utils.c b/engine/common/con_utils.c
+index 244e823..ec0005f 100644
+--- a/engine/common/con_utils.c
++++ b/engine/common/con_utils.c
+@@ -569,7 +569,7 @@ static void Con_AddCommandToList( const char *s, const char *value, const void *
+ 	con_autocomplete_t *list = (con_autocomplete_t*)_autocompleteList;
+ 	qboolean toggle = ptoggle != NULL && *(qboolean *)ptoggle;
+ 
+-	if( *s == '@' ) return; // never show system cvars or cmds
++	if( *s == '@' || Cvar_IsEngineDisplayVar( s )) return; // omit from autocomplete
+ 	if( list->matchCount >= CON_MAXCMDS ) return; // list is full
+ 
+ 	if( toggle )
+@@ -1115,6 +1115,9 @@ Con_PrintCvarMatches
+ */
+ static void Con_PrintCvarMatches( const char *s, const char *value, const char *m, void *unused2 )
+ {
++	if( Cvar_IsEngineDisplayVar( s ))
++		return;
++
+ 	if( !Q_strnicmp( s, con.shortestMatch, Q_strlen( con.shortestMatch ) ) )
+ 	{
+ 		if( !COM_StringEmptyOrNULL( m ))
+@@ -1341,6 +1344,9 @@ with the archive flag set to true.
+ */
+ static void Cmd_WriteOpenGLCvar( const char *name, const char *string, const char *desc, void *f )
+ {
++	if( Cvar_IsEngineDisplayVar( name ))
++		return;
++
+ 	if( COM_StringEmptyOrNULL( desc ))
+ 		return; // ignore cvars without description (fantom variables)
+ 	FS_Printf( f, "%s \"%s\"\n", name, string );
+diff --git a/engine/common/cvar.h b/engine/common/cvar.h
+index 8d8f1a2..0a6443e 100644
+--- a/engine/common/cvar.h
++++ b/engine/common/cvar.h
+@@ -32,6 +32,7 @@ typedef struct pending_cvar_s
+ 
+ typedef void (*setpair_t)( const char *key, const void *value, const void *buffer, void *numpairs );
+ 
++qboolean Cvar_IsEngineDisplayVar( const char *name );
+ cvar_t *Cvar_GetList( void );
+ convar_t *Cvar_FindVar( const char *var_name );
+ void Cvar_RegisterVariable( convar_t *var );
+diff --git a/engine/common/cmd.c b/engine/common/cmd.c
+index d640a99..7028d04 100644
+--- a/engine/common/cmd.c
++++ b/engine/common/cmd.c
+@@ -1219,6 +1219,39 @@ static void Cmd_MakePrivileged_f( void )
+ Cmd_ExecScript
+ ===============
+ */
++// Old versions wrote these presentation cvars as one command per line.
++// Ignore those entries when replaying config.cfg; keep other scripts intact.
++static void Cmd_StripLegacyDisplayConfig( byte *data, size_t len )
++{
++	for( size_t start = 0; start < len; )
++	{
++		size_t end = start;
++		while( end < len && data[end] != '\n' ) end++;
++
++		size_t first = start;
++		while( first < end && ( data[first] == ' ' || data[first] == '\t' )) first++;
++		size_t last = first;
++		while( last < end && data[last] > ' ' && data[last] != ';' && data[last] != '"' ) last++;
++
++		char name[32];
++		if( last > first && last - first < sizeof( name ))
++		{
++			memcpy( name, data + first, last - first );
++			name[last - first] = 0;
++			if( Cvar_IsEngineDisplayVar( name ))
++			{
++				// Preserve manually edited multi-command lines rather than
++				// accidentally discard another setting on the same line.
++				size_t i = last;
++				while( i < end && data[i] != ';' ) i++;
++				if( i == end ) memset( data + start, ' ', end - start );
++			}
++		}
++
++		start = end < len ? end + 1 : len;
++	}
++}
++
+ static void Cmd_ExecScript( const char *filename )
+ {
+ 	fs_offset_t len;
+@@ -1244,6 +1277,9 @@ static void Cmd_ExecScript( const char *filename )
+ 		return;
+ 	}
+ 
++	if( !Q_stricmp( filename, "config.cfg" ))
++		Cmd_StripLegacyDisplayConfig( f, (size_t)len );
++
+ 	qboolean inserted;
+ 
+ 	if( f[len - 1] != '\n' )
