@@ -624,14 +624,14 @@ index 00000000..bfaa97d2
 +	}
 +}
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
-index cda1fd94..76ff65df 100644
+index cda1fd94..f0db7ed8 100644
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
 @@ -64,6 +64,7 @@ CVAR_DEFINE_AUTO( cl_clockreset, "0.1", 0, "frametime delta maximum value before
  static CVAR_DEFINE_AUTO( cl_fixtimerate, "7.5", 0, "time in msec to client clock adjusting" );
  CVAR_DEFINE_AUTO( hud_fontscale, "1.0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud font texture" );
  CVAR_DEFINE_AUTO( hud_fontrender, "0", FCVAR_ARCHIVE, "hud font render mode (0: additive, 1: holes, 2: trans)" );
-+CVAR_DEFINE_AUTO( hud_legacyfont, "0", 0, "set by the client while it draws menus and messages, they use the original HUD font instead of the net graph one" );
++CVAR_DEFINE_AUTO( hud_netfont, "0", FCVAR_ARCHIVE, "use the net graph font (fonts.wad) for the text the client draws with the HUD font (menus, messages, scoreboard). 0 is the original HUD font" );
  CVAR_DEFINE_AUTO( hud_scale, "0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud at current resolution" );
  CVAR_DEFINE_AUTO( hud_scale_minimal_width, "640", FCVAR_ARCHIVE|FCVAR_LATCH, "if hud_scale results in a HUD virtual screen smaller than this value, it won't be applied" );
  CVAR_DEFINE_AUTO( cl_solid_players, "1", 0, "Make all players not solid (can't traceline them)" );
@@ -1452,15 +1452,15 @@ index cda1fd94..76ff65df 100644
  	Cvar_RegisterVariable( &cl_fixtimerate );
  	Cvar_RegisterVariable( &hud_fontscale );
  	Cvar_RegisterVariable( &hud_fontrender );
-+	Cvar_RegisterVariable( &hud_legacyfont );
++	Cvar_RegisterVariable( &hud_netfont );
  	Cvar_RegisterVariable( &hud_scale );
  	Cvar_RegisterVariable( &hud_scale_minimal_width );
  	Cvar_RegisterVariable( &cl_showevents );
 diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
-index 74220429..3c64da41 100644
+index 74220429..f7ec0e85 100644
 --- a/engine/client/cl_scrn.c
 +++ b/engine/client/cl_scrn.c
-@@ -711,9 +711,56 @@ SCR_LoadCreditsFont
+@@ -711,9 +711,61 @@ SCR_LoadCreditsFont
  INTERNAL RESOURCE
  ================
  */
@@ -1500,10 +1500,15 @@ index 74220429..3c64da41 100644
 +*/
 +cl_font_t *CL_HudFont( void )
 +{
-+	if( hud_legacyfont.value && cls.menuFont.valid )
++	if( CL_HudFontIsLegacy( ))
 +		return &cls.menuFont;
 +
 +	return &cls.creditsFont;
++}
++
++qboolean CL_HudFontIsLegacy( void )
++{
++	return !hud_netfont.value && cls.menuFont.valid;
 +}
 +
 +/*
@@ -1519,7 +1524,7 @@ index 74220429..3c64da41 100644
  	qboolean success = false;
  	float scale = hud_fontscale.value;
  	dword crc = 0;
-@@ -738,6 +785,28 @@ void SCR_LoadCreditsFont( void )
+@@ -738,6 +790,28 @@ void SCR_LoadCreditsFont( void )
  	if( !success )
  		success = Con_LoadFixedWidthFont( "gfx/conchars", font, scale, &hud_fontrender, TF_FONT|TF_NEAREST|TF_KEEP_SOURCE );
  
@@ -1537,7 +1542,7 @@ index 74220429..3c64da41 100644
 +		scr_creditsfont_shared = true;
 +		success = true;
 +
-+		// menus and HUD messages keep the original font, the client asks for it with hud_legacyfont
++		// the text of the client (menus, messages, scoreboard) keeps the original font unless hud_netfont is set
 +		if( !SCR_LoadLegacyHudFont( &cls.menuFont ))
 +			memset( &cls.menuFont, 0, sizeof( cls.menuFont ));
 +	}
@@ -1549,7 +1554,7 @@ index 74220429..3c64da41 100644
  	if( success )
  	{
 diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
-index 4447775..73ae55f 100644
+index 44477754..73ae55f0 100644
 --- a/engine/client/cl_view.c
 +++ b/engine/client/cl_view.c
 @@ -275,6 +275,43 @@ static void V_AdjustFov( float *fov_x, float *fov_y, float width, float height,
@@ -1641,14 +1646,14 @@ index 4447775..73ae55f 100644
  	rvp->flags = 0;
  
 diff --git a/engine/client/client.h b/engine/client/client.h
-index dab15169..dd1a8bed 100644
+index dab15169..8671dca1 100644
 --- a/engine/client/client.h
 +++ b/engine/client/client.h
 @@ -623,6 +623,7 @@ typedef struct
  	int		tileImage;		// for draw any areas not covered by the refresh
  	int		loadingBar;		// 'loading' progress bar
  	cl_font_t		creditsFont;		// shared creditsfont
-+	cl_font_t		menuFont;		// original creditsfont for menus and HUD messages, used when the net graph font replaces the HUD font
++	cl_font_t		menuFont;		// original creditsfont, it is the one the client draws its text with unless hud_netfont is set
  
  	float		latency;			// rolling average of frame latencey (receivedtime - senttime) values.
  
@@ -1658,7 +1663,7 @@ index dab15169..dd1a8bed 100644
  extern convar_t	hud_fontscale;
 +extern convar_t	con_netfont;
  extern convar_t hud_fontrender;
-+extern convar_t hud_legacyfont;
++extern convar_t hud_netfont;
  extern convar_t	hud_scale;
  extern convar_t hud_scale_minimal_width;
  extern convar_t	r_showtextures;
@@ -1671,18 +1676,19 @@ index dab15169..dd1a8bed 100644
  void CL_ProcessFile( qboolean successfully_received, const char *filename );
  void CL_WriteUsercmd( connprotocol_t proto, sizebuf_t *msg, int from, int to );
  float CL_GetInterpolationTime( void );
-@@ -1000,6 +1005,10 @@ void SCR_EndLoadingPlaque( void );
+@@ -1000,6 +1005,11 @@ void SCR_EndLoadingPlaque( void );
  int SCR_LoadPauseIcon( void );
  void SCR_RegisterTextures( void );
  void SCR_LoadCreditsFont( void );
 +void SCR_FreeCreditsFont( void );
 +void SCR_ReloadCreditsFont( void );
 +cl_font_t *CL_HudFont( void );
++qboolean CL_HudFontIsLegacy( void );
 +qboolean Con_CopyNetGraphFont( cl_font_t *dst );
  void SCR_MakeScreenShot( void );
  void SCR_MakeLevelShot( void );
  void SCR_NetSpeeds( void );
-@@ -1157,6 +1166,7 @@ void Con_RunConsole( void );
+@@ -1157,6 +1167,7 @@ void Con_RunConsole( void );
  qboolean Con_GetInputRect( int *x, int *y, int *w, int *h );
  qboolean Con_IsButtonAt( int x, int y );
  void Con_MouseMove( int x, int y );
@@ -2494,7 +2500,7 @@ index 8afd70bd..d5b13c54 100644
  }
  
 diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
-index 522373f5..a52bf467 100644
+index 522373f5..55c647d0 100644
 --- a/engine/client/dll_int/cl_game.c
 +++ b/engine/client/dll_int/cl_game.c
 @@ -1652,7 +1652,7 @@ int GAME_EXPORT CL_GetScreenInfo( SCREENINFO *pscrinfo )
@@ -2510,8 +2516,8 @@ index 522373f5..a52bf467 100644
  	// copy screeninfo out
  	memcpy( pscrinfo, &clgame.scrInfo, clgame.scrInfo.iSize );
  
-+	// the client is drawing a menu or a message, it measures text with the font it draws with
-+	if( hud_legacyfont.value && cls.menuFont.valid )
++	// the client measures its text with the font that is drawn
++	if( CL_HudFontIsLegacy( ))
 +	{
 +		pscrinfo->iCharHeight = cls.menuFont.charHeight;
 +
@@ -2588,7 +2594,7 @@ index 73d6c562..e606e50b 100644
  		g_scaled_font.charHeight *= scale;
  		for( int i = 0; i < ARRAYSIZE( g_scaled_font.charWidths ); i++ )
 diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
-index 8ea38dc..8693bb3 100644
+index 8ea38dc5..8693bb3c 100644
 --- a/engine/client/dll_int/ref_common.c
 +++ b/engine/client/dll_int/ref_common.c
 @@ -36,6 +36,8 @@ CVAR_DEFINE_AUTO( gl_vsync, "1", FCVAR_ARCHIVE,  "enable vertical syncronization
@@ -2788,6 +2794,60 @@ index 679a32e7..98803db5 100644
  extern convar_t gl_clear;
  
  qboolean R_Init( void );
+diff --git a/engine/common/cmd.c b/engine/common/cmd.c
+index d640a991..7028d040 100644
+--- a/engine/common/cmd.c
++++ b/engine/common/cmd.c
+@@ -1219,6 +1219,39 @@ static void Cmd_MakePrivileged_f( void )
+ Cmd_ExecScript
+ ===============
+ */
++// Old versions wrote these presentation cvars as one command per line.
++// Ignore those entries when replaying config.cfg; keep other scripts intact.
++static void Cmd_StripLegacyDisplayConfig( byte *data, size_t len )
++{
++	for( size_t start = 0; start < len; )
++	{
++		size_t end = start;
++		while( end < len && data[end] != '\n' ) end++;
++
++		size_t first = start;
++		while( first < end && ( data[first] == ' ' || data[first] == '\t' )) first++;
++		size_t last = first;
++		while( last < end && data[last] > ' ' && data[last] != ';' && data[last] != '"' ) last++;
++
++		char name[32];
++		if( last > first && last - first < sizeof( name ))
++		{
++			memcpy( name, data + first, last - first );
++			name[last - first] = 0;
++			if( Cvar_IsEngineDisplayVar( name ))
++			{
++				// Preserve manually edited multi-command lines rather than
++				// accidentally discard another setting on the same line.
++				size_t i = last;
++				while( i < end && data[i] != ';' ) i++;
++				if( i == end ) memset( data + start, ' ', end - start );
++			}
++		}
++
++		start = end < len ? end + 1 : len;
++	}
++}
++
+ static void Cmd_ExecScript( const char *filename )
+ {
+ 	fs_offset_t len;
+@@ -1244,6 +1277,9 @@ static void Cmd_ExecScript( const char *filename )
+ 		return;
+ 	}
+ 
++	if( !Q_stricmp( filename, "config.cfg" ))
++		Cmd_StripLegacyDisplayConfig( f, (size_t)len );
++
+ 	qboolean inserted;
+ 
+ 	if( f[len - 1] != '\n' )
 diff --git a/engine/common/common.h b/engine/common/common.h
 index c470af21..517484e5 100644
 --- a/engine/common/common.h
@@ -2811,8 +2871,41 @@ index c470af21..517484e5 100644
  void NET_MasterFrame( void );
  void NET_MasterReceived( netadr_t from, int count );
  #if !XASH_DEDICATED
+diff --git a/engine/common/con_utils.c b/engine/common/con_utils.c
+index 244e8235..ec0005ff 100644
+--- a/engine/common/con_utils.c
++++ b/engine/common/con_utils.c
+@@ -569,7 +569,7 @@ static void Con_AddCommandToList( const char *s, const char *value, const void *
+ 	con_autocomplete_t *list = (con_autocomplete_t*)_autocompleteList;
+ 	qboolean toggle = ptoggle != NULL && *(qboolean *)ptoggle;
+ 
+-	if( *s == '@' ) return; // never show system cvars or cmds
++	if( *s == '@' || Cvar_IsEngineDisplayVar( s )) return; // omit from autocomplete
+ 	if( list->matchCount >= CON_MAXCMDS ) return; // list is full
+ 
+ 	if( toggle )
+@@ -1115,6 +1115,9 @@ Con_PrintCvarMatches
+ */
+ static void Con_PrintCvarMatches( const char *s, const char *value, const char *m, void *unused2 )
+ {
++	if( Cvar_IsEngineDisplayVar( s ))
++		return;
++
+ 	if( !Q_strnicmp( s, con.shortestMatch, Q_strlen( con.shortestMatch ) ) )
+ 	{
+ 		if( !COM_StringEmptyOrNULL( m ))
+@@ -1341,6 +1344,9 @@ with the archive flag set to true.
+ */
+ static void Cmd_WriteOpenGLCvar( const char *name, const char *string, const char *desc, void *f )
+ {
++	if( Cvar_IsEngineDisplayVar( name ))
++		return;
++
+ 	if( COM_StringEmptyOrNULL( desc ))
+ 		return; // ignore cvars without description (fantom variables)
+ 	FS_Printf( f, "%s \"%s\"\n", name, string );
 diff --git a/engine/common/cvar.c b/engine/common/cvar.c
-index 68742c7..bca854e 100644
+index 68742c74..bca854e3 100644
 --- a/engine/common/cvar.c
 +++ b/engine/common/cvar.c
 @@ -17,6 +17,189 @@ GNU General Public License for more details.
@@ -3128,6 +3221,19 @@ index 68742c7..bca854e 100644
  	for( int i = 0; i < ARRAYSIZE( cvar_filter_quirks ); i++ )
  	{
  		if( !Q_stricmp( cvar_filter_quirks[i].gamedir, GI->gamefolder ))
+diff --git a/engine/common/cvar.h b/engine/common/cvar.h
+index 8d8f1a2d..26f7b459 100644
+--- a/engine/common/cvar.h
++++ b/engine/common/cvar.h
+@@ -32,6 +32,8 @@ typedef struct pending_cvar_s
+ 
+ typedef void (*setpair_t)( const char *key, const void *value, const void *buffer, void *numpairs );
+ 
++qboolean Cvar_IsEngineDisplayVar( const char *name );
++void Cvar_SaveDisplayState( void );
+ cvar_t *Cvar_GetList( void );
+ convar_t *Cvar_FindVar( const char *var_name );
+ void Cvar_RegisterVariable( convar_t *var );
 diff --git a/engine/common/dedicated.c b/engine/common/dedicated.c
 index 4be46bd4..909d91c9 100644
 --- a/engine/common/dedicated.c
@@ -3150,7 +3256,7 @@ index 4be46bd4..909d91c9 100644
  {
  
 diff --git a/engine/common/host.c b/engine/common/host.c
-index 42ae805..7587426 100644
+index 42ae8050..7587426d 100644
 --- a/engine/common/host.c
 +++ b/engine/common/host.c
 @@ -689,6 +689,7 @@ void GAME_EXPORT Host_Error( const char *error, ... )
@@ -3671,7 +3777,7 @@ index dd01c0fa..d510b133 100644
  
  /*
 diff --git a/ref/gl/gl_draw.c b/ref/gl/gl_draw.c
-index cae908d..bda6304 100644
+index cae908d0..bda6304f 100644
 --- a/ref/gl/gl_draw.c
 +++ b/ref/gl/gl_draw.c
 @@ -128,6 +128,7 @@ void R_Set2DMode( qboolean enable )
@@ -3683,7 +3789,7 @@ index cae908d..bda6304 100644
  			return;
  
 diff --git a/ref/gl/gl_export.h b/ref/gl/gl_export.h
-index 940bc8d..4d203a9 100644
+index 940bc8db..4d203a9e 100644
 --- a/ref/gl/gl_export.h
 +++ b/ref/gl/gl_export.h
 @@ -251,6 +251,7 @@ typedef float GLmatrix[16];
@@ -3695,7 +3801,7 @@ index 940bc8d..4d203a9 100644
  
  #define GL_RG				0x8227
 diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
-index 1a9b439..937b870 100644
+index 1a9b4392..937b870b 100644
 --- a/ref/gl/gl_local.h
 +++ b/ref/gl/gl_local.h
 @@ -416,6 +416,7 @@ void R_SetupRefParams( const struct ref_viewpass_s *rvp );
@@ -3723,7 +3829,7 @@ index 1a9b439..937b870 100644
  //
  // engine shared convars
 diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
-index 9163182..d53e8e2 100644
+index 91631823..d53e8e27 100644
 --- a/ref/gl/gl_opengl.c
 +++ b/ref/gl/gl_opengl.c
 @@ -43,6 +43,8 @@ CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable la
@@ -3754,7 +3860,7 @@ index 9163182..d53e8e2 100644
  	gEngfuncs.Cvar_RegisterVariable( &gl_extensions );
  	gEngfuncs.Cvar_RegisterVariable( &gl_texture_nearest );
 diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
-index 37845a2..147d9c9 100644
+index 37845a20..147d9c93 100644
 --- a/ref/gl/gl_rmain.c
 +++ b/ref/gl/gl_rmain.c
 @@ -135,6 +135,82 @@ Convert a given point from world into screen space
@@ -3923,103 +4029,3 @@ index 37845a2..147d9c9 100644
  
  	GL_CheckRenderTargets();
  
-diff --git a/engine/common/con_utils.c b/engine/common/con_utils.c
-index 244e823..ec0005f 100644
---- a/engine/common/con_utils.c
-+++ b/engine/common/con_utils.c
-@@ -569,7 +569,7 @@ static void Con_AddCommandToList( const char *s, const char *value, const void *
- 	con_autocomplete_t *list = (con_autocomplete_t*)_autocompleteList;
- 	qboolean toggle = ptoggle != NULL && *(qboolean *)ptoggle;
- 
--	if( *s == '@' ) return; // never show system cvars or cmds
-+	if( *s == '@' || Cvar_IsEngineDisplayVar( s )) return; // omit from autocomplete
- 	if( list->matchCount >= CON_MAXCMDS ) return; // list is full
- 
- 	if( toggle )
-@@ -1115,6 +1115,9 @@ Con_PrintCvarMatches
- */
- static void Con_PrintCvarMatches( const char *s, const char *value, const char *m, void *unused2 )
- {
-+	if( Cvar_IsEngineDisplayVar( s ))
-+		return;
-+
- 	if( !Q_strnicmp( s, con.shortestMatch, Q_strlen( con.shortestMatch ) ) )
- 	{
- 		if( !COM_StringEmptyOrNULL( m ))
-@@ -1341,6 +1344,9 @@ with the archive flag set to true.
- */
- static void Cmd_WriteOpenGLCvar( const char *name, const char *string, const char *desc, void *f )
- {
-+	if( Cvar_IsEngineDisplayVar( name ))
-+		return;
-+
- 	if( COM_StringEmptyOrNULL( desc ))
- 		return; // ignore cvars without description (fantom variables)
- 	FS_Printf( f, "%s \"%s\"\n", name, string );
-diff --git a/engine/common/cvar.h b/engine/common/cvar.h
-index 8d8f1a2..26f7b45 100644
---- a/engine/common/cvar.h
-+++ b/engine/common/cvar.h
-@@ -32,6 +32,8 @@ typedef struct pending_cvar_s
- 
- typedef void (*setpair_t)( const char *key, const void *value, const void *buffer, void *numpairs );
- 
-+qboolean Cvar_IsEngineDisplayVar( const char *name );
-+void Cvar_SaveDisplayState( void );
- cvar_t *Cvar_GetList( void );
- convar_t *Cvar_FindVar( const char *var_name );
- void Cvar_RegisterVariable( convar_t *var );
-diff --git a/engine/common/cmd.c b/engine/common/cmd.c
-index d640a99..7028d04 100644
---- a/engine/common/cmd.c
-+++ b/engine/common/cmd.c
-@@ -1219,6 +1219,39 @@ static void Cmd_MakePrivileged_f( void )
- Cmd_ExecScript
- ===============
- */
-+// Old versions wrote these presentation cvars as one command per line.
-+// Ignore those entries when replaying config.cfg; keep other scripts intact.
-+static void Cmd_StripLegacyDisplayConfig( byte *data, size_t len )
-+{
-+	for( size_t start = 0; start < len; )
-+	{
-+		size_t end = start;
-+		while( end < len && data[end] != '\n' ) end++;
-+
-+		size_t first = start;
-+		while( first < end && ( data[first] == ' ' || data[first] == '\t' )) first++;
-+		size_t last = first;
-+		while( last < end && data[last] > ' ' && data[last] != ';' && data[last] != '"' ) last++;
-+
-+		char name[32];
-+		if( last > first && last - first < sizeof( name ))
-+		{
-+			memcpy( name, data + first, last - first );
-+			name[last - first] = 0;
-+			if( Cvar_IsEngineDisplayVar( name ))
-+			{
-+				// Preserve manually edited multi-command lines rather than
-+				// accidentally discard another setting on the same line.
-+				size_t i = last;
-+				while( i < end && data[i] != ';' ) i++;
-+				if( i == end ) memset( data + start, ' ', end - start );
-+			}
-+		}
-+
-+		start = end < len ? end + 1 : len;
-+	}
-+}
-+
- static void Cmd_ExecScript( const char *filename )
- {
- 	fs_offset_t len;
-@@ -1244,6 +1277,9 @@ static void Cmd_ExecScript( const char *filename )
- 		return;
- 	}
- 
-+	if( !Q_stricmp( filename, "config.cfg" ))
-+		Cmd_StripLegacyDisplayConfig( f, (size_t)len );
-+
- 	qboolean inserted;
- 
- 	if( f[len - 1] != '\n' )
