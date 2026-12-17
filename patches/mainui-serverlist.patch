@@ -1,3 +1,135 @@
+diff --git a/BaseMenu.cpp b/BaseMenu.cpp
+index a1f773c..1805bf8 100755
+--- a/BaseMenu.cpp
++++ b/BaseMenu.cpp
+@@ -623,6 +623,19 @@ void UI_PrepareSingleplayerGame( int skill )
+ // =====================================================================
+ 
+ 
++// shape of a rendered pixel on the real screen, asked to the engine
++static float UI_GetPixelAspect( void )
++{
++	if( EngFuncs::textfuncs.pfnGetNativeObject )
++	{
++		const float *pa = (const float *)EngFuncs::textfuncs.pfnGetNativeObject( "PixelAspect" );
++		if( pa && *pa > 0.25f && *pa < 4.0f )
++			return *pa;
++	}
++
++	return 1.0f;
++}
++
+ static bool UI_UpdateWindowInsets( void )
+ {
+ 	const float *insets = NULL;
+@@ -656,7 +669,10 @@ void UI_UpdateMenu( float flTime )
+ 	if( !uiStatic.initialized )
+ 		return;
+ 
+-	if( UI_UpdateWindowInsets() )
++	// the screen aspect can change after the menu started (ui_screenaspect)
++	bool pixelAspectChanged = fabsf( UI_GetPixelAspect() - uiStatic.pixelAspect ) > 0.005f;
++
++	if( UI_UpdateWindowInsets() || pixelAspectChanged )
+ 		UI_VidInit();
+ 
+ 	static bool loadStuff = true;
+@@ -1091,14 +1107,23 @@ int UI_VidInit( void )
+ 	float width = ScreenWidth - uiStatic.safeLeft - uiStatic.safeRight;
+ 	float height = ScreenHeight - uiStatic.safeTop - uiStatic.safeBottom;
+ 
+-	if( width * 3 < height * 4 )
++	// When the game renders into a fixed size surface that Android stretches over
++	// the screen with another aspect, the pixels are wider or taller than square.
++	// The engine tells us how much, so the menu can be drawn with the right proportions.
++	uiStatic.pixelAspect = UI_GetPixelAspect();
++
++	// a virtual unit must be square on the real screen: scaleX * pixelAspect == scaleY
++	// (the real screen aspect is the render aspect multiplied by the pixel aspect)
++	if( width * uiStatic.pixelAspect * 3 < height * 4 )
+ 	{
+-		uiStatic.scaleX = uiStatic.scaleY = width / 1024.0f;
++		uiStatic.scaleX = width / 1024.0f;
++		uiStatic.scaleY = uiStatic.scaleX * uiStatic.pixelAspect;
+ 		uiStatic.yOffset = height / ( 2.0f * uiStatic.scaleY ) - 768.0f / 2.0f;
+ 	}
+ 	else
+ 	{
+-		uiStatic.scaleX = uiStatic.scaleY = height / 768.0f;
++		uiStatic.scaleY = height / 768.0f;
++		uiStatic.scaleX = uiStatic.scaleY / uiStatic.pixelAspect;
+ 		uiStatic.yOffset = 0;
+ 	}
+ 
+@@ -1229,8 +1254,11 @@ void UI_Init( void )
+ 	// CZ:DS has no WON menu graphics, don't let the ones from valve show through
+ 	// and its background has the title in the top left corner, keep it in view when cropped
+ 	const bool czds = UI_IsCZDS();
+-	uiStatic.renderPicbuttonText = ( gMenu.m_gameinfo.flags & GFL_RENDER_PICBUTTON_TEXT ) || czds;
+-	uiStatic.hideBanners = czds;
++	// Counter-Strike 1.6 look: menu buttons are plain text, no bitmaps (btns_main.bmp)
++	// and no title banners, drawn with the built-in font
++	uiStatic.renderPicbuttonText = true;
++	uiStatic.flatButtons = true;
++	uiStatic.hideBanners = true;
+ 	uiStatic.backgroundTopLeft = czds;
+ 
+ 	// trying to load colors.lst
+diff --git a/BaseMenu.h b/BaseMenu.h
+index bc66d06..28a1ac7 100755
+--- a/BaseMenu.h
++++ b/BaseMenu.h
+@@ -104,6 +104,7 @@ typedef struct
+ 	int safeLeft, safeTop, safeRight, safeBottom;
+ 	float	scaleX;
+ 	float	scaleY;
++	float	pixelAspect;	// shape of a rendered pixel on the real screen (width / height), 1.0 normally
+ 	int		outlineWidth;
+ 
+ 	int		cursorX;
+@@ -126,6 +127,7 @@ typedef struct
+ 	bool needMapListUpdate;
+ 	bool nextFrameActive;
+ 	bool renderPicbuttonText;
++	bool flatButtons; // draw buttons as plain text without glow, like in CS 1.6
+ 	bool hideBanners;
+ 	bool backgroundTopLeft;
+ 
+@@ -138,6 +140,12 @@ extern float	cursorDY;			// use for touch scroll
+ extern bool g_bCursorDown;
+ extern uiStatic_t		uiStatic;
+ 
++// horizontal stretch of text when render pixels are not square (1.0 normally)
++static inline float UI_FontStretch( void )
++{
++	return ( uiStatic.scaleX > 0.0f && uiStatic.scaleY > 0.0f ) ? uiStatic.scaleX / uiStatic.scaleY : 1.0f;
++}
++
+ #define DLG_X ((uiStatic.width - 640) / 2 - 192) // Dialogs are 640px in width
+ 
+ extern unsigned int	uiColorHelp;
+@@ -300,10 +308,11 @@ void UI_TouchEdit_Menu( void );
+ void UI_FileDialog_Menu( void );
+ void UI_TouchButtons_GetButtonList();
+ void UI_MobileGyro_Menu( void );
++void UI_LightOptions_Menu( void );
+ void UI_GamePad_Menu( void );
+ void UI_GamePadGyro_Menu( void );
+ void UI_Zoo_Menu( void );
+-void UI_ServerInfo_Menu( netadr_t adr, const char *hostname );
++void UI_ServerInfo_Menu( netadr_t adr, const char *hostname, bool hideAddress = false );
+ 
+ bool UI_AdvUserOptions_IsAvailable( void );
+ void UI_AdvUserOptions_Menu( void );
+@@ -313,6 +322,8 @@ void UI_InputDevices_Menu( void );
+ 
+ void UI_OpenUpdatePage(bool engine , bool preferstore);
+ 
++void UI_Crosshair_Menu( void );
++
+ //
+ //-----------------------------------------------------
+ //
 diff --git a/Btns.h b/Btns.h
 index 5a0c3e1..4f0f293 100644
 --- a/Btns.h
