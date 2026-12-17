@@ -814,10 +814,10 @@ index db3ec6c..80c10b2 100644
  		break;
 diff --git a/controls/CS16Style.h b/controls/CS16Style.h
 new file mode 100644
-index 0000000..e35fafc
+index 0000000..814c4c3
 --- /dev/null
 +++ b/controls/CS16Style.h
-@@ -0,0 +1,557 @@
+@@ -0,0 +1,561 @@
 +/*
 +CS16Style.h -- flat widgets in the style of the Counter-Strike 1.6 (GoldSrc VGUI) windows
 +Copyright (C) 2026
@@ -1102,6 +1102,8 @@ index 0000000..e35fafc
 +	}
 +
 +	void SetCurrentValue( float v ) { m_flCur = bound( m_flMin, v, m_flMax ); }
++	// Profile values can be outside the slider editing range. Preserve the actual cvar.
++	void SetProfileValue( float v ) { m_flCur = v; }
 +	float GetCurrentValue() const { return m_flCur; }
 +
 +	void VidInit() override
@@ -1198,13 +1200,15 @@ index 0000000..e35fafc
 +		Bevel( m_scTrackX, ty, m_scTrackW, th, CS_LIST, false );
 +
 +		float frac = m_flMax > m_flMin ? ( m_flCur - m_flMin ) / ( m_flMax - m_flMin ) : 0;
-+		int tx = m_scTrackX + frac * ( m_scTrackW - m_scThumbW );
++		int tx = m_scTrackX + bound( 0.0f, frac, 1.0f ) * ( m_scTrackW - m_scThumbW );
 +		int hh = m_scSize.h * 0.7f;
 +		int hy = m_scPos.y + ( m_scSize.h - hh ) / 2;
 +		Bevel( tx, hy, m_scThumbW, hh, IsFocused() ? 0xFF5E6C54 : CS_BG, true );
 +		UI_FillRect( tx + m_scThumbW / 2, hy + t * 3, t, hh - t * 6, CS_LO );
 +
-+		if( decimals > 0 )
++		if( decimals < 0 )
++			snprintf( value, sizeof( value ), "%g", m_flCur );
++		else if( decimals > 0 )
 +			snprintf( value, sizeof( value ), "%.*f", decimals, m_flCur );
 +		else
 +			snprintf( value, sizeof( value ), "%d", (int)floorf( m_flCur + 0.5f ));
@@ -8812,10 +8816,10 @@ index a4dd599..d624a8d 100644
  }
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..d0aeae7
+index 0000000..0bcf93e
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
-@@ -0,0 +1,1583 @@
+@@ -0,0 +1,1584 @@
 +/*
 +OptionsDialog.cpp -- Counter-Strike 1.6 style "Options" window
 +Copyright (C) 2026
@@ -8982,7 +8986,7 @@ index 0000000..d0aeae7
 +public:
 +	typedef CSEdit BaseClass;
 +
-+	enum Fmt { FMT_INT, FMT_1, FMT_2, FMT_PERCENT };
++	enum Fmt { FMT_INT, FMT_1, FMT_2, FMT_PERCENT, FMT_RAW };
 +
 +	CSSlider() : fmt( FMT_INT ), m_flMin( 0 ), m_flMax( 1 ), m_flStep( 0.1f ), m_flCur( 0 ), m_bDrag( false ),
 +		m_scTrackX( 0 ), m_scTrackW( 0 ), m_scThumbW( 0 )
@@ -9006,7 +9010,7 @@ index 0000000..d0aeae7
 +
 +	void UpdateEditable() override
 +	{
-+		m_flCur = bound( m_flMin, CvarValue(), m_flMax );
++		m_flCur = fmt == FMT_RAW ? CvarValue() : bound( m_flMin, CvarValue(), m_flMax );
 +	}
 +
 +	void VidInit() override
@@ -9090,6 +9094,7 @@ index 0000000..d0aeae7
 +		{
 +		case FMT_INT:     snprintf( buf, size, "%d", (int)floorf( m_flCur + 0.5f )); break;
 +		case FMT_1:       snprintf( buf, size, "%.1f", m_flCur ); break;
++		case FMT_RAW:     snprintf( buf, size, "%g", m_flCur ); break;
 +		case FMT_2:       snprintf( buf, size, "%.2f", m_flCur ); break;
 +		case FMT_PERCENT: snprintf( buf, size, "%d%%", (int)floorf( m_flCur * 100.0f + 0.5f )); break;
 +		}
@@ -9116,7 +9121,7 @@ index 0000000..d0aeae7
 +
 +		// thumb
 +		float frac = m_flMax > m_flMin ? ( m_flCur - m_flMin ) / ( m_flMax - m_flMin ) : 0;
-+		int tx = m_scTrackX + frac * ( m_scTrackW - m_scThumbW );
++		int tx = m_scTrackX + bound( 0.0f, frac, 1.0f ) * ( m_scTrackW - m_scThumbW );
 +		int hh = m_scSize.h * 0.7f;
 +		int hy = m_scPos.y + ( m_scSize.h - hh ) / 2;
 +		Bevel( tx, hy, m_scThumbW, hh, IsFocused() ? 0xFF5E6C54 : CS_BG, true );
@@ -10243,7 +10248,7 @@ index 0000000..d0aeae7
 +		Label( P, L( "Movimiento, armas, voz y chat." ), L0 + 300, Y0 + 34, W0 - 320 );
 +
 +		Group( P, L( "Opciones" ), L0, Y0 + 116, W0, 210 );
-+		Check( P, L( "Mostrar mira del arma" ), L( "crosshair" ), L0 + 20, Y0 + 150, 400 );
++		Check( P, L( "Mostrar mira del arma" ), "crosshair", L0 + 20, Y0 + 150, 400 );
 +		Check( P, L( "Apuntado automático (si el servidor lo permite)" ), "sv_aim", L0 + 20, Y0 + 192, 600 );
 +		Check( P, L( "Mirada con retorno (lookspring)" ), "lookspring", L0 + 20, Y0 + 234, 600 );
 +		Check( P, L( "Desplazamiento lateral con la mirada (lookstrafe)" ), "lookstrafe", L0 + 20, Y0 + 276, 640 );
@@ -10256,7 +10261,7 @@ index 0000000..d0aeae7
 +		const int P = PAGE_MOUSE;
 +
 +		Group( P, L( "Ratón" ), L0, Y0, W0, 300 );
-+		Slider( P, L( "Sensibilidad" ), L( "sensitivity" ), 0.1f, 20.0f, 0.1f, CSSlider::FMT_1, L0 + 20, Y0 + 36, W0 - 40, 250 );
++		Slider( P, L( "Sensibilidad" ), "sensitivity", 0.1f, 20.0f, 0.1f, CSSlider::FMT_RAW, L0 + 20, Y0 + 36, W0 - 40, 250 );
 +
 +		CSCheck *inv = Add<CSCheck>( P, L0 + 20, Y0 + 90, 400, 30 );
 +		inv->szName = L( "Invertir ratón" );
@@ -12824,7 +12829,7 @@ index eb3b3cc..6baafa6 100644
  	BaseClass::Draw();
  }
 diff --git a/menus/TouchOptions.cpp b/menus/TouchOptions.cpp
-index 1f6f6db..10ae2a1 100644
+index 1f6f6db..6d0c6e8 100644
 --- a/menus/TouchOptions.cpp
 +++ b/menus/TouchOptions.cpp
 @@ -18,24 +18,23 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -12904,7 +12909,37 @@ index 1f6f6db..10ae2a1 100644
  
  	// prompt dialog
  	CMenuYesNoMessageBox msgBox;
-@@ -128,26 +116,22 @@ void CMenuTouchOptions::CProfiliesListModel::Update( void )
+@@ -95,6 +83,8 @@ void CMenuTouchOptions::CProfiliesListModel::Update( void )
+ 	const char *curprofile;
+ 
+ 	RemoveAll();
++	iHighlight = -1;
++	curprofile = EngFuncs::GetCvarString( "touch_config_file" );
+ 
+ 	filenames = EngFuncs::GetFilesList( "touch_presets/*.cfg", &numFiles, true );
+ 
+@@ -107,16 +97,19 @@ void CMenuTouchOptions::CProfiliesListModel::Update( void )
+ 			char profileDesc[128];
+ 			COM_FileBase( filenames[j], profileDesc, sizeof( profileDesc ));
+ 			AddToTail( profileDesc );
++			if( !strcmp( filenames[j], curprofile ))
++				iHighlight = Count() - 1;
+ 		}
+ 	}
+ 
+ 	filenames = EngFuncs::GetFilesList( "touch_profiles/*.cfg", &numFiles, true );
+-	curprofile = EngFuncs::GetCvarString("touch_config_file");
+ 
+ 	AddToTail( L( "Profiles:" ));
+ 
+ 	firstProfile = Count();
+ 	AddToTail( "default" );
++	if( !strcmp( curprofile, "touch.cfg" ))
++		iHighlight = firstProfile;
+ 
+ 	for( int j = 0; j < numFiles; j++ )
+ 	{
+@@ -128,45 +121,54 @@ void CMenuTouchOptions::CProfiliesListModel::Update( void )
  	}
  }
  
@@ -12928,7 +12963,7 @@ index 1f6f6db..10ae2a1 100644
 -	power.WriteCvar();
 -	multiplier.WriteCvar();
 -	exponent.WriteCvar();
-+
+ 
 +	EngFuncs::CvarSetValue( "touch_grid_count", gridsize.GetCurrentValue() );
 +	EngFuncs::CvarSetValue( "touch_yaw", lookX.GetCurrentValue() );
 +	EngFuncs::CvarSetValue( "touch_pitch", lookY.GetCurrentValue() );
@@ -12937,12 +12972,15 @@ index 1f6f6db..10ae2a1 100644
 +	EngFuncs::CvarSetValue( "touch_pow_factor", power.GetCurrentValue() );
 +	EngFuncs::CvarSetValue( "touch_pow_mult", multiplier.GetCurrentValue() );
 +	EngFuncs::CvarSetValue( "touch_exp_mult", exponent.GetCurrentValue() );
- 
++
++	EngFuncs::ClientCmd( true, "touch_writeconfig\n" );
  	CMenuFramework::SaveAndPopMenu();
  }
-@@ -155,18 +139,25 @@ void CMenuTouchOptions::SaveAndPopMenu( void )
+ 
  void CMenuTouchOptions::GetConfig( void )
  {
++	// Load the selected profile even before the first game frame. Only reload when the selected profile has changed.
++	EngFuncs::ClientCmd( true, "touch_initconfig\n" );
  	grid.UpdateEditable();
 -	gridsize.UpdateEditable();
 -	lookX.UpdateEditable();
@@ -12957,24 +12995,174 @@ index 1f6f6db..10ae2a1 100644
 -	multiplier.UpdateEditable();
 -	exponent.UpdateEditable();
 +
-+	gridsize.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_grid_count" ) );
-+	lookX.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_yaw" ) );
-+	lookY.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_pitch" ) );
-+	moveX.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_sidezone" ) );
-+	moveY.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_forwardzone" ) );
-+	power.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_pow_factor" ) );
-+	multiplier.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_pow_mult" ) );
-+	exponent.SetCurrentValue( EngFuncs::GetCvarFloat( "touch_exp_mult" ) );
++	gridsize.SetProfileValue( EngFuncs::GetCvarFloat( "touch_grid_count" ) );
++	lookX.SetProfileValue( EngFuncs::GetCvarFloat( "touch_yaw" ) );
++	lookY.SetProfileValue( EngFuncs::GetCvarFloat( "touch_pitch" ) );
++	moveX.SetProfileValue( EngFuncs::GetCvarFloat( "touch_sidezone" ) );
++	moveY.SetProfileValue( EngFuncs::GetCvarFloat( "touch_forwardzone" ) );
++	power.SetProfileValue( EngFuncs::GetCvarFloat( "touch_pow_factor" ) );
++	multiplier.SetProfileValue( EngFuncs::GetCvarFloat( "touch_pow_mult" ) );
++	exponent.SetProfileValue( EngFuncs::GetCvarFloat( "touch_exp_mult" ) );
 +}
 +
 +void CMenuTouchOptions::Reload()
 +{
 +	CMenuFramework::Reload();
 +	GetConfig();
++	model.Update();
++	profiles.SetCurrentIndex( model.iHighlight >= 0 ? model.iHighlight : model.firstProfile );
++	UpdateProfilies();
  }
  
  void CMenuTouchOptions::ResetMsgBox()
-@@ -299,106 +290,94 @@ void CMenuTouchOptions::ResetButtonsCb()
+@@ -185,50 +187,65 @@ void CMenuTouchOptions::DeleteMsgBox()
+ 
+ void CMenuTouchOptions::Apply()
+ {
+-	int i = profiles.GetCurrentIndex();
+-
+-	// preset selected
+-	if( i > 0 && i < model.firstProfile - 1 )
+-	{
+-		char command[256];
+-		const char *curconfig = EngFuncs::GetCvarString( "touch_config_file" );
+-		snprintf( command, sizeof( command ), "exec \"touch_presets/%s\"\n", model[i].Get());
+-		EngFuncs::ClientCmd( 1, command );
+-
+-		while( EngFuncs::FileExists( curconfig, true ) )
+-		{
+-			char copystring[256];
+-			char filebase[256];
+-
+-			COM_FileBase( curconfig, filebase, sizeof( filebase ));
+-
+-			if( snprintf( copystring, sizeof( copystring ), "touch_profiles/%s (new).cfg", filebase ) > sizeof( copystring ) - 1 )
+-				break;
+-
+-			EngFuncs::CvarSetString( "touch_config_file", copystring );
+-			curconfig = EngFuncs::GetCvarString( "touch_config_file" );
+-		}
+-	}
+-	else if( i == model.firstProfile )
+-		EngFuncs::ClientCmd( 1, "exec touch.cfg\n" );
+-	else if( i > model.firstProfile )
+-	{
+-		char command[256];
+-		snprintf( command, sizeof( command ), "exec \"touch_profiles/%s\"\n", model[i].Get());
+-		EngFuncs::ClientCmd( 1,  command );
+-	}
+-
+-	// try save config
+-	EngFuncs::ClientCmd( 1, "touch_writeconfig\n" );
+-
+-	// check if it failed ant reset profile to default if it is
+-	if( !EngFuncs::FileExists( EngFuncs::GetCvarString( "touch_config_file" ), true ) )
+-	{
+-		EngFuncs::CvarSetString( "touch_config_file", "touch.cfg" );
+-		profiles.SetCurrentIndex( model.firstProfile );
+-	}
+-	model.Update();
+-	GetConfig();
++    const int i = profiles.GetCurrentIndex();
++    if( !model.IsValidIndex( i ) || i == 0 || i == model.firstProfile - 1 )
++        return;
++
++    char path[256], escaped[512], command[600];
++    if( i < model.firstProfile )
++        snprintf( path, sizeof( path ), "touch_presets/%s.cfg", model[i].Get() );
++    else if( i == model.firstProfile )
++        snprintf( path, sizeof( path ), "touch.cfg" );
++    else
++        snprintf( path, sizeof( path ), "touch_profiles/%s.cfg", model[i].Get() );
++
++    if( !EngFuncs::FileExists( path, true ))
++    {
++        if( i != model.firstProfile )
++            return;
++        EngFuncs::CvarSetString( "touch_config_file", "touch.cfg" );
++        EngFuncs::ClientCmd( true, "touch_reloadconfig\n" );
++        EngFuncs::ClientCmd( true, "touch_writeconfig\n" );
++        Reload();
++        return;
++    }
++
++    Com_EscapeCommand( escaped, path, sizeof( escaped ) );
++    snprintf( command, sizeof( command ), "exec \"%s\"\n", escaped );
++    EngFuncs::ClientCmd( true, command );
++
++    if( i < model.firstProfile )
++    {
++        // Presets are copied to a user profile, retaining the original behavior.
++        const char *curconfig = EngFuncs::GetCvarString( "touch_config_file" );
++        if( !strncmp( curconfig, "touch_presets/", 14 ))
++        {
++            char filebase[128];
++            COM_FileBase( path, filebase, sizeof( filebase ));
++            EngFuncs::CvarSetStringF( "touch_config_file", "touch_profiles/%s (copy).cfg", filebase );
++            curconfig = EngFuncs::GetCvarString( "touch_config_file" );
++        }
++        while( EngFuncs::FileExists( curconfig, true ) )
++        {
++            char copystring[256], filebase[256];
++            COM_FileBase( curconfig, filebase, sizeof( filebase ));
++            if( snprintf( copystring, sizeof( copystring ), "touch_profiles/%s (new).cfg", filebase ) >= (int)sizeof( copystring ))
++                break;
++            EngFuncs::CvarSetString( "touch_config_file", copystring );
++            curconfig = EngFuncs::GetCvarString( "touch_config_file" );
++        }
++    }
++    else
++        EngFuncs::CvarSetString( "touch_config_file", path );
++
++    EngFuncs::ClientCmd( true, "touch_writeconfig\n" );
++    if( !EngFuncs::FileExists( EngFuncs::GetCvarString( "touch_config_file" ), true ))
++        EngFuncs::CvarSetString( "touch_config_file", "touch.cfg" );
++
++    GetConfig();
++    model.Update();
++    profiles.SetCurrentIndex( model.iHighlight >= 0 ? model.iHighlight : model.firstProfile );
++    UpdateProfilies();
+ }
+ 
+ void CMenuTouchOptions::Save()
+@@ -244,19 +261,20 @@ void CMenuTouchOptions::Save()
+ 	}
+ 
+ 	model.Update();
++	profiles.SetCurrentIndex( model.iHighlight >= 0 ? model.iHighlight : model.firstProfile );
++	UpdateProfilies();
+ 	profilename.Clear();
+ }
+ 
+ void CMenuTouchOptions::UpdateProfilies()
+ {
+-	char curprofile[256];
+-	bool isCurrent = false;
+ 	int idx = profiles.GetCurrentIndex();
+-
+-	COM_FileBase( EngFuncs::GetCvarString( "touch_config_file" ), curprofile, sizeof( curprofile ));
+-
+-	if( model.IsValidIndex( idx ))
+-		isCurrent = !strcmp( curprofile, model[idx] );
++	if( idx == 0 || idx == model.firstProfile - 1 )
++	{
++		profiles.SetCurrentIndex( idx + 1 );
++		idx = profiles.GetCurrentIndex();
++	}
++	const bool isCurrent = idx == model.iHighlight;
+ 
+ 	// Scrolllist changed, update available options
+ 	remove.SetGrayed( true );
+@@ -264,8 +282,6 @@ void CMenuTouchOptions::UpdateProfilies()
+ 		remove.SetGrayed( false );
+ 
+ 	apply.SetGrayed( false );
+-	if( idx == 0 || idx == model.firstProfile - 1 )
+-		profiles.SetCurrentIndex( idx + 1 );
+ 	if( isCurrent )
+ 		apply.SetGrayed( true );
+ }
+@@ -299,106 +315,97 @@ void CMenuTouchOptions::ResetButtonsCb()
  	GetConfig();
  }
  
@@ -13004,6 +13192,7 @@ index 1f6f6db..10ae2a1 100644
 -	lookX.LinkCvar( "touch_yaw" );
 -
 -	lookY.SetNameAndStatus( L( "Look Y" ), L( "Vertical look sensitivity" ) );
++	lookX.decimals = -1;
 +	lookY.szName = L( "Mirar Y" );
  	lookY.Setup( 50, 500, 5 );
 -	lookY.LinkCvar( "touch_pitch" );
@@ -13021,6 +13210,7 @@ index 1f6f6db..10ae2a1 100644
 -	gridsize.LinkCvar( "touch_grid_count", CMenuEditable::CVAR_VALUE );
 -
 -	grid.SetNameAndStatus( L( "Grid" ), L( "Enable or disable grid" ) );
++	lookY.decimals = -1;
 +	moveX.szName = L( "Lateral" );
 +	moveX.Setup( 0.02f, 1.0f, 0.01f );
 +	moveX.decimals = 2;
@@ -13069,6 +13259,7 @@ index 1f6f6db..10ae2a1 100644
  
 +	profiles.SetCharSize( QM_LISTFONT );
  	profiles.SetModel( &model );
++	profiles.SetCurrentIndex( model.iHighlight >= 0 ? model.iHighlight : model.firstProfile );
 +	cs16::StyleTable( profiles );
  	UpdateProfilies();
  	profiles.onChanged = VoidCb( &CMenuTouchOptions::UpdateProfilies );
@@ -13134,7 +13325,7 @@ index 1f6f6db..10ae2a1 100644
  	AddItem( enable );
  	AddItem( nomouse );
  	AddItem( safearea );
-@@ -410,37 +389,96 @@ void CMenuTouchOptions::_Init( void )
+@@ -410,37 +417,96 @@ void CMenuTouchOptions::_Init( void )
  
  void CMenuTouchOptions::_VidInit( void )
  {
@@ -13202,9 +13393,9 @@ index 1f6f6db..10ae2a1 100644
 +		if ( i >= 5 && w > labelC )
 +			labelC = w;
 +	}
-+
-+	const int y0 = py + rowH;
  
++	const int y0 = py + rowH;
++
 +	cs16::CSValueSlider *sa[] = { &lookX, &lookY, &moveX, &moveY };
 +	for ( int i = 0; i < 4; i++ )
 +	{

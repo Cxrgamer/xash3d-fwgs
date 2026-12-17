@@ -4074,3 +4074,173 @@ diff --git a/engine/common/filesystem_engine.c b/engine/common/filesystem_engine
  	Cmd_AddRestrictedCommand( "fs_path", FS_Path_f_, "show filesystem search pathes" );
  	Cmd_AddRestrictedCommand( "fs_find", FS_FindFile_f_, "find file across search pathes and show all occurences" );
  	Cmd_AddRestrictedCommand( "fs_clearpaths", FS_ClearPaths_f, "clear filesystem search pathes" );
+diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
+--- a/engine/client/input/in_touch.c
++++ b/engine/client/input/in_touch.c
+@@ -93,6 +93,9 @@
+ {
+ 	qboolean initialized;
+ 	qboolean config_loaded;
++	qboolean config_loading;
++	float saved_profile_values[18];
++	string loaded_profile;
+ 	touchbuttonlist_t list_user, list_edit;
+ 	poolhandle_t mempool;
+ 	touchState state;
+@@ -212,6 +215,7 @@
+ static void IN_TouchCheckCoords( float *x1, float *y1, float *x2, float *y2  );
+ static void IN_TouchEditClear( void );
+ static void Touch_InitConfig( void );
++static void Touch_EnsureConfig_f( void );
+ static void Touch_ResetSticks( void );
+ 
+ void Touch_NotifyResize( void )
+@@ -362,6 +366,22 @@
+ save current touch configuration
+ =================
+ */
++// Track profile cvars independently of the button editor's configchanged flag.
++static qboolean Touch_ProfileValuesChanged( qboolean remember )
++{
++    const float values[] = {
++        touch_pitch.value, touch_yaw.value, touch_forwardzone.value, touch_sidezone.value,
++        touch_nonlinear_look.value, touch_pow_factor.value, touch_pow_mult.value,
++        touch_exp_mult.value, touch_grid_count.value, touch_grid_enable.value,
++        touch_highlight_r.value, touch_highlight_g.value, touch_highlight_b.value, touch_highlight_a.value,
++        touch_dpad_radius.value, touch_joy_radius.value, touch_precise_amount.value, touch_move_indicator.value
++    };
++    const qboolean changed = memcmp( touch.saved_profile_values, values, sizeof( values )) != 0;
++    if( remember )
++        memcpy( touch.saved_profile_values, values, sizeof( values ));
++    return changed;
++}
++
+ void Touch_WriteConfig( void )
+ {
+ 	string newconfigfile, oldconfigfile;
+@@ -369,7 +389,7 @@
+ 	if( !touch.list_user.first )
+ 		return;
+ 
+-	if( Sys_CheckParm( "-nowriteconfig" ) || !touch.configchanged || !touch.config_loaded )
++	if( Sys_CheckParm( "-nowriteconfig" ) || !touch.config_loaded || touch.config_loading || ( !touch.configchanged && !Touch_ProfileValuesChanged( false )) )
+ 		return;
+ 
+ 	Con_DPrintf( "%s: %s\n", __func__, touch_config_file.string );
+@@ -384,6 +404,8 @@
+ 
+ 		FS_Delete( touch_config_file.string );
+ 		FS_Rename( newconfigfile, touch_config_file.string );
++		Touch_ProfileValuesChanged( true );
++		Q_strncpy( touch.loaded_profile, touch_config_file.string, sizeof( touch.loaded_profile ));
+ 	}
+ }
+ 
+@@ -421,7 +443,11 @@
+ 	else Q_strncpy( profilename, name, sizeof( profilename ));
+ 
+ 	Con_Reportf( "Exporting config to \"%s\", profile name \"%s\"\n", name, profilename );
+-	Touch_DumpConfig( name, profilename );
++	if( Touch_DumpConfig( name, profilename ) && !Q_strcmp( name, touch_config_file.string ))
++	{
++		Q_strncpy( touch.loaded_profile, touch_config_file.string, sizeof( touch.loaded_profile ));
++		Touch_ProfileValuesChanged( true );
++	}
+ }
+ 
+ /*
+@@ -927,7 +953,10 @@
+ 		Cvar_DirectSet( &touch_in_menu, "0" );
+ 
+ 	if( FS_FileExists( touch_config_file.string, true ))
++	{
++		Q_strncpy( touch.loaded_profile, touch_config_file.string, sizeof( touch.loaded_profile ));
+ 		Cbuf_AddTextf( "exec \"%s\"\n", touch_config_file.string );
++	}
+ 	else
+ 	{
+ 		Touch_LoadDefaults_f();
+@@ -1257,6 +1286,7 @@
+ 	Cmd_AddRestrictedCommand( "touch_set_stroke", Touch_Stroke_f, "set global stroke width and color" );
+ 	Cmd_AddRestrictedCommand( "touch_setclientonly", Touch_SetClientOnly_f, "when 1, only client buttons are shown" );
+ 	Cmd_AddRestrictedCommand( "touch_reloadconfig", Touch_ReloadConfig_f, "load config, not saving changes" );
++	Cmd_AddRestrictedCommand( "touch_initconfig", Touch_EnsureConfig_f, "ensure selected touch profile is loaded" );
+ 	Cmd_AddRestrictedCommand( "touch_writeconfig", Touch_WriteConfig, "save current config" );
+ 	Cmd_AddRestrictedCommand( "touch_deleteprofile", Touch_DeleteProfile_f, "delete profile by name" );
+ 	Cmd_AddRestrictedCommand( "touch_generate_code", Touch_GenerateCode_f, "create code sample for mobility API" );
+@@ -1304,8 +1334,11 @@
+ //int pfnGetScreenInfo( SCREENINFO *pscrinfo );
+ static void Touch_InitConfig( void )
+ {
+-	if( !touch.initialized || !host.config_executed || touch.config_loaded )
+-		return;
++	if( !touch.initialized || !host.config_executed || touch.config_loaded || touch.config_loading )
++		return;
++
++	touch.config_loading = true;
++	Touch_UpdateViewport();
+ 
+ 	/// TODO: hud font
+ 	//pfnGetScreenInfo( NULL ); //HACK: update hud screen parameters like iHeight
+@@ -1321,6 +1354,29 @@
+ 	touch.whitetexture = R_GetBuiltinTexture( REF_WHITE_TEXTURE );
+ 	touch.configchanged = false;
+ 	touch.config_loaded = true;
++	touch.config_loading = false;
++	Touch_ProfileValuesChanged( true );
++	Q_strncpy( touch.loaded_profile, touch_config_file.string, sizeof( touch.loaded_profile ));
++}
++
++// Called by the touch settings menu. Only reload when the selected file
++// changed (e.g. by console); do not discard live settings on every opening.
++static void Touch_EnsureConfig_f( void )
++{
++    Touch_InitConfig();
++    if( !touch.config_loaded || touch.config_loading || !host.config_executed )
++        return;
++    if( !Q_strcmp( touch.loaded_profile, touch_config_file.string ))
++        return;
++    if( !FS_FileExists( touch_config_file.string, true ))
++        return;
++
++    touch.config_loading = true;
++    Touch_ReloadConfig_f();
++    Cbuf_Execute();
++    touch.config_loading = false;
++    Q_strncpy( touch.loaded_profile, touch_config_file.string, sizeof( touch.loaded_profile ));
++    Touch_ProfileValuesChanged( true );
+ }
+ 
+ /*
+@@ -1921,6 +1977,9 @@
+ 	if( !touch.initialized || ( !touch_enable.value && !touch.clientonly ))
+ 		return;
+ 
++	// Initialize even in the main menu, before sliders query profile cvars.
++	Touch_InitConfig();
++
+ 	if( cls.key_dest != key_game && !touch_in_menu.value )
+ 		return;
+ 
+@@ -1928,7 +1987,6 @@
+ 		return;
+ 
+ 	Touch_UpdateViewport();
+-	Touch_InitConfig();
+ 
+ 	ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
+ 
+@@ -2791,10 +2849,13 @@
+ 	Cmd_RemoveCommand( "touch_set_stroke" );
+ 	Cmd_RemoveCommand( "touch_setclientonly" );
+ 	Cmd_RemoveCommand( "touch_reloadconfig" );
++	Cmd_RemoveCommand( "touch_initconfig" );
+ 	Cmd_RemoveCommand( "touch_writeconfig" );
+ 	Cmd_RemoveCommand( "touch_generate_code" );
+ 
+ 	touch.initialized = false;
++	touch.config_loaded = false;
++	touch.config_loading = false;
+ 	Mem_FreePool( &touch.mempool );
+ }
+ 
