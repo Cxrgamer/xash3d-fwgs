@@ -8354,10 +8354,19 @@ index b873fb9..3f53260 100644
  touch_addbutton "gren_left" "touch_hud/d_flash" "use weapon_flashbang" 0.707317 0.356481 0.804878 0.578704 255 255 255 255 73795 1
  touch_addbutton "gren_right" "touch_hud/d_smoke" "use weapon_smokegrenade" 0.813008 0.356481 0.910569 0.578704 255 255 255 255 73795 1
 diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
-index 891e6a1..3eeefba 100644
+index 891e6a1..bd50bad 100644
 --- a/engine/client/input/in_touch.c
 +++ b/engine/client/input/in_touch.c
-@@ -102,6 +102,7 @@ static struct touch_s
+@@ -18,6 +18,8 @@ GNU General Public License for more details.
+ #include "math.h"
+ #include "vgui_draw.h"
+ #include "mobility_int.h"
++#include <stdio.h>
++#include <stdlib.h>
+ 
+ #if !XASH_NO_TOUCH
+ 
+@@ -102,6 +104,7 @@ static struct touch_s
  	touchState state;
  
  	int weapon_id; // weapon in hands, from CurWeapon
@@ -8365,7 +8374,7 @@ index 891e6a1..3eeefba 100644
  
  	// radial menu that is open
  	touch_button_t *radial;
-@@ -135,6 +136,7 @@ static struct touch_s
+@@ -135,6 +138,7 @@ static struct touch_s
  	touch_button_t *selection;
  	touch_button_t *hidebutton;
  	int resize_finger;
@@ -8373,7 +8382,7 @@ index 891e6a1..3eeefba 100644
  	qboolean showeditbuttons;
  
  	// other features
-@@ -183,11 +185,17 @@ static CVAR_DEFINE_AUTO( touch_highlight_r, "1.0", 0, "highlight r color" );
+@@ -183,11 +187,17 @@ static CVAR_DEFINE_AUTO( touch_highlight_r, "1.0", 0, "highlight r color" );
  static CVAR_DEFINE_AUTO( touch_highlight_g, "1.0", 0, "highlight g color" );
  static CVAR_DEFINE_AUTO( touch_highlight_b, "1.0", 0, "highlight b color" );
  static CVAR_DEFINE_AUTO( touch_highlight_a, "1.0", 0, "highlight alpha" );
@@ -8392,7 +8401,7 @@ index 891e6a1..3eeefba 100644
  static CVAR_DEFINE_AUTO( touch_safearea, "1", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "keep touch controls inside the screen safe area, away from display cutouts" );
  static CVAR_DEFINE( touch_emulate, "_touch_emulate", "0", FCVAR_PRIVILEGED, "emulate touch with mouse" );
  
-@@ -267,6 +275,26 @@ static inline float Touch_AspectRatio( void )
+@@ -267,6 +277,26 @@ static inline float Touch_AspectRatio( void )
  	return ratio;
  }
  
@@ -8419,7 +8428,7 @@ index 891e6a1..3eeefba 100644
  static void Touch_ConfigAspectRatio_f( void )
  {
  	touch.config_aspect_ratio = Q_atof( Cmd_Argv( 1 ));
-@@ -304,7 +332,7 @@ static void Touch_ExportButtonToConfig( file_t *f, const touch_button_t *button,
+@@ -304,7 +334,7 @@ static void Touch_ExportButtonToConfig( file_t *f, const touch_button_t *button,
  
  	if( keepAspect )
  	{
@@ -8428,7 +8437,7 @@ index 891e6a1..3eeefba 100644
  		FS_Printf( f, " %g\n", aspect );
  	}
  	else FS_Printf( f, "\n" );
-@@ -494,7 +522,7 @@ static void Touch_GenerateCode_f( void )
+@@ -494,7 +524,7 @@ static void Touch_GenerateCode_f( void )
  		if( FBitSet( flags, TOUCH_FL_DEF_HIDE ))
  			SetBits( flags, TOUCH_FL_HIDE );
  
@@ -8437,7 +8446,7 @@ index 891e6a1..3eeefba 100644
  
  		if( memcmp( c, button->color, sizeof( c )))
  		{
-@@ -694,6 +722,8 @@ nothing is used.
+@@ -694,6 +724,8 @@ nothing is used.
  */
  static const char *const touch_radial_sides[4] = { "up", "down", "left", "right" };
  
@@ -8446,7 +8455,7 @@ index 891e6a1..3eeefba 100644
  static touch_button_t *Touch_RadialItem( const touch_button_t *trigger, int side )
  {
  	string name;
-@@ -752,6 +782,15 @@ static void Touch_RadialMove( float x, float y )
+@@ -752,6 +784,15 @@ static void Touch_RadialMove( float x, float y )
  			side = dy < 0 ? 0 : 1;
  
  		pick = Touch_RadialItem( touch.radial, side );
@@ -8462,7 +8471,7 @@ index 891e6a1..3eeefba 100644
  	}
  
  	if( pick == touch.radial_pick )
-@@ -1148,7 +1187,7 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
+@@ -1148,7 +1189,7 @@ void Touch_AddClientButton( const char *name, const char *texture, const char *c
  	IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
  
  	if( round == round_aspect )
@@ -8471,7 +8480,7 @@ index 891e6a1..3eeefba 100644
  
  	touch_button_t *button = Touch_AddButton( &touch.list_user, name, texture, command, x1, y1, x2, y2, color, true );
  	SetBits( button->flags, TOUCH_FL_CLIENT | TOUCH_FL_NOEDIT );
-@@ -1165,6 +1204,14 @@ static void Touch_LoadDefaults_f( void )
+@@ -1165,6 +1206,14 @@ static void Touch_LoadDefaults_f( void )
  		return;
  	}
  
@@ -8486,7 +8495,7 @@ index 891e6a1..3eeefba 100644
  	for( int i = 0; i < g_DefaultButtonsLength; i++ )
  	{
  		touch_button_t *button;
-@@ -1180,7 +1227,7 @@ static void Touch_LoadDefaults_f( void )
+@@ -1180,7 +1229,7 @@ static void Touch_LoadDefaults_f( void )
  			if( g_DefaultButtons[i].texture[0] == '#' )
  				y2 = y1 + ( (float)clgame.scrInfo.iCharHeight / (float)clgame.scrInfo.iHeight ) * g_DefaultButtons[i].aspect + touch.swidth * 2.0f / refState.height;
  			else
@@ -8495,7 +8504,7 @@ index 891e6a1..3eeefba 100644
  		}
  
  		IN_TouchCheckCoords( &x1, &y1, &x2, &y2 );
-@@ -1284,7 +1331,7 @@ static void Touch_AddButton_f( void )
+@@ -1284,7 +1333,7 @@ static void Touch_AddButton_f( void )
  		if( aspect )
  		{
  			if( button->texture[0] != '#' )
@@ -8504,7 +8513,7 @@ index 891e6a1..3eeefba 100644
  			button->aspect = aspect;
  		}
  	}
-@@ -1470,6 +1517,12 @@ void Touch_Init( void )
+@@ -1470,6 +1519,12 @@ void Touch_Init( void )
  	Cvar_RegisterVariable( &touch_highlight_g );
  	Cvar_RegisterVariable( &touch_highlight_b );
  	Cvar_RegisterVariable( &touch_highlight_a );
@@ -8517,7 +8526,7 @@ index 891e6a1..3eeefba 100644
  	Cvar_RegisterVariable( &touch_dpad_radius );
  	Cvar_RegisterVariable( &touch_joy_radius );
  	Cvar_RegisterVariable( &touch_move_indicator );
-@@ -1483,9 +1536,107 @@ void Touch_Init( void )
+@@ -1483,9 +1538,201 @@ void Touch_Init( void )
  	touch.initialized = true;
  }
  
@@ -8617,15 +8626,117 @@ index 891e6a1..3eeefba 100644
 +	touch.configchanged = true;
 +}
 +
++// Android supplies a marker in the app's private no-backup directory. The
++// shared game folder may contain settings from another installation.
++static qboolean Touch_FirstHUDPending( void )
++{
++	const char *marker = getenv( "XASH3D_FIRST_HUD_MARKER" );
++	FILE *f;
++	if( !marker || !marker[0] || Sys_CheckParm( "-nowriteconfig" ))
++		return false;
++	f = fopen( marker, "rb" );
++	if( f )
++	{
++		fclose( f );
++		return false;
++	}
++	return true;
++}
++
++// Make a writable profile from the preset. An existing customized cs2.cfg
++// is kept intact; use another available name instead of overwriting it.
++static qboolean Touch_InstallFirstHUD( void )
++{
++	fs_offset_t size = 0;
++	byte *preset;
++	string path;
++	qboolean installed = false;
++
++	if( !Touch_FirstHUDPending() )
++		return false;
++	preset = FS_LoadFile( "touch_presets/cs2.cfg", &size, false );
++	if( !preset || size <= 0 )
++	{
++		if( preset ) Mem_Free( preset );
++		return false;
++	}
++
++	for( int i = 0; i < 1000; i++ )
++	{
++		if( i == 0 )
++			Q_strncpy( path, "touch_profiles/cs2.cfg", sizeof( path ));
++		else
++			Q_snprintf( path, sizeof( path ), "touch_profiles/cs2-default-%d.cfg", i );
++
++		if( FS_FileExists( path, true ))
++		{
++			fs_offset_t oldsize = 0;
++			byte *old = FS_LoadFile( path, &oldsize, true );
++			qboolean same = old && oldsize == size && !memcmp( old, preset, size );
++			if( old ) Mem_Free( old );
++			if( !same ) continue;
++
++			// Launcher has already materialized the exact bundled preset.
++			installed = true;
++		}
++		else
++			installed = g_fsapi.WriteFile( path, preset, size );
++		break;
++	}
++	Mem_Free( preset );
++	if( !installed ) return false;
++
++	Cvar_DirectSet( &touch_config_file, path );
++	Cbuf_AddTextf( "exec \"%s\"\n", path );
++	Cbuf_Execute();
++	Cvar_DirectSet( &touch_config_file, path );
++	Cvar_DirectSet( &touch_extras, "1" );
++	Cvar_DirectSet( &touch_squares, "2" );
++	return touch.list_user.first != NULL;
++}
++
++// Only finish the one-time setup after the engine has saved the selection.
++// A failed write leaves the marker absent so a later launch can retry.
++static void Touch_FinishFirstHUD( void )
++{
++	const char *marker = getenv( "XASH3D_FIRST_HUD_MARKER" );
++	char expected[sizeof( string ) + 32];
++	byte *cfg;
++	FILE *f;
++
++	if( !marker || !marker[0] ) return;
++	Host_WriteConfig();
++	Q_snprintf( expected, sizeof( expected ), "touch_config_file \"%s\"", touch_config_file.string );
++	cfg = FS_LoadFile( "config.cfg", NULL, true );
++	if( !cfg ) return;
++	qboolean saved = Q_strstr( (const char *)cfg, expected ) != NULL;
++	Mem_Free( cfg );
++	if( !saved || !FS_FileExists( touch_config_file.string, true ))
++		return;
++
++	f = fopen( marker, "wb" );
++	if( f ) fclose( f );
++	else Con_Printf( S_WARN "Could not save the first HUD installation marker\n" );
++}
++
  //int pfnGetScreenInfo( SCREENINFO *pscrinfo );
  static void Touch_InitConfig( void )
  {
 +	qboolean layout_updated = false;
++	qboolean first_hud = false;
 +
  	if( !touch.initialized || !host.config_executed || touch.config_loaded || touch.config_loading )
  		return;
  
-@@ -1498,13 +1649,28 @@ static void Touch_InitConfig( void )
+@@ -1494,21 +1741,41 @@ static void Touch_InitConfig( void )
+ 
+ 	/// TODO: hud font
+ 	//pfnGetScreenInfo( NULL ); //HACK: update hud screen parameters like iHeight
+-	if( FS_FileExists( touch_config_file.string, true ) )
++	first_hud = Touch_InstallFirstHUD();
++	if( first_hud )
++		layout_updated = true;
++	else if( FS_FileExists( touch_config_file.string, true ) )
  	{
  		Cbuf_AddTextf( "exec \"%s\"\n", touch_config_file.string );
  		Cbuf_Execute();
@@ -8656,7 +8767,13 @@ index 891e6a1..3eeefba 100644
  	touch.config_loaded = true;
  	touch.config_loading = false;
  	Touch_ProfileValuesChanged( true );
-@@ -1599,6 +1765,99 @@ static int Touch_LoadWeaponIcon( const char *prefix, int id )
+ 	Q_strncpy( touch.loaded_profile, touch_config_file.string, sizeof( touch.loaded_profile ));
++	if( first_hud )
++		Touch_FinishFirstHUD();
+ }
+ 
+ // Called by the touch settings menu. Only reload when the selected file
+@@ -1599,6 +1866,99 @@ static int Touch_LoadWeaponIcon( const char *prefix, int id )
  void Touch_SetCurrentWeapon( int id )
  {
  	touch.weapon_id = id;
@@ -8756,7 +8873,7 @@ index 891e6a1..3eeefba 100644
  }
  
  static qboolean Touch_IsVisible( touch_button_t *button )
-@@ -1807,8 +2066,9 @@ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
+@@ -1807,8 +2167,9 @@ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
  		ClearBits( touch_stick_texture.flags, FCVAR_CHANGED );
  		touch.sticktexture = ref.dllFuncs.GL_LoadTexture( touch_stick_texture.string, NULL, 0, TF_IMAGE );
  	}
@@ -8768,7 +8885,7 @@ index 891e6a1..3eeefba 100644
  }
  
  /*
-@@ -2078,6 +2338,76 @@ static void Touch_DrawEditorPanel( void )
+@@ -2078,6 +2439,76 @@ static void Touch_DrawEditorPanel( void )
  		Touch_DrawFittedText( x + pad, y + pad + th * i, maxw, lines[i], i == 0 ? orange : white );
  }
  
@@ -8845,7 +8962,7 @@ index 891e6a1..3eeefba 100644
  static void Touch_DrawButtons( touchbuttonlist_t *list )
  {
  	for( touch_button_t *b = list->first; b; b = b->next )
-@@ -2119,6 +2449,12 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2119,6 +2550,12 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  				color[3] = 255;
  			}
  
@@ -8858,7 +8975,7 @@ index 891e6a1..3eeefba 100644
  			color[3] *= b->fade;
  
  			if( b->texture[0] == '#' )
-@@ -2130,18 +2466,32 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2130,18 +2567,32 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  			}
  			else if( b->texture[0] )
  			{
@@ -8900,7 +9017,7 @@ index 891e6a1..3eeefba 100644
  				}
  
  				if( FBitSet( b->flags, TOUCH_FL_DRAW_ADDITIVE ))
-@@ -2149,7 +2499,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+@@ -2149,7 +2600,19 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
  				else
  					ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
  
@@ -8921,7 +9038,20 @@ index 891e6a1..3eeefba 100644
  				if( FBitSet( b->flags, TOUCH_FL_STICK ) && b->type == touch_joy)
  					Touch_DrawStickThumb( b, color );
  			}
-@@ -2306,13 +2668,16 @@ static void IN_TouchEditClear( void )
+@@ -2196,7 +2659,11 @@ static void Touch_DrawButtons( touchbuttonlist_t *list )
+ 
+ void Touch_Draw( void )
+ {
+-	if( !touch.initialized || ( !touch_enable.value && !touch.clientonly ))
++	if( !touch.initialized )
++		return;
++	if( !touch.config_loaded && Touch_FirstHUDPending() )
++		Touch_InitConfig();
++	if( !touch_enable.value && !touch.clientonly )
+ 		return;
+ 
+ 	// Initialize even in the main menu, before sliders query profile cvars.
+@@ -2306,13 +2773,16 @@ static void IN_TouchEditClear( void )
  		touch.edit->finger = -1;
  
  	touch.resize_finger = -1;
@@ -8939,7 +9069,7 @@ index 891e6a1..3eeefba 100644
  	{
  		if( type == event_up ) // shutdown button move
  		{
-@@ -2766,6 +3131,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+@@ -2766,6 +3236,10 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
  	{
  		if( type == event_down )
  		{
@@ -8950,7 +9080,7 @@ index 891e6a1..3eeefba 100644
  			if( x > button->x1 && x < button->x2 && y > button->y1 && y < button->y2 )
  			{
  				button->finger = fingerID;
-@@ -2775,6 +3144,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
+@@ -2775,6 +3249,7 @@ static qboolean Touch_ButtonEdit( touchEventType type, int fingerID, float x, fl
  					continue;
  
  				touch.edit = button;

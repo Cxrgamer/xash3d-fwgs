@@ -509,7 +509,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/android/app/src/main/java/su/xash/engine/XashActivity.java b/android/app/src/main/java/su/xash/engine/XashActivity.java
-index c9db1efb..72045f80 100644
+index c9db1ef..bf47f8f 100644
 --- a/android/app/src/main/java/su/xash/engine/XashActivity.java
 +++ b/android/app/src/main/java/su/xash/engine/XashActivity.java
 @@ -28,6 +28,10 @@ import su.xash.engine.util.Prefs;
@@ -572,12 +572,25 @@ index c9db1efb..72045f80 100644
  		// Not started from the library, use the location from settings
  		String basedir = getIntent().getStringExtra("basedir");
  		if (basedir == null) {
+@@ -424,6 +463,12 @@ public class XashActivity extends SDLActivity {
+ 				nativeSetenv(env[i], env[i + 1]);
+ 		}
+ 
++		// Installation-local, not in the shared game folder or its old config.cfg.
++		// Set last, so an intent's generic environment cannot replace the marker.
++		nativeSetenv("XASH3D_FIRST_HUD_MARKER",
++				su.xash.engine.util.GamePathProvider.firstCs2Pending(this)
++						? new File(getNoBackupFilesDir(), "first_cs2_hud_v1.done").getAbsolutePath() : "");
++
+ 		String argv = getIntent().getStringExtra("argv");
+ 		if (argv == null) argv = "-console -log";
+ 
 diff --git a/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt b/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt
 new file mode 100644
-index 00000000..bfaa97d2
+index 0000000..f76258f
 --- /dev/null
 +++ b/android/app/src/main/java/su/xash/engine/util/GamePathProvider.kt
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,68 @@
 +package su.xash.engine.util
 +
 +import android.content.ContentProvider
@@ -587,7 +600,8 @@ index 00000000..bfaa97d2
 +import android.os.Bundle
 +
 +// Tells other apps (the CS 1.6 client launcher) which game folder is selected in this app,
-+// so they read and write the same files the engine uses. Read only and it only gives a path.
++// so they read and write the same files. Also exposes the fixed, public bundled HUD preset
++// for the editor before the native engine has ever been started. Read only.
 +class GamePathProvider : ContentProvider() {
 +	override fun onCreate(): Boolean = true
 +
@@ -599,6 +613,16 @@ index 00000000..bfaa97d2
 +
 +		return Bundle().apply {
 +			putString(KEY_PATH, Prefs.getGamePath(ctx).absolutePath)
++			val pending = firstCs2Pending(ctx)
++			putBoolean("cs2_first_run", pending)
++			if (pending) {
++				try {
++					putString("cs2_preset", ctx.assets.open("touch_presets/cs2.cfg")
++						.bufferedReader(Charsets.UTF_8).use { it.readText() })
++				} catch (_: java.io.IOException) {
++					// Older build / no bundled preset.
++				}
++			}
 +		}
 +	}
 +
@@ -619,6 +643,18 @@ index 00000000..bfaa97d2
 +	): Int = 0
 +
 +	companion object {
++		// An APK update is not a new installation. Keep existing preferences on updates.
++		@JvmStatic
++		fun firstCs2Pending(ctx: android.content.Context): Boolean {
++			if (java.io.File(ctx.noBackupFilesDir, "first_cs2_hud_v1.done").isFile) return false
++			return try {
++				val pkg = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
++				pkg.firstInstallTime == pkg.lastUpdateTime
++			} catch (_: android.content.pm.PackageManager.NameNotFoundException) {
++				false
++			}
++		}
++
 +		const val METHOD_GET_GAME_PATH = "get_game_path"
 +		const val KEY_PATH = "path"
 +	}
