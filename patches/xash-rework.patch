@@ -2812,14 +2812,14 @@ index c470af21..517484e5 100644
  void NET_MasterReceived( netadr_t from, int count );
  #if !XASH_DEDICATED
 diff --git a/engine/common/cvar.c b/engine/common/cvar.c
-index 68742c7..567b02b 100644
+index 68742c7..bca854e 100644
 --- a/engine/common/cvar.c
 +++ b/engine/common/cvar.c
-@@ -17,6 +17,47 @@ GNU General Public License for more details.
+@@ -17,6 +17,189 @@ GNU General Public License for more details.
  #include "common.h"
  #include "base_cmd.h"
  
-+// These three presentation settings are session-only, with defaults in code.
++// These three presentation settings have factory defaults in code and separate persistent state.
 +typedef enum
 +{
 +	DISPLAY_VAR_NONE,
@@ -2860,10 +2860,152 @@ index 68742c7..567b02b 100644
 +
 +#define DISPLAY_VAR_SAVE_FLAGS (FCVAR_ARCHIVE|FCVAR_GLCONFIG|FCVAR_RENDERINFO)
 +
++// This belongs to engine state, not to config.cfg or a renderer cfg.
++// The binary record is versioned and written in explicit little-endian order.
++#define DISPLAY_STATE_FILE "xash_display_state.dat"
++#define DISPLAY_STATE_TEMP "xash_display_state.dat.new"
++#define DISPLAY_STATE_BACKUP "xash_display_state.dat.bak"
++#define DISPLAY_STATE_SCALE 1000000u
++#define DISPLAY_STATE_SIZE 16u
++
++static uint32_t display_state[DISPLAY_VAR_ZOOM + 1];
++static qboolean display_state_ready;
++static qboolean display_state_dirty;
++
++static uint32_t Cvar_DisplayReadLE( const byte *p )
++{
++	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
++}
++
++static void Cvar_DisplayWriteLE( byte *p, uint32_t value )
++{
++	for( int i = 0; i < 4; i++ )
++		p[i] = (byte)( value >> (i * 8) );
++}
++
++static qboolean Cvar_DisplayReadState( const char *path )
++{
++	byte data[DISPLAY_STATE_SIZE + 1];
++	file_t *f = FS_Open( path, "rb", true );
++	if( !f )
++		return false;
++
++	fs_offset_t size = g_fsapi.Read( f, data, sizeof( data ));
++	FS_Close( f );
++
++	if( size != DISPLAY_STATE_SIZE || memcmp( data, "XDS1", 4 ))
++		return false;
++
++	uint32_t aspect = Cvar_DisplayReadLE( data + 4 );
++	uint32_t mode = Cvar_DisplayReadLE( data + 8 );
++	uint32_t zoom = Cvar_DisplayReadLE( data + 12 );
++
++	// Validate before installing anything. An incomplete or corrupt record
++	// must never activate a malformed projection.
++	if( aspect < DISPLAY_STATE_SCALE || aspect > 2300000u ||
++		mode > 2u || zoom < DISPLAY_STATE_SCALE || zoom > 2000000u )
++		return false;
++
++	display_state[DISPLAY_VAR_ASPECT] = aspect;
++	display_state[DISPLAY_VAR_MODE] = mode;
++	display_state[DISPLAY_VAR_ZOOM] = zoom;
++	return true;
++}
++
++static void Cvar_DisplayLoadState( void )
++{
++	display_state_ready = false;
++	display_state_dirty = false;
++	display_state[DISPLAY_VAR_ASPECT] = DISPLAY_STATE_SCALE;
++	display_state[DISPLAY_VAR_MODE] = 0;
++	display_state[DISPLAY_VAR_ZOOM] = DISPLAY_STATE_SCALE;
++
++	if( Host_IsDedicated() )
++		return;
++
++	// Prefer the committed record, recovering an interrupted replacement
++	// from the temporary record or backup if necessary.
++	if( !Cvar_DisplayReadState( DISPLAY_STATE_FILE ))
++	{
++		if( Cvar_DisplayReadState( DISPLAY_STATE_TEMP ) || Cvar_DisplayReadState( DISPLAY_STATE_BACKUP ))
++			display_state_dirty = true;
++	}
++
++	display_state_ready = true;
++}
++
++void Cvar_SaveDisplayState( void )
++{
++	if( !display_state_ready || !display_state_dirty )
++		return;
++
++	byte data[DISPLAY_STATE_SIZE] = { 'X', 'D', 'S', '1' };
++	Cvar_DisplayWriteLE( data + 4, display_state[DISPLAY_VAR_ASPECT] );
++	Cvar_DisplayWriteLE( data + 8, display_state[DISPLAY_VAR_MODE] );
++	Cvar_DisplayWriteLE( data + 12, display_state[DISPLAY_VAR_ZOOM] );
++
++	// Close the new record before renaming it. On systems that cannot
++	// replace a destination directly, use a recoverable backup.
++	if( g_fsapi.WriteFile( DISPLAY_STATE_TEMP, data, sizeof( data )))
++	{
++		qboolean installed = g_fsapi.Rename( DISPLAY_STATE_TEMP, DISPLAY_STATE_FILE );
++		if( !installed )
++		{
++			g_fsapi.Delete( DISPLAY_STATE_BACKUP );
++			if( g_fsapi.Rename( DISPLAY_STATE_FILE, DISPLAY_STATE_BACKUP ))
++			{
++				installed = g_fsapi.Rename( DISPLAY_STATE_TEMP, DISPLAY_STATE_FILE );
++				if( !installed )
++					g_fsapi.Rename( DISPLAY_STATE_BACKUP, DISPLAY_STATE_FILE );
++			}
++		}
++
++		if( installed )
++		{
++			g_fsapi.Delete( DISPLAY_STATE_BACKUP );
++			display_state_dirty = false;
++			return;
++		}
++	}
++
++	Con_Printf( S_WARN "Could not save Xash display state; changes will be retried.\n" );
++}
++
++static const char *Cvar_DisplayRestoreValue( display_var_kind_t kind, const char *default_value, char *buffer, size_t size )
++{
++	if( !display_state_ready || kind == DISPLAY_VAR_NONE )
++		return default_value;
++
++	if( kind == DISPLAY_VAR_MODE )
++		Q_snprintf( buffer, size, "%u", (unsigned int)display_state[kind] );
++	else
++		Q_snprintf( buffer, size, "%.7g", (double)display_state[kind] / DISPLAY_STATE_SCALE );
++	return buffer;
++}
++
++static void Cvar_DisplayRemember( display_var_kind_t kind, float value )
++{
++	if( !display_state_ready || kind == DISPLAY_VAR_NONE )
++		return;
++
++	uint32_t encoded = kind == DISPLAY_VAR_MODE ? (uint32_t)value :
++		(uint32_t)((double)value * DISPLAY_STATE_SCALE + 0.5);
++
++	if( display_state[kind] != encoded )
++	{
++		display_state[kind] = encoded;
++		display_state_dirty = true;
++	}
++
++	// Save immediately so Android killing a backgrounded process cannot
++	// discard a change just because graceful shutdown did not run.
++	Cvar_SaveDisplayState();
++}
++
  static convar_t	*cvar_vars = NULL; // head of list
  static poolhandle_t cvar_pool;
  CVAR_DEFINE_AUTO( cmd_scripting, "0", FCVAR_ARCHIVE|FCVAR_PRIVILEGED, "enable simple condition checking and variable operations" );
-@@ -393,8 +434,21 @@ convar_t *Cvar_Get( const char *name, const char *value, uint32_t flags, const c
+@@ -393,8 +576,21 @@ convar_t *Cvar_Get( const char *name, const char *value, uint32_t flags, const c
  		return NULL;
  	}
  
@@ -2885,7 +3027,35 @@ index 68742c7..567b02b 100644
  	// check for command coexisting
  	if( cmd )
  	{
-@@ -591,6 +645,15 @@ can set any protected cvars
+@@ -469,6 +665,7 @@ convar_t *Cvar_Get( const char *name, const char *value, uint32_t flags, const c
+ 
+ 	// add to map
+ 	BaseCmd_Insert( HM_CVAR, var, var->name );
++	Cvar_DisplayRemember( display_kind, var->value );
+ 
+ 	return var;
+ }
+@@ -536,11 +733,16 @@ void Cvar_RegisterVariable( convar_t *var )
+ 	// so we can determine long version 'convar_t' and short version 'cvar_t' more reliable than by FCVAR_EXTDLL flag
+ 	if( CVAR_CHECK_SENTINEL( var )) SetBits( var->flags, FCVAR_EXTENDED );
+ 
+-	// copy the value off, because future sets will free it
++	// Keep the compiled factory default for the reset command, then
++	// restore the separate saved value for these display settings.
+ 	if( FBitSet( var->flags, FCVAR_EXTENDED ))
+-		var->def_string = var->string; // just swap pointers
++		var->def_string = var->string;
+ 
+-	var->string = copystringpool( cvar_pool, var->string );
++	char display_value[32];
++	display_var_kind_t display_kind = Cvar_DisplayVarKind( var->name );
++	const char *initial_value = Cvar_DisplayRestoreValue( display_kind, var->string,
++		display_value, sizeof( display_value ));
++	var->string = copystringpool( cvar_pool, initial_value );
+ 	var->value = Q_atof( var->string );
+ 
+ 	// find the supposed position in chain (alphanumerical order)
+@@ -591,6 +793,15 @@ can set any protected cvars
  */
  void Cvar_DirectFullSet( convar_t *var, const char *value, uint32_t flags )
  {
@@ -2901,7 +3071,15 @@ index 68742c7..567b02b 100644
  	size_t len = Q_strlen( value ) + 1;
  
  	var->string = Mem_Realloc( cvar_pool, var->string, len );
-@@ -926,6 +989,10 @@ As Cvar_Set, but also flags it as glconfig
+@@ -600,6 +811,7 @@ void Cvar_DirectFullSet( convar_t *var, const char *value, uint32_t flags )
+ 
+ 	// tell engine about changes
+ 	Cvar_Changed( var );
++	Cvar_DisplayRemember( display_kind, var->value );
+ }
+ 
+ static void Cvar_SanitizeAndSet( convar_t *var, const char *value )
+@@ -926,6 +1138,10 @@ As Cvar_Set, but also flags it as glconfig
  */
  static void Cvar_SetGL( const char *name, const char *value )
  {
@@ -2912,7 +3090,7 @@ index 68742c7..567b02b 100644
  	convar_t *var = Cvar_FindVar( name );
  
  	if( var && !FBitSet( var->flags, FCVAR_GLCONFIG ))
-@@ -1002,6 +1069,10 @@ qboolean Cvar_CommandWithPrivilegeCheck( convar_t *v, qboolean isPrivileged )
+@@ -1002,6 +1218,10 @@ qboolean Cvar_CommandWithPrivilegeCheck( convar_t *v, qboolean isPrivileged )
  	// perform a variable print or set
  	if( Cmd_Argc() == 1 )
  	{
@@ -2923,7 +3101,7 @@ index 68742c7..567b02b 100644
  		if( FBitSet( v->flags, FCVAR_ALLOCATED|FCVAR_EXTENDED ))
  			Con_Printf( "\"%s\" is \"%s\" ( ^3\"%s\"^7 )\n", v->name, v->string, v->def_string );
  		else Con_Printf( "\"%s\" is \"%s\"\n", v->name, v->string );
-@@ -1038,7 +1109,7 @@ void Cvar_WriteVariables( file_t *f, int group )
+@@ -1038,7 +1258,7 @@ void Cvar_WriteVariables( file_t *f, int group )
  {
  	for( convar_t *var = cvar_vars; var; var = var->next )
  	{
@@ -2932,6 +3110,24 @@ index 68742c7..567b02b 100644
  			FS_Printf( f, "%s \"%s\"\n", var->name, var->string );
  	}
  }
+@@ -1279,6 +1499,8 @@ Reads in all archived cvars
+ */
+ void Cvar_Init( void )
+ {
++	display_state_ready = false;
++	display_state_dirty = false;
+ 	cvar_pool = Mem_AllocPoolExt( "Console Variables", MEM_SMALL_ALLOC_OPT );
+ 	cvar_vars = NULL;
+ 	cvar_active_filter_quirks = NULL;
+@@ -1304,6 +1526,8 @@ Cvar_PostFSInit
+ */
+ void Cvar_PostFSInit( void )
+ {
++	Cvar_DisplayLoadState();
++
+ 	for( int i = 0; i < ARRAYSIZE( cvar_filter_quirks ); i++ )
+ 	{
+ 		if( !Q_stricmp( cvar_filter_quirks[i].gamedir, GI->gamefolder ))
 diff --git a/engine/common/dedicated.c b/engine/common/dedicated.c
 index 4be46bd4..909d91c9 100644
 --- a/engine/common/dedicated.c
@@ -2954,7 +3150,7 @@ index 4be46bd4..909d91c9 100644
  {
  
 diff --git a/engine/common/host.c b/engine/common/host.c
-index 42ae8050..483dc52a 100644
+index 42ae805..7587426 100644
 --- a/engine/common/host.c
 +++ b/engine/common/host.c
 @@ -689,6 +689,7 @@ void GAME_EXPORT Host_Error( const char *error, ... )
@@ -2984,6 +3180,17 @@ index 42ae8050..483dc52a 100644
  	// recreate world if needs
  	CL_ClearEdicts ();
  
+@@ -1404,7 +1410,10 @@ void Host_ShutdownWithReason( const char *reason )
+ 
+ #if !XASH_DEDICATED
+ 	if( host.type == HOST_NORMAL && !error )
++	{
++		Cvar_SaveDisplayState(); // retry if a previous immediate write failed
+ 		Host_WriteConfig();
++	}
+ #endif
+ 
+ 	SV_Shutdown( "Server shutdown\n" );
 diff --git a/engine/common/masterlist.c b/engine/common/masterlist.c
 index 2cf15e44..edf81db6 100644
 --- a/engine/common/masterlist.c
@@ -3750,14 +3957,15 @@ index 244e823..ec0005f 100644
  		return; // ignore cvars without description (fantom variables)
  	FS_Printf( f, "%s \"%s\"\n", name, string );
 diff --git a/engine/common/cvar.h b/engine/common/cvar.h
-index 8d8f1a2..0a6443e 100644
+index 8d8f1a2..26f7b45 100644
 --- a/engine/common/cvar.h
 +++ b/engine/common/cvar.h
-@@ -32,6 +32,7 @@ typedef struct pending_cvar_s
+@@ -32,6 +32,8 @@ typedef struct pending_cvar_s
  
  typedef void (*setpair_t)( const char *key, const void *value, const void *buffer, void *numpairs );
  
 +qboolean Cvar_IsEngineDisplayVar( const char *name );
++void Cvar_SaveDisplayState( void );
  cvar_t *Cvar_GetList( void );
  convar_t *Cvar_FindVar( const char *var_name );
  void Cvar_RegisterVariable( convar_t *var );
