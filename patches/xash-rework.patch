@@ -3707,7 +3707,7 @@ index 260dae5a..a48062ed 100644
  
  /*
 diff --git a/ref/common/ref_light.c b/ref/common/ref_light.c
-index dd01c0fa..d510b133 100644
+index dd01c0fa..ae89c1d9 100644
 --- a/ref/common/ref_light.c
 +++ b/ref/common/ref_light.c
 @@ -14,6 +14,7 @@ GNU General Public License for more details.
@@ -3744,17 +3744,20 @@ index dd01c0fa..d510b133 100644
 +===============
 +R_AdjustPlayerLight
 +
-+Players in dark or colored places melt into the map, because they are lit with
-+the light of the floor below them. Keep a minimum of light on them, give the
-+shading more contrast and let only a part of the colored light through
++Players in lit places melt into the map, because they are lit with the light
++of the floor below them. Give the shading a bit more contrast, let only a part
++of the colored light through and lift players that are in a weak light, but
++never by much: dark places must stay dark, so nobody is easier to see there
++than with the original light
 +===============
 +*/
 +static void R_AdjustPlayerLight( alight_t *plight )
 +{
 +	// fixed values, they are not settings
-+	const float minlight = 125.0f; // 0-255
-+	const float contrast = 1.4f;   // 1 is the original shading
-+	const float tint = 0.5f;       // how much of the colored light of the map shows, 0 none and 1 all
++	const float minlight = 70.0f;  // 0-255, only reached by places that are already lit a little
++	const float maxgain = 1.35f;   // the light is never raised more than this many times, so darkness stays dark
++	const float contrast = 1.25f;  // 1 is the original shading
++	const float tint = 0.7f;       // how much of the colored light of the map shows, 0 none and 1 all
 +	float ambient = plight->ambientlight;
 +	float shade = plight->shadelight;
 +	float total = ambient + shade;
@@ -3768,20 +3771,17 @@ index dd01c0fa..d510b133 100644
 +		ambient = total - shade;
 +	}
 +
-+	// not darker than the minimum, keep the proportions
-+	if( total < minlight )
++	// lift weak light up to the minimum, but no more than maxgain times the original light.
++	// A place with no light at all stays with no light
++	if( total > 1.0f && total < minlight )
 +	{
-+		if( total > 1.0f )
-+		{
-+			float k = minlight / total;
-+			ambient *= k;
-+			shade *= k;
-+		}
-+		else
-+		{
-+			ambient = minlight * 0.6f;
-+			shade = minlight * 0.4f;
-+		}
++		float k = minlight / total;
++
++		if( k > maxgain )
++			k = maxgain;
++
++		ambient *= k;
++		shade *= k;
 +	}
 +
 +	// the same limits as in the entity light
