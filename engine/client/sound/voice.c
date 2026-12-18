@@ -26,7 +26,7 @@ voice_state_t voice = { 0 };
 
 static CVAR_DEFINE_AUTO( voice_enable, "1", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "enable voice chat" );
 CVAR_DEFINE_AUTO( voice_loopback, "0", FCVAR_PRIVILEGED, "loopback voice back to the speaker" );
-static CVAR_DEFINE_AUTO( voice_scale, "1.0", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "incoming voice volume scale" );
+static CVAR_DEFINE_AUTO( voice_scale, "1.0", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "incoming voice volume scale (0.0 to 3.0)" );
 static CVAR_DEFINE_AUTO( voice_transmit_scale, "1.0", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "outcoming voice volume scale" );
 static CVAR_DEFINE_AUTO( voice_avggain, "0.5", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "automatic voice gain control (average)" );
 static CVAR_DEFINE_AUTO( voice_maxgain, "5.0", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "automatic voice gain control (maximum)" );
@@ -930,8 +930,21 @@ static void Voice_StartChannel( uint samples, byte *data, int entnum )
 			return;
 	}
 
+	const float scale = bound( 0.0f, voice_scale.value, 3.0f );
+	if( scale > 1.0f )
+	{
+		// The raw mixer volume tops out at unity. Boost the decoded mono PCM
+		// here and saturate peaks before converting back to signed 16-bit.
+		int16_t *pcm = (int16_t *)data;
+		for( uint i = 0; i < samples; i++ )
+		{
+			const float amplified = pcm[i] * scale;
+			pcm[i] = (int16_t)bound( INT16_MIN, amplified, INT16_MAX );
+		}
+	}
+
 	SND_ForceInitMouth( entnum );
-	S_RawEntSamples( entnum, samples, voice.samplerate, voice.width, VOICE_PCM_CHANNELS, data, bound( 0, 255 * voice_scale.value, 255 ), ATTN_NONE );
+	S_RawEntSamples( entnum, samples, voice.samplerate, voice.width, VOICE_PCM_CHANNELS, data, bound( 0, 255 * scale, 255 ), ATTN_NONE );
 	Voice_Status( entnum, true );
 }
 

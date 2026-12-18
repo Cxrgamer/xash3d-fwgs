@@ -8816,7 +8816,7 @@ index a4dd599..d624a8d 100644
  }
 diff --git a/menus/OptionsDialog.cpp b/menus/OptionsDialog.cpp
 new file mode 100644
-index 0000000..5d4c44b
+index 0000000..68704e0
 --- /dev/null
 +++ b/menus/OptionsDialog.cpp
 @@ -0,0 +1,1584 @@
@@ -10334,7 +10334,7 @@ index 0000000..5d4c44b
 +		Group( P, L( "Voz" ), L0, Y0, W0, 214 );
 +		Check( P, L( "Activar voz en este servidor" ), "voice_modenable", L0 + 20, Y0 + 34, 520 );
 +		Slider( P, L( "Volumen de transmisión" ), "voice_transmit_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 84, W0 - 40, 250 );
-+		Slider( P, L( "Volumen de recepción" ), "voice_scale", 0.0f, 1.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
++		Slider( P, L( "Volumen de recepción" ), "voice_scale", 0.0f, 3.0f, 0.05f, CSSlider::FMT_PERCENT, L0 + 20, Y0 + 132, W0 - 40, 250 );
 +		Label( P, L( "Tecla de voz: Teclado > Configurar teclas." ), L0 + 20, Y0 + 170, W0 - 40 )->col = CS_DIM;
 +	}
 +

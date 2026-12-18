@@ -2901,9 +2901,7 @@ void R_RunViewmodelEvents( void )
 {
 	int    i;
 
-	if( r_drawviewmodel->value == 0 )
-		return;
-
+	// Hiding the model must not suppress its muzzle flash events.
 	if( ENGINE_GET_PARM( PARM_THIRDPERSON ))
 		return;
 
