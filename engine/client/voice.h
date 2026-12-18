@@ -26,6 +26,7 @@ typedef struct OpusCustomDecoder OpusCustomDecoder;
 typedef struct OpusCustomMode OpusCustomMode;
 typedef struct OpusEncoder OpusEncoder;
 typedef struct OpusDecoder OpusDecoder;
+struct vr12_decoder_s;
 
 #define VOICE_LOOPBACK_INDEX    ( -2 )
 #define VOICE_LOCALCLIENT_INDEX ( -1 )
@@ -46,7 +47,6 @@ typedef struct OpusDecoder OpusDecoder;
 #define VOICE_DEFAULT_SILENCE_FRAME_SIZE 160
 
 // GoldSrc voice configuration
-#define GS_MAX_DECOMPRESSED_SAMPLES 32768
 #define GS_DEFAULT_SAMPLE_RATE      24000
 #define GS_DEFAULT_FRAME_SIZE       480
 
@@ -58,6 +58,7 @@ enum gs_vpc_type
 	GS_VPC_VDATA_SPEEX    = 2,
 	GS_VPC_VDATA_RAW      = 3,
 	GS_VPC_VDATA_SILK     = 4,
+	GS_VPC_VDATA_OPUS    = 5,
 	GS_VPC_VDATA_OPUS_PLC = 6,
 	GS_VPC_SETSAMPLERATE  = 11,
 	GS_VPC_UNKNOWN        = 10
@@ -97,6 +98,11 @@ typedef struct voice_state_s
 
 	OpusEncoder *gs_encoder;
 	OpusDecoder *gs_decoders[MAX_CLIENTS];
+	uint16_t     gs_opus_next_sequence[MAX_CLIENTS];
+	qboolean     gs_opus_has_sequence[MAX_CLIENTS];
+	void        *gs_speex_decoders[MAX_CLIENTS];
+	void        *gs_silk_decoders[MAX_CLIENTS];
+	struct vr12_decoder_s *gs_miles_decoders[MAX_CLIENTS];
 
 	// audio info
 	uint width;
@@ -106,7 +112,7 @@ typedef struct voice_state_s
 	// buffers
 	byte input_buffer[MAX_RAW_SAMPLES];
 	byte compress_buffer[MAX_RAW_SAMPLES];
-	byte decompress_buffer[MAX_RAW_SAMPLES];
+	int16_t decompress_buffer[MAX_RAW_SAMPLES / sizeof( int16_t )];
 	fs_offset_t      input_buffer_pos; // in bytes
 
 	// input from file

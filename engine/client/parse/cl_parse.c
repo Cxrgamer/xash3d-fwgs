@@ -1974,12 +1974,11 @@ static void CL_ParseVoiceData( sizebuf_t *msg, connprotocol_t proto )
 		}
 	}
 
-	size = Q_min( size, sizeof( received ));
-
-	if ( !size )
+	if( size <= 0 || size > MSG_GetNumBytesLeft( msg ))
 		return;
 
-	MSG_ReadBytes( msg, received, sizeof( received ), size );
+	if( !MSG_ReadBytes( msg, received, sizeof( received ), size ))
+		return;
 
 	Voice_AddIncomingData( idx, received, size, frames );
 }

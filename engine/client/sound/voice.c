@@ -17,6 +17,8 @@ GNU General Public License for more details.
 #define CUSTOM_MODES 1 // required to correctly link with Opus Custom
 #include <opus_custom.h>
 #include <opus.h>
+#include <speex/speex.h>
+#include <vr12.h>
 #include "common.h"
 #include "client.h"
 #include "voice.h"
@@ -32,7 +34,7 @@ static CVAR_DEFINE_AUTO( voice_avggain, "0.5", FCVAR_PRIVILEGED | FCVAR_ARCHIVE,
 static CVAR_DEFINE_AUTO( voice_maxgain, "5.0", FCVAR_PRIVILEGED | FCVAR_ARCHIVE, "automatic voice gain control (maximum)" );
 static CVAR_DEFINE_AUTO( voice_inputfromfile, "0", FCVAR_PRIVILEGED, "input voice from voice_input.wav" );
 
-static void Voice_StartChannel( uint samples, byte *data, int entnum );
+static void Voice_StartChannel( uint samples, int16_t *data, int entnum );
 
 /*
 ===============================================================================
@@ -59,7 +61,7 @@ static qboolean Voice_IsGoldSrcMode( const char *codec )
 	if( COM_StringEmptyOrNULL( codec ))
 		return true;
 
-	if( Q_strstr( codec, "voice_speex" ))
+	if( Q_strstr( codec, "voice_speex" ) || !Q_stricmp( codec, "voice_miles" ))
 		return true;
 
 	return false;
@@ -217,6 +219,22 @@ static void Voice_ShutdownOpusDecoder( void )
 	{
 		if( voice.goldsrc )
 		{
+			voice.gs_opus_has_sequence[i] = false;
+			if( voice.gs_miles_decoders[i] )
+			{
+				vr12_destroy( voice.gs_miles_decoders[i] );
+				voice.gs_miles_decoders[i] = NULL;
+			}
+			if( voice.gs_speex_decoders[i] )
+			{
+				speex_decoder_destroy( voice.gs_speex_decoders[i] );
+				voice.gs_speex_decoders[i] = NULL;
+			}
+			if( voice.gs_silk_decoders[i] )
+			{
+				Mem_Free( voice.gs_silk_decoders[i] );
+				voice.gs_silk_decoders[i] = NULL;
+			}
 			if( voice.gs_decoders[i] )
 			{
 				opus_decoder_destroy( voice.gs_decoders[i] );
@@ -298,10 +316,13 @@ static qboolean Voice_InitGoldSrcMode( int quality )
 		return false;
 	}
 
+	// Legacy Miles servers expect VR12 microphone input. This mode only adds reception.
+	if( !Q_stricmp( voice.codec, "voice_miles" ))
+		return true;
+
 	if( !Voice_InitOpusEncoder( quality ))
 	{
 		Con_Printf( S_WARN "Other players will not be able to hear you.\n" );
-		return false;
 	}
 
 	return true;
@@ -587,113 +608,333 @@ static uint Voice_GetGSCompressedData( byte *out, uint maxsize, uint *frames )
 =========================
 Voice_ProcessGSData
 
-Process GoldSrc voice data and return number of samples
+Decode GoldSrc voice into mono PCM at GS_DEFAULT_SAMPLE_RATE.
 =========================
 */
-static int Voice_ProcessGSData( int ent, const uint8_t *data, uint32_t size )
+#define GS_LEGACY_RATE      8000
+#define GS_SPEEX_FRAME      160
+#define GS_MILES_FRAME      360
+#define GS_MILES_BYTES      12
+#define GS_OPUS_PLC_MAX_GAP 3
+
+static uint16_t Voice_ReadLE16( const byte *data )
 {
-	size_t      samples;
-	uint8_t     vpc_type;
-	uint16_t    data_len;
+	return (uint16_t)( data[0] | ( data[1] << 8 ));
+}
 
-	if( !data || ent <= 0 || ent > cl.maxclients )
+static uint32_t Voice_ReadLE32( const byte *data )
+{
+	return Voice_ReadLE16( data ) | ( (uint32_t)Voice_ReadLE16( data + 2 ) << 16 );
+}
+
+static size_t Voice_ResampleGS( const int16_t *in, size_t count, uint rate, int16_t *out, size_t capacity )
+{
+	size_t samples = count * GS_DEFAULT_SAMPLE_RATE / rate;
+	if( samples > capacity )
 		return 0;
 
-	uint32_t crc_in_packet = LittleLong( *(uint32_t *)( data + size - sizeof( uint32_t )));
-	uint32_t crc = CRC32_INIT_VALUE;
-	CRC32_ProcessBuffer( &crc, data, size - sizeof( uint32_t ));
-	crc = CRC32_Final( crc );
-
-	if( crc != crc_in_packet )
+	if( rate == GS_DEFAULT_SAMPLE_RATE )
 	{
-		Con_Printf( S_WARN "Voice packet CRC32 mismatch\n" );
-		return 0;
+		memcpy( out, in, samples * sizeof( *out ));
+		return samples;
 	}
 
-	size_t offset = sizeof( uint64_t );
-	samples = 0;
-
-	if( offset >= size - sizeof( uint32_t ) || data[offset] != GS_VPC_SETSAMPLERATE )
+	for( size_t i = 0; i < samples; i++ )
 	{
-		Con_Printf( S_WARN "Invalid voice packet type: %d\n", data[offset] );
-		return 0;
+		size_t position = i * rate;
+		size_t index = position / GS_DEFAULT_SAMPLE_RATE;
+		int fraction = position % GS_DEFAULT_SAMPLE_RATE;
+		int next = in[Q_min( index + 1, count - 1 )];
+		out[i] = in[index] + ( next - in[index] ) * fraction / GS_DEFAULT_SAMPLE_RATE;
 	}
-	offset++;
+	return samples;
+}
 
-	if( offset + sizeof( uint32_t ) > size - sizeof( uint32_t ))
-		return 0;
+static int Voice_DecodeGSSpeex( int player, const byte *data, size_t bytes, int16_t *out, size_t capacity )
+{
+	// GoldSrc uses fixed-size, 20 ms narrowband frames selected by svc_voiceinit.
+	static const uint frame_sizes[] = { 6, 6, 15, 20, 28, 38 };
+	const uint frame_size = frame_sizes[bound( 0, voice.quality, 5 )];
+	const uint output_size = GS_SPEEX_FRAME * GS_DEFAULT_SAMPLE_RATE / GS_LEGACY_RATE;
+	size_t samples = 0;
+	SpeexBits bits;
 
-	offset += sizeof( uint16_t );
+	if( bytes == 0 || bytes % frame_size != 0 || bytes / frame_size > capacity / output_size )
+		return -1;
 
-	vpc_type = data[offset++];
-	data_len = LittleShort( *(uint16_t *)( data + offset ));
-	offset += sizeof( uint16_t );
+	if( !voice.gs_speex_decoders[player] )
+		voice.gs_speex_decoders[player] = speex_decoder_init( &speex_nb_mode );
 
-	if( vpc_type == GS_VPC_VDATA_OPUS_PLC )
+	void *decoder = voice.gs_speex_decoders[player];
+	if( !decoder )
+		return -1;
+
+	speex_bits_init( &bits );
+	for( size_t offset = 0; offset < bytes; offset += frame_size )
 	{
-		OpusDecoder *decoder = voice.gs_decoders[ent - 1];
-		size_t opus_offset;
-
-		if( !decoder )
+		int16_t pcm[GS_SPEEX_FRAME];
+		speex_bits_read_from( &bits, (const char *)data + offset, frame_size );
+		if( speex_decode_int( decoder, &bits, pcm ) != 0 )
 		{
-			Con_Printf( S_WARN "No decoder available for entity %d\n", ent );
-			return 0;
+			speex_decoder_ctl( decoder, SPEEX_RESET_STATE, NULL );
+			break;
 		}
-		opus_offset = 0;
-		while( opus_offset + sizeof( uint32_t ) <= data_len )
+		samples += Voice_ResampleGS( pcm, ARRAYSIZE( pcm ), GS_LEGACY_RATE, out + samples, capacity - samples );
+	}
+	speex_bits_destroy( &bits );
+	return samples ? (int)samples : -1;
+}
+
+static int Voice_DecodeGSMiles( int player, const byte *data, size_t bytes, int16_t *out, size_t capacity )
+{
+	const uint output_size = GS_MILES_FRAME * GS_DEFAULT_SAMPLE_RATE / GS_LEGACY_RATE;
+	size_t samples = 0;
+
+	if( bytes == 0 || bytes % GS_MILES_BYTES != 0 || bytes / GS_MILES_BYTES > capacity / output_size )
+		return -1;
+
+	if( !voice.gs_miles_decoders[player] )
+		voice.gs_miles_decoders[player] = vr12_create();
+
+	vr12_decoder_t *decoder = voice.gs_miles_decoders[player];
+	if( !decoder )
+		return -1;
+
+	for( size_t offset = 0; offset < bytes; offset += GS_MILES_BYTES )
+	{
+		int16_t pcm[GS_MILES_FRAME];
+		if( vr12_decode_hl_frame( decoder, data + offset, pcm ) != GS_MILES_FRAME )
+			break;
+		samples += Voice_ResampleGS( pcm, ARRAYSIZE( pcm ), GS_LEGACY_RATE, out + samples, capacity - samples );
+	}
+	return samples ? (int)samples : -1;
+}
+
+#ifdef XASH_STEAM_VOICE_SILK
+static int Voice_DecodeGSSilkFrame( int player, const byte *data, uint bytes, int16_t *out, size_t capacity )
+{
+	SKP_SILK_SDK_DecControlStruct ctrl = { 0 };
+	int16_t pcm[GS_DEFAULT_FRAME_SIZE];
+	size_t samples = 0;
+
+	if( bytes > INT16_MAX )
+		return -1;
+
+	if( !voice.gs_silk_decoders[player] )
+	{
+		SKP_int32 decoder_size;
+		if( SKP_Silk_SDK_Get_Decoder_Size( &decoder_size ) != 0 )
+			return -1;
+		voice.gs_silk_decoders[player] = Mem_Calloc( host.mempool, decoder_size );
+		SKP_Silk_SDK_InitDecoder( voice.gs_silk_decoders[player] );
+	}
+
+	ctrl.API_sampleRate = GS_DEFAULT_SAMPLE_RATE;
+	for( int i = 0; i < SILK_MAX_FRAMES_PER_PACKET; i++ )
+	{
+		SKP_int16 count = ARRAYSIZE( pcm );
+		if( SKP_Silk_SDK_Decode( voice.gs_silk_decoders[player], &ctrl, 0, data, bytes, pcm, &count ) != 0 ||
+			count <= 0 || (size_t)count > ARRAYSIZE( pcm ) || (size_t)count > capacity - samples )
 		{
-			uint16_t frame_size = LittleShort( *(uint16_t *)( data + offset + opus_offset ));
-			opus_offset += sizeof( uint32_t );
-			// if frame size is 0, it means silence
-			if( frame_size == 0 )
+			SKP_Silk_SDK_InitDecoder( voice.gs_silk_decoders[player] );
+			return -1;
+		}
+		memcpy( out + samples, pcm, count * sizeof( *pcm ));
+		samples += count;
+		if( !ctrl.moreInternalDecoderFrames )
+			return samples;
+	}
+
+	SKP_Silk_SDK_InitDecoder( voice.gs_silk_decoders[player] );
+	return -1;
+}
+#endif // XASH_STEAM_VOICE_SILK
+
+static int Voice_DecodeGSFrames( int player, uint type, const byte *data, size_t bytes, int16_t *out, size_t capacity )
+{
+	const uint header = type == GS_VPC_VDATA_OPUS_PLC ? 4 : 2;
+	OpusDecoder *opus = voice.gs_decoders[player];
+	size_t samples = 0;
+
+	while( bytes >= sizeof( uint16_t ))
+	{
+		const uint length = Voice_ReadLE16( data );
+		if( length == UINT16_MAX )
+		{
+#ifdef XASH_STEAM_VOICE_SILK
+			if( type == GS_VPC_VDATA_SILK && voice.gs_silk_decoders[player] )
+				SKP_Silk_SDK_InitDecoder( voice.gs_silk_decoders[player] );
+#endif
+			if( type != GS_VPC_VDATA_SILK && opus )
 			{
-				if( samples + VOICE_DEFAULT_SILENCE_FRAME_SIZE > GS_MAX_DECOMPRESSED_SAMPLES )
+				opus_decoder_ctl( opus, OPUS_RESET_STATE );
+				voice.gs_opus_has_sequence[player] = false;
+			}
+			break;
+		}
+		if( bytes < header || length > bytes - header )
+			return samples ? (int)samples : -1;
+
+		if( type == GS_VPC_VDATA_OPUS_PLC && opus )
+		{
+			const uint16_t sequence = Voice_ReadLE16( data + 2 );
+			if( voice.gs_opus_has_sequence[player] )
+			{
+				const uint16_t gap = sequence - voice.gs_opus_next_sequence[player];
+				if( gap > GS_OPUS_PLC_MAX_GAP )
+					opus_decoder_ctl( opus, OPUS_RESET_STATE );
+				else if( gap )
 				{
-					Con_Printf( S_WARN "Voice buffer overflow\n" );
-					return 0;
+					const int frame = length ? opus_packet_get_nb_samples( data + header, length, GS_DEFAULT_SAMPLE_RATE ) : GS_DEFAULT_FRAME_SIZE;
+					if( frame > 0 && (size_t)frame <= ( capacity - samples ) / ( gap + 1 ))
+					{
+						for( uint i = 0; i < gap; i++ )
+						{
+							int decoded = opus_decode( opus, NULL, 0, out + samples, frame, 0 );
+							if( decoded <= 0 )
+								break;
+							samples += decoded;
+						}
+					}
 				}
-				memset( ( (int16_t *)voice.decompress_buffer ) + samples, 0, VOICE_DEFAULT_SILENCE_FRAME_SIZE * sizeof( int16_t ));
-				samples += VOICE_DEFAULT_SILENCE_FRAME_SIZE;
-				continue;
 			}
-			if( frame_size == 0xFFFF )
-			{
-				opus_decoder_ctl( decoder, OPUS_RESET_STATE );
-				break;
-			}
-			if( opus_offset + frame_size > data_len )
-			{
-				Con_Printf( S_WARN "Opus frame size exceeds data length\n" );
-				return 0;
-			}
-			int decoded = opus_decode( decoder, data + offset + opus_offset, frame_size,
-					       ( (int16_t *)voice.decompress_buffer ) + samples, voice.frame_size, 0 );
-			if( decoded < 0 )
-			{
-				Con_Printf( S_WARN "Opus decode error: %s\n", opus_strerror( decoded ));
-				return 0;
-			}
-			samples += decoded;
-			opus_offset += frame_size;
+			voice.gs_opus_next_sequence[player] = sequence + 1;
+			voice.gs_opus_has_sequence[player] = true;
 		}
-	}
-	else if( vpc_type == GS_VPC_VDATA_SILENCE )
-	{
-		size_t silence_samples = data_len / 2;
-		if( silence_samples > GS_MAX_DECOMPRESSED_SAMPLES )
+		data += header;
+		bytes -= header;
+		if( length == 0 )
 		{
-			Con_Printf( S_WARN "Silence data too large\n" );
-			return 0;
+			if( capacity - samples < GS_DEFAULT_FRAME_SIZE )
+				break;
+			memset( out + samples, 0, GS_DEFAULT_FRAME_SIZE * sizeof( *out ));
+			samples += GS_DEFAULT_FRAME_SIZE;
+			continue;
 		}
-		memset( voice.decompress_buffer, 0, silence_samples * sizeof( int16_t ));
-		samples = silence_samples;
+
+		int decoded = -1;
+#ifdef XASH_STEAM_VOICE_SILK
+		if( type == GS_VPC_VDATA_SILK )
+			decoded = Voice_DecodeGSSilkFrame( player, data, length, out + samples, capacity - samples );
+		else
+#endif
+		if( type != GS_VPC_VDATA_SILK && opus && samples < capacity )
+		{
+			const int count = opus_packet_get_nb_samples( data, length, GS_DEFAULT_SAMPLE_RATE );
+			if( count > 0 && (size_t)count <= capacity - samples )
+				decoded = opus_decode( opus, data, length, out + samples, count, 0 );
+		}
+
+		if( decoded > 0 )
+			samples += decoded;
+		else
+			Con_DPrintf( S_WARN "Voice decode failed for player %d (type %u)\n", player + 1, type );
+
+		data += length;
+		bytes -= length;
 	}
-	else
+	return samples;
+}
+
+static int Voice_ProcessGSData( int ent, const byte *data, uint32_t size )
+{
+	int16_t *out = voice.decompress_buffer;
+	const size_t capacity = ARRAYSIZE( voice.decompress_buffer );
+	const size_t header_size = sizeof( uint64_t );
+	const size_t checksum_size = sizeof( uint32_t );
+	const int player = ent - 1;
+	size_t samples = 0;
+	uint rate = GS_DEFAULT_SAMPLE_RATE;
+	uint32_t crc = CRC32_INIT_VALUE;
+
+	if( !data || player < 0 || player >= cl.maxclients || player >= MAX_CLIENTS )
+		return 0;
+
+	if( size >= header_size + checksum_size )
+		CRC32_ProcessBuffer( &crc, data, size - checksum_size );
+
+	if( size < header_size + checksum_size || CRC32_Final( crc ) != Voice_ReadLE32( data + size - checksum_size ))
 	{
-		Con_Printf( S_WARN "Unsupported voice data type: %d\n", vpc_type );
+		// Legacy GoldSrc sends fixed Speex or Miles frames without a Steam envelope.
+		// A Steam individual account prefix and rate opcode mark a damaged envelope.
+		qboolean steam = size > header_size && data[7] == 0x01 &&
+			( data[6] & 0xf0 ) == 0x10 && data[header_size] == GS_VPC_SETSAMPLERATE;
+		if( !steam )
+		{
+			int decoded = 0;
+			if( !Q_stricmp( voice.codec, "voice_speex" ))
+				decoded = Voice_DecodeGSSpeex( player, data, size, out, capacity );
+			else if( !Q_stricmp( voice.codec, "voice_miles" ))
+				decoded = Voice_DecodeGSMiles( player, data, size, out, capacity );
+			if( decoded > 0 )
+				return decoded;
+		}
+		Con_DPrintf( S_WARN "Invalid GoldSrc voice packet from player %d\n", ent );
 		return 0;
 	}
 
+	const byte *pos = data + header_size;
+	const byte *end = data + size - checksum_size;
+	while( end - pos >= 3 && samples < capacity )
+	{
+		const uint type = *pos++;
+		const uint length = Voice_ReadLE16( pos );
+		pos += 2;
+
+		if( type == GS_VPC_SETSAMPLERATE )
+		{
+			if( length < 8000 || length > 48000 )
+				break;
+			rate = length;
+			continue;
+		}
+		if( type == GS_VPC_VDATA_SILENCE )
+		{
+			const size_t count = (size_t)length * GS_DEFAULT_SAMPLE_RATE / rate;
+			if( count > capacity - samples )
+				break;
+			memset( out + samples, 0, count * sizeof( *out ));
+			samples += count;
+			continue;
+		}
+		if( length > (size_t)( end - pos ))
+			break;
+
+		int decoded = 0;
+		switch( type )
+		{
+		case GS_VPC_VDATA_MILES:
+			decoded = Voice_DecodeGSMiles( player, pos, length, out + samples, capacity - samples );
+			break;
+		case GS_VPC_VDATA_SPEEX:
+			decoded = Voice_DecodeGSSpeex( player, pos, length, out + samples, capacity - samples );
+			break;
+		case GS_VPC_VDATA_RAW:
+		{
+			int16_t pcm[VOICE_MAX_GS_DATA_SIZE / sizeof( int16_t )];
+			const size_t count = length / sizeof( int16_t );
+			if( length % sizeof( int16_t ) || count > ARRAYSIZE( pcm ))
+				break;
+			for( size_t i = 0; i < count; i++ )
+				pcm[i] = (int16_t)Voice_ReadLE16( pos + i * sizeof( int16_t ));
+			decoded = Voice_ResampleGS( pcm, count, rate, out + samples, capacity - samples );
+			break;
+		}
+		case GS_VPC_VDATA_OPUS:
+		case GS_VPC_VDATA_OPUS_PLC:
+#ifdef XASH_STEAM_VOICE_SILK
+		case GS_VPC_VDATA_SILK:
+#endif
+			decoded = Voice_DecodeGSFrames( player, type, pos, length, out + samples, capacity - samples );
+			break;
+		default:
+			Con_DPrintf( S_WARN "Unsupported voice data type: %u\n", type );
+			break;
+		}
+		if( decoded > 0 )
+			samples += decoded;
+		pos += length;
+	}
 	return samples;
 }
 
@@ -922,11 +1163,11 @@ Voice_StartChannel
 Feed the decoded data to engine sound subsystem
 =========================
 */
-static void Voice_StartChannel( uint samples, byte *data, int entnum )
+static void Voice_StartChannel( uint samples, int16_t *data, int entnum )
 {
 	if( clgame.dllFuncs.pfnVoice_StartChannel != NULL )
 	{
-		if( clgame.dllFuncs.pfnVoice_StartChannel( samples, data, entnum ))
+		if( clgame.dllFuncs.pfnVoice_StartChannel( samples, (byte *)data, entnum ))
 			return;
 	}
 
@@ -935,16 +1176,15 @@ static void Voice_StartChannel( uint samples, byte *data, int entnum )
 	{
 		// The raw mixer volume tops out at unity. Boost the decoded mono PCM
 		// here and saturate peaks before converting back to signed 16-bit.
-		int16_t *pcm = (int16_t *)data;
 		for( uint i = 0; i < samples; i++ )
 		{
-			const float amplified = pcm[i] * scale;
-			pcm[i] = (int16_t)bound( INT16_MIN, amplified, INT16_MAX );
+			const float amplified = data[i] * scale;
+			data[i] = (int16_t)bound( INT16_MIN, amplified, INT16_MAX );
 		}
 	}
 
 	SND_ForceInitMouth( entnum );
-	S_RawEntSamples( entnum, samples, voice.samplerate, voice.width, VOICE_PCM_CHANNELS, data, bound( 0, 255 * scale, 255 ), ATTN_NONE );
+	S_RawEntSamples( entnum, samples, voice.samplerate, voice.width, VOICE_PCM_CHANNELS, (byte *)data, bound( 0, 255 * scale, 255 ), ATTN_NONE );
 	Voice_Status( entnum, true );
 }
 
@@ -984,19 +1224,19 @@ void Voice_AddIncomingData( int ent, const byte *data, uint size, uint frames )
 {
 	const int playernum = ent - 1;
 	int samples = 0;
-	int ofs = 0;
+	uint ofs = 0;
 
-	if( !voice.initialized || !voice_enable.value )
+	if( !voice.initialized || !voice_enable.value || !data )
 		return;
 
 	if( voice.goldsrc )
 	{
-		samples = Voice_ProcessGSData( ent, (const uint8_t *)data, size );
+		samples = Voice_ProcessGSData( ent, data, size );
 	}
 	else
 	{
 		// Validate player index and decoder
-		if( playernum < 0 || playernum >= cl.maxclients || !voice.decoders[playernum] )
+		if( playernum < 0 || playernum >= cl.maxclients || playernum >= MAX_CLIENTS || !voice.decoders[playernum] )
 			return;
 
 		// decode frame by frame
@@ -1009,18 +1249,19 @@ void Voice_AddIncomingData( int ent, const byte *data, uint size, uint frames )
 			if( ofs + sizeof( uint16_t ) > size )
 				break;
 
-			compressed_size = *(const uint16_t *)( data + ofs );
+			compressed_size = Voice_ReadLE16( data + ofs );
 			ofs += sizeof( uint16_t );
 
-			// no frame data
-			if( ofs + compressed_size > size )
+			if( compressed_size > size - ofs || voice.frame_size == 0 ||
+				voice.frame_size > ARRAYSIZE( voice.decompress_buffer ) - (size_t)samples )
 				break;
 
 			frame_samples = opus_custom_decode( voice.decoders[playernum], data + ofs, compressed_size,
-							    (int16_t *)voice.decompress_buffer + samples, voice.frame_size );
+				voice.decompress_buffer + samples, voice.frame_size );
 
 			ofs += compressed_size;
-			samples += frame_samples;
+			if( frame_samples > 0 )
+				samples += frame_samples;
 		}
 	}
 

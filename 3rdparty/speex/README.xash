@@ -1,0 +1,6 @@
+Xiph.Org Speex 1.2.1
+https://downloads.xiph.org/releases/speex/speex-1.2.1.tar.gz
+
+The library sources and public headers are copied from the upstream release.
+speex_config_types.h supplies the fixed-width types for the Waf build.
+See COPYING for license terms.

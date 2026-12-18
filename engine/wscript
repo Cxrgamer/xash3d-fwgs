@@ -308,8 +308,19 @@ def build(bld):
 
 		# add client files
 		if not bld.env.DEDICATED:
+			speex = bld.srcnode.find_dir('3rdparty/speex')
+			vr12 = bld.srcnode.find_dir('3rdparty/vr12')
+			bld.stlib(target = 'speex_voice',
+				source = speex.ant_glob('libspeex/*.c'),
+				includes = [speex.find_dir('include')],
+				export_includes = [speex.find_dir('include')],
+				defines = ['FLOATING_POINT', 'EXPORT='],
+				use = 'M')
+			bld.stlib(target = 'vr12_voice', source = [vr12.find_node('vr12.c')],
+				export_includes = [vr12], use = 'M',
+				cflags = ['-ffp-contract=off'] if bld.env.CC_NAME in ('gcc', 'clang') else [])
 			source += bld.path.ant_glob('client/**/*.c')
-			libs += ['bzip2', 'mpg123', 'MultiEmulator', 'opus', 'opusfile', 'vorbis', 'vorbisfile']
+			libs += ['bzip2', 'mpg123', 'MultiEmulator', 'opus', 'opusfile', 'vorbis', 'vorbisfile', 'speex_voice', 'vr12_voice']
 
 			if bld.env.SAILFISH:
 				source += bld.path.ant_glob('platform/sailfish/*.c')

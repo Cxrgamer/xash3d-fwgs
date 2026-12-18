@@ -15436,120 +15436,15 @@ index 0000000..5e1d2e7
 +
 +#endif
 diff --git a/engine/client/sound/voice.c b/engine/client/sound/voice.c
-index c44345d..1d2d192 100644
+index fc32abe..4131aec 100644
 --- a/engine/client/sound/voice.c
 +++ b/engine/client/sound/voice.c
-@@ -20,6 +20,7 @@ GNU General Public License for more details.
+@@ -22,6 +22,8 @@
  #include "common.h"
  #include "client.h"
  #include "voice.h"
 +#include "silk/SKP_Silk_SDK_API.h"
++#define XASH_STEAM_VOICE_SILK 1
  #include "crclib.h"
  
  voice_state_t voice = { 0 };
-@@ -222,6 +223,11 @@ static void Voice_ShutdownOpusDecoder( void )
- 				opus_decoder_destroy( voice.gs_decoders[i] );
- 				voice.gs_decoders[i] = NULL;
- 			}
-+			if( voice.gs_silk_decoders[i] )
-+			{
-+				Mem_Free( voice.gs_silk_decoders[i] );
-+				voice.gs_silk_decoders[i] = NULL;
-+			}
- 		}
- 		else
- 		{
-@@ -677,6 +683,81 @@ static int Voice_ProcessGSData( int ent, const uint8_t *data, uint32_t size )
- 			opus_offset += frame_size;
- 		}
- 	}
-+	else if( vpc_type == GS_VPC_VDATA_SILK )
-+	{
-+		// Steam clients: sequence of [uint16 length][SILK payload], 0 is silence, 0xFFFF ends the data
-+		SKP_SILK_SDK_DecControlStruct ctrl;
-+		size_t silk_offset = 0;
-+
-+		if( !voice.gs_silk_decoders[ent - 1] )
-+		{
-+			SKP_int32 size = 0;
-+
-+			SKP_Silk_SDK_Get_Decoder_Size( &size );
-+			voice.gs_silk_decoders[ent - 1] = Mem_Calloc( host.mempool, size );
-+			SKP_Silk_SDK_InitDecoder( voice.gs_silk_decoders[ent - 1] );
-+		}
-+
-+		memset( &ctrl, 0, sizeof( ctrl ));
-+		ctrl.API_sampleRate = GS_DEFAULT_SAMPLE_RATE;
-+
-+		if( offset + data_len > size - sizeof( uint32_t ))
-+			data_len = size - sizeof( uint32_t ) - offset;
-+
-+		while( silk_offset + sizeof( uint16_t ) <= data_len )
-+		{
-+			uint16_t frame_size = LittleShort( *(uint16_t *)( data + offset + silk_offset ));
-+			silk_offset += sizeof( uint16_t );
-+
-+			if( frame_size == 0 )
-+			{
-+				if( samples + VOICE_DEFAULT_SILENCE_FRAME_SIZE > GS_MAX_DECOMPRESSED_SAMPLES )
-+					return 0;
-+				memset( ( (int16_t *)voice.decompress_buffer ) + samples, 0, VOICE_DEFAULT_SILENCE_FRAME_SIZE * sizeof( int16_t ));
-+				samples += VOICE_DEFAULT_SILENCE_FRAME_SIZE;
-+				continue;
-+			}
-+
-+			if( frame_size == 0xFFFF )
-+			{
-+				SKP_Silk_SDK_InitDecoder( voice.gs_silk_decoders[ent - 1] );
-+				break;
-+			}
-+
-+			if( silk_offset + frame_size > data_len )
-+			{
-+				Con_Printf( S_WARN "SILK frame size exceeds data length\n" );
-+				return 0;
-+			}
-+
-+			// one payload may hold several internal 20 ms frames
-+			int more = 0;
-+			int guard = 0;
-+			do
-+			{
-+				SKP_int16 out_samples = 0;
-+
-+				// a full frame at the output rate is at most 100 ms
-+				if( samples + GS_DEFAULT_SAMPLE_RATE / 10 > GS_MAX_DECOMPRESSED_SAMPLES )
-+				{
-+					Con_Printf( S_WARN "Voice buffer overflow\n" );
-+					return 0;
-+				}
-+
-+				if( SKP_Silk_SDK_Decode( voice.gs_silk_decoders[ent - 1], &ctrl, 0, data + offset + silk_offset,
-+					frame_size, ( (int16_t *)voice.decompress_buffer ) + samples, &out_samples ))
-+				{
-+					Con_Printf( S_WARN "SILK decode error\n" );
-+					return 0;
-+				}
-+
-+				samples += out_samples;
-+				more = ctrl.moreInternalDecoderFrames;
-+			} while( more && ++guard < 8 );
-+
-+			silk_offset += frame_size;
-+		}
-+	}
- 	else if( vpc_type == GS_VPC_VDATA_SILENCE )
- 	{
- 		size_t silence_samples = data_len / 2;
-diff --git a/engine/client/voice.h b/engine/client/voice.h
-index 69e0ec2..466459c 100644
---- a/engine/client/voice.h
-+++ b/engine/client/voice.h
-@@ -97,6 +97,7 @@ typedef struct voice_state_s
- 
- 	OpusEncoder *gs_encoder;
- 	OpusDecoder *gs_decoders[MAX_CLIENTS];
-+	void        *gs_silk_decoders[MAX_CLIENTS]; // Steam clients send SILK, created on demand
- 
- 	// audio info
- 	uint width;
