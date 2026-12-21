@@ -660,7 +660,7 @@ index 0000000..f76258f
 +	}
 +}
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
-index cda1fd94..f0db7ed8 100644
+index cda1fd94..ab83970f 100644
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
 @@ -64,6 +64,7 @@ CVAR_DEFINE_AUTO( cl_clockreset, "0.1", 0, "frametime delta maximum value before
@@ -680,7 +680,109 @@ index cda1fd94..f0db7ed8 100644
  CVAR_DEFINE_AUTO( hud_utf8, "0", FCVAR_ARCHIVE, "Use utf-8 encoding for hud text" );
  CVAR_DEFINE_AUTO( ui_renderworld, "0", FCVAR_ARCHIVE, "render world when UI is visible" );
  static CVAR_DEFINE_AUTO( cl_maxframetime, "0", 0, "set deadline timer for client rendering to catch freezes" );
-@@ -1190,6 +1193,92 @@ void CL_Drop( void )
+@@ -316,6 +319,85 @@ static void CL_CheckLogoChanged( void )
+ #endif
+ }
+ 
++/*
++===============
++CL_UpdateDownloadUI
++
++Gives the loading window of the menu what it shows while the files
++of the server are downloaded: file, speed, time left and files left
++===============
++*/
++static void CL_UpdateDownloadUI( void )
++{
++	static qboolean active;
++	static int total_files, last_bytes;
++	static double last_time;
++	static float speed; // KB/s
++	static string last_name;
++	string name;
++	char comment[96];
++	int done = 0, size = 0, secs = -1;
++	qboolean have_bytes;
++	const qboolean connecting = cls.state == ca_connecting || cls.state == ca_connected || cls.state == ca_validate;
++
++	// downloads while playing have no window
++	if( !connecting || cls.key_dest != key_menu || host.downloadcount <= 0 )
++	{
++		if( active )
++		{
++			active = false;
++			total_files = 0;
++
++			if( connecting && cls.key_dest == key_menu )
++				UI_ConnectionProgress_DownloadEnd();
++		}
++
++		return;
++	}
++
++	have_bytes = HTTP_GetProgress( name, sizeof( name ), &done, &size );
++	if( !have_bytes )
++		Q_strncpy( name, host.downloadfile, sizeof( name ));
++
++	if( !active )
++	{
++		active = true;
++		total_files = 0;
++		last_bytes = 0;
++		last_time = host.realtime;
++		speed = 0.0f;
++		last_name[0] = '\0';
++	}
++
++	total_files = Q_max( total_files, host.downloadcount );
++
++	if( Q_strcmp( name, last_name ))
++	{
++		// next file, the speed starts again
++		Q_strncpy( last_name, name, sizeof( last_name ));
++		last_bytes = done;
++		last_time = host.realtime;
++		speed = 0.0f;
++	}
++	else if( host.realtime - last_time >= 0.5 )
++	{
++		float now = ( done - last_bytes ) / 1024.0f / (float)( host.realtime - last_time );
++
++		speed = ( speed > 0.0f ) ? ( speed * 0.5f + now * 0.5f ) : now;
++		last_bytes = done;
++		last_time = host.realtime;
++	}
++
++	if( have_bytes && speed > 0.5f && size > done )
++		secs = (int)(( size - done ) / 1024.0f / speed ) + 1;
++
++	// seconds left, KB done, KB total, KB/s, files left. -1 when it is not known
++	Q_snprintf( comment, sizeof( comment ), "%d %d %d %d %d", secs,
++		have_bytes ? done / 1024 : -1, have_bytes ? size / 1024 : -1, (int)speed, host.downloadcount );
++
++	UI_ConnectionProgress_Download( name, "", NULL, total_files - host.downloadcount, total_files, comment );
++}
++
+ /*
+ ===============
+ CL_CheckClientState
+@@ -326,9 +408,15 @@ with new cls.state
+ */
+ static void CL_CheckClientState( void )
+ {
++	CL_UpdateDownloadUI();
++
+ 	// first update is the pre-final signon stage
+ 	if(( cls.state == ca_connected || cls.state == ca_validate ) && ( cls.signon == SIGNONS ))
+ 	{
++		// the loading window was kept open, now the game is shown
++		if( !cl.background && !cls.demoplayback && cls.key_dest == key_menu )
++			UI_SetActiveMenu( false );
++
+ 		cls.state = ca_active;
+ 		cls.changelevel = false;		// changelevel is done
+ 		cls.changedemo = false;		// changedemo is done
+@@ -1190,6 +1278,92 @@ void CL_Drop( void )
  	CL_Disconnect();
  }
  
@@ -773,7 +875,7 @@ index cda1fd94..f0db7ed8 100644
  static void CL_GetCDKey( char *protinfo, size_t protinfosize )
  {
  	byte hash[16] = { 0 };
-@@ -1392,7 +1481,7 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
+@@ -1392,7 +1566,7 @@ static void CL_SendBandwidthTest( netadr_t to, qboolean start )
  
  	cls.max_fragment_size = CL_GetTestFragmentSize();
  	Con_Printf( "Connecting to %s... (retry #%i, test #%i)\n",
@@ -782,7 +884,7 @@ index cda1fd94..f0db7ed8 100644
  
  	Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_BANDWIDTHTEST " %i %i %i\n",
  	    PROTOCOL_VERSION, cls.max_fragment_size, cls.bandwidth_test.challenge );
-@@ -1408,7 +1497,9 @@ static void CL_SendGetChallenge( netadr_t to )
+@@ -1408,7 +1582,9 @@ static void CL_SendGetChallenge( netadr_t to )
  
  static void CL_MasterPoolFrame( void );
  static qboolean CL_MasterCacheReplay( void );
@@ -793,7 +895,7 @@ index cda1fd94..f0db7ed8 100644
  static void CL_QueryQueueReset( void );
  
  /*
-@@ -1464,7 +1555,7 @@ static void CL_CheckForResend( void )
+@@ -1464,7 +1640,7 @@ static void CL_CheckForResend( void )
  
  	if( res == NET_EAI_NONAME )
  	{
@@ -802,7 +904,7 @@ index cda1fd94..f0db7ed8 100644
  		return;
  	}
  
-@@ -1481,7 +1572,7 @@ static void CL_CheckForResend( void )
+@@ -1481,7 +1657,7 @@ static void CL_CheckForResend( void )
  		if( cls.bandwidth_test.retry >= CL_TEST_RETRIES )
  		{
  			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
@@ -811,7 +913,7 @@ index cda1fd94..f0db7ed8 100644
  			return;
  		}
  
-@@ -1493,7 +1584,7 @@ static void CL_CheckForResend( void )
+@@ -1493,7 +1669,7 @@ static void CL_CheckForResend( void )
  		if( cls.connect_retry >= CL_CONNECTION_RETRIES )
  		{
  			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
@@ -820,7 +922,7 @@ index cda1fd94..f0db7ed8 100644
  			return;
  		}
  
-@@ -1516,7 +1607,7 @@ static void CL_CheckForResend( void )
+@@ -1516,7 +1692,7 @@ static void CL_CheckForResend( void )
  	}
  	else if( !cls.broker_wait )
  	{
@@ -829,7 +931,7 @@ index cda1fd94..f0db7ed8 100644
  		CL_SendGetChallenge( adr );
  	}
  }
-@@ -1568,9 +1659,8 @@ static void CL_Connect_f( void )
+@@ -1568,9 +1744,8 @@ static void CL_Connect_f( void )
  	Con_Printf( "server %s\n", server );
  	CL_Disconnect();
  
@@ -841,7 +943,7 @@ index cda1fd94..f0db7ed8 100644
  
  	cls.state = ca_connecting;
  	cls.net_protocol = proto;
-@@ -1843,6 +1933,9 @@ void CL_Disconnect( void )
+@@ -1843,6 +2018,9 @@ void CL_Disconnect( void )
  	cls.signon = 0;
  	cls.net_protocol = PROTO_CURRENT;
  
@@ -851,7 +953,7 @@ index cda1fd94..f0db7ed8 100644
  	// back to menu in non-developer mode
  	if( host_developer.value || cls.key_dest == key_menu )
  		return;
-@@ -1922,18 +2015,36 @@ static void CL_InternetServers_f( void )
+@@ -1922,18 +2100,36 @@ static void CL_InternetServers_f( void )
  	Q_strncpy( cls.internetservers_customfilter, Cmd_Argv( 1 ), sizeof( cls.internetservers_customfilter ));
  
  	CL_QueryQueueReset();
@@ -896,7 +998,7 @@ index cda1fd94..f0db7ed8 100644
  	}
  
  	// the key is dead extension, keep for compatibility until we use UDP based master server protocol
-@@ -2029,11 +2140,10 @@ static void CL_Retry_f( void )
+@@ -2029,11 +2225,10 @@ static void CL_Retry_f( void )
  
  	NET_Config( true, !cl_nat.value ); // allow remote
  
@@ -910,7 +1012,7 @@ index cda1fd94..f0db7ed8 100644
  
  	cls.state = ca_connecting;
  	cls.connect_time = MAX_HEARTBEAT; // CL_CheckForResend() will fire immediately
-@@ -2530,6 +2640,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
+@@ -2530,6 +2725,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
  
  	// tell mainui about server
  	UI_AddServerToList( from, s );
@@ -918,7 +1020,20 @@ index cda1fd94..f0db7ed8 100644
  	CL_ServerQueryComplete( from );
  
  	// now process NetAPI requst
-@@ -3025,18 +3136,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
+@@ -2943,7 +3139,11 @@ static void CL_ClientConnect( connprotocol_t proto, const char *c, netadr_t from
+ 	}
+ 
+ 	CL_Reconnect( true );
+-	UI_SetActiveMenu( cl.background );
++
++	// the loading window of the menu stays until the game starts,
++	// otherwise the console is drawn full screen in its place
++	if( cl.background || cls.key_dest != key_menu )
++		UI_SetActiveMenu( cl.background );
+ }
+ 
+ static void CL_Print( const char *c, const char *args, netadr_t from, sizebuf_t *msg )
+@@ -3025,18 +3225,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
  	if( msg != NULL && !Q_strcmp( c, S2C_ERRORMSG ))
  	{
  		const char *s = MSG_ReadString( msg );
@@ -941,7 +1056,7 @@ index cda1fd94..f0db7ed8 100644
  	}
  
  	// in case we're in console or it's classic mainui which doesn't support messageboxes
-@@ -3057,11 +3168,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
+@@ -3057,11 +3257,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
  	if( !CL_IsFromConnectingServer( from ))
  		return;
  
@@ -956,7 +1071,7 @@ index cda1fd94..f0db7ed8 100644
  }
  
  /*
-@@ -3124,37 +3236,75 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
+@@ -3124,37 +3325,75 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
  =================
  Server cache
  
@@ -1047,7 +1162,7 @@ index cda1fd94..f0db7ed8 100644
  
  		list[n++] = list[i];
  	}
-@@ -3162,88 +3312,204 @@ static int CL_MasterDedupe( netadr_t *list, int count )
+@@ -3162,88 +3401,204 @@ static int CL_MasterDedupe( netadr_t *list, int count )
  	return n;
  }
  
@@ -1112,13 +1227,10 @@ index cda1fd94..f0db7ed8 100644
  
 -	for( i = 0; i < n; i++ )
 +	for( i = 0; i < cl_master_cache.count; i++ )
- 	{
--		byte *p = buf + sizeof( hdr ) + i * 6;
++	{
 +		byte *p = buf + sizeof( hdr ) + i * CL_MASTER_CACHE_ENTRY;
 +		const cl_cache_entry_t *e = &cl_master_cache.list[i];
- 
--		memcpy( p, tmp[i].ip, 4 );
--		memcpy( p + 4, &tmp[i].port, 2 );
++
 +		memcpy( p, e->ip, 4 );
 +		memcpy( p + 4, &e->port, 2 );
 +		p[6] = e->misses;
@@ -1133,11 +1245,14 @@ index cda1fd94..f0db7ed8 100644
 +	Q_snprintf( tmpname, sizeof( tmpname ), "%s.tmp", name );
 +
 +	if( FS_WriteFile( tmpname, buf, size ))
-+	{
+ 	{
+-		byte *p = buf + sizeof( hdr ) + i * 6;
 +		if( !FS_Rename( tmpname, name ))
 +		{
 +			FS_Delete( name );
-+
+ 
+-		memcpy( p, tmp[i].ip, 4 );
+-		memcpy( p + 4, &tmp[i].port, 2 );
 +			if( !FS_Rename( tmpname, name ))
 +			{
 +				// can't replace it, write it in place then
@@ -1232,10 +1347,10 @@ index cda1fd94..f0db7ed8 100644
  		Mem_Free( buf );
 -		return;
 -	}
--
+ 
 -	memcpy( hdr, buf, sizeof( hdr ));
 -	n = (int)hdr[3];
- 
+-
 -	if( hdr[0] != CL_MASTER_CACHE_MAGIC || hdr[1] != 1 || n < 0 || n > CL_MASTER_POOL_MAX ||
 -		size < (fs_offset_t)( sizeof( hdr ) + n * 6 ) ||
 -		(int64_t)time( NULL ) - (int64_t)hdr[2] > CL_MASTER_CACHE_MAXAGE )
@@ -1292,7 +1407,7 @@ index cda1fd94..f0db7ed8 100644
  }
  
  /*
-@@ -3255,45 +3521,120 @@ Query the remembered servers again. Returns false if there are none.
+@@ -3255,45 +3610,120 @@ Query the remembered servers again. Returns false if there are none.
  */
  static qboolean CL_MasterCacheReplay( void )
  {
@@ -1310,19 +1425,19 @@ index cda1fd94..f0db7ed8 100644
 +	for( i = 0; i < cl_master_cache.count; i++ )
 +	{
 +		netadr_t adr = { 0 };
- 
--	for( i = 0; i < n; i++ )
--		CL_QueryQueueAdd( tmp[i] );
++
 +		memcpy( adr.ip, cl_master_cache.list[i].ip, sizeof( adr.ip ));
 +		adr.port = cl_master_cache.list[i].port;
 +		NET_NetadrSetType( &adr, NA_IP );
  
--	Con_Printf( "Showing %i servers found last time\n", n );
+-	for( i = 0; i < n; i++ )
+-		CL_QueryQueueAdd( tmp[i] );
 +		CL_QueryQueueAdd( adr );
 +	}
 +
 +	cl_master_cache.last_send = host.realtime;
-+
+ 
+-	Con_Printf( "Showing %i servers found last time\n", n );
 +	Con_Printf( "Showing %i servers found last time\n", cl_master_cache.count );
  	return true;
  }
@@ -1431,7 +1546,7 @@ index cda1fd94..f0db7ed8 100644
  }
  
  /*
-@@ -3310,15 +3651,20 @@ static void CL_MasterPoolFrame( void )
+@@ -3310,15 +3740,20 @@ static void CL_MasterPoolFrame( void )
  
  	CL_ServerQueryRetry();
  
@@ -1458,7 +1573,7 @@ index cda1fd94..f0db7ed8 100644
  
  	if( !cl_master_pool.started )
  	{
-@@ -3333,6 +3679,8 @@ static void CL_MasterPoolFrame( void )
+@@ -3333,6 +3768,8 @@ static void CL_MasterPoolFrame( void )
  	budget = (int)( CL_QUERY_RATE * host.frametime ) + 1;
  	budget = Q_min( Q_max( budget, 10 ), 80 );
  
@@ -1467,7 +1582,7 @@ index cda1fd94..f0db7ed8 100644
  	while( budget-- > 0 && cl_master_pool.pos < cl_master_pool.count )
  		NET_QueryServerByAddress( cl_master_pool.list[cl_master_pool.pos++], PROTO_GOLDSRC );
  }
-@@ -3719,7 +4067,7 @@ static void CL_ReadPackets( void )
+@@ -3719,7 +4156,7 @@ static void CL_ReadPackets( void )
  		if( host.realtime - cls.netchan.last_received > cl_timeout.value )
  		{
  			Con_Printf( "\nServer connection timed out.\n" );
@@ -1476,7 +1591,7 @@ index cda1fd94..f0db7ed8 100644
  			return;
  		}
  	}
-@@ -4350,6 +4698,7 @@ static void CL_InitLocal( void )
+@@ -4350,6 +4787,7 @@ static void CL_InitLocal( void )
  	Cvar_RegisterVariable( &cl_dlmax );
  	Cvar_RegisterVariable( &cl_upmax );
  	Cvar_RegisterVariable( &cl_nat );
@@ -1484,7 +1599,7 @@ index cda1fd94..f0db7ed8 100644
  	Cvar_RegisterVariable( &rate );
  	Cvar_RegisterVariable( &topcolor );
  	Cvar_RegisterVariable( &bottomcolor );
-@@ -4374,6 +4723,7 @@ static void CL_InitLocal( void )
+@@ -4374,6 +4812,7 @@ static void CL_InitLocal( void )
  	Cvar_RegisterVariable( &cl_fixtimerate );
  	Cvar_RegisterVariable( &hud_fontscale );
  	Cvar_RegisterVariable( &hud_fontrender );
@@ -2782,7 +2897,7 @@ index 65d340ce..f6d3e4e4 100644
  }
  
 diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
-index 74d1a445..896da078 100644
+index 74d1a445..b1610caa 100644
 --- a/engine/client/parse/cl_parse.c
 +++ b/engine/client/parse/cl_parse.c
 @@ -814,6 +814,9 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
@@ -2795,7 +2910,20 @@ index 74d1a445..896da078 100644
  	// parse protocol version number
  	i = MSG_ReadLong( msg );
  	if( i != required_version ) // GoldSrc protocol version is 48, same as Xash3D 48
-@@ -2638,7 +2641,7 @@ void CL_ParseServerMessage( sizebuf_t *msg )
+@@ -943,7 +946,11 @@ static void CL_ParseServerData( sizebuf_t *msg, connprotocol_t proto )
+ 	}
+ 
+ 	if( !cls.changedemo )
+-		UI_SetActiveMenu( cl.background );
++	{
++		// keep the loading window of the menu until the game starts
++		if( cl.background || cls.key_dest != key_menu )
++			UI_SetActiveMenu( cl.background );
++	}
+ 	else if( !cls.demoplayback )
+ 		Key_SetKeyDest( key_menu );
+ 
+@@ -2638,7 +2645,7 @@ void CL_ParseServerMessage( sizebuf_t *msg )
  		switch( cmd )
  		{
  		case svc_disconnect:
@@ -3666,7 +3794,7 @@ index 06fd730b..cc983e01 100644
  ====================
  NET_Init
 diff --git a/engine/common/net_ws.h b/engine/common/net_ws.h
-index d7cbec47..eaf95e9c 100644
+index d7cbec47..79b03c4c 100644
 --- a/engine/common/net_ws.h
 +++ b/engine/common/net_ws.h
 @@ -85,6 +85,7 @@ static inline qboolean NET_IsLocalAddress( netadr_t adr )
@@ -3677,6 +3805,14 @@ index d7cbec47..eaf95e9c 100644
  
  #if !XASH_DEDICATED
  size_t CL_GetSplitSize( void );
+@@ -99,6 +100,7 @@ void HTTP_Shutdown( void );
+ void HTTP_ResetProcessState( void );
+ void HTTP_Init( void );
+ void HTTP_Run( void );
++qboolean HTTP_GetProgress( char *name, size_t namelen, int *downloaded, int *size );
+ 
+ typedef void ( *http_memory_cb_t )( const char *url, qboolean success, const byte *data, size_t size, void *userdata );
+ qboolean HTTP_GetToMemory( const char *url, http_memory_cb_t cb, void *userdata );
 diff --git a/engine/server/sv_client.c b/engine/server/sv_client.c
 index 3bf32ac9..3dc42bcb 100644
 --- a/engine/server/sv_client.c
@@ -4280,3 +4416,83 @@ diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
  	Mem_FreePool( &touch.mempool );
  }
  
+diff --git a/engine/common/http/net_http_xash.c b/engine/common/http/net_http_xash.c
+index 2f26bd93..961abf41 100644
+--- a/engine/common/http/net_http_xash.c
++++ b/engine/common/http/net_http_xash.c
+@@ -118,6 +118,7 @@ typedef struct httpserver_s
+ 	char path[MAX_SYSPATH];
+ 	qboolean secure;
+ 	qboolean resolved;
++	qboolean resolve_ipv6; // no IPv4 address found, the IPv6 one is tried
+ 	struct sockaddr_storage addr;
+ 	struct httpserver_s *next;
+ } httpserver_t;
+@@ -351,7 +352,9 @@ static int HTTP_FileResolveNS( httpfile_t *file )
+ 
+ 	memset( &file->addr, 0, sizeof( file->addr ));
+ 
+-	net_gai_state_t res = NET_StringToSockaddr( file->server->host, &file->addr, true, AF_UNSPEC );
++	// IPv4 first. A lot of networks (mobile ones above all) resolve an IPv6 address
++	// but have no route to it, and the connection fails with error 113 (no route to host)
++	net_gai_state_t res = NET_StringToSockaddr( file->server->host, &file->addr, true, file->server->resolve_ipv6 ? AF_INET6 : AF_INET );
+ 
+ 	switch( file->addr.ss_family )
+ 	{
+@@ -369,6 +372,13 @@ static int HTTP_FileResolveNS( httpfile_t *file )
+ 		return 0;
+ 	}
+ 
++	if( res == NET_EAI_NONAME && !file->server->resolve_ipv6 )
++	{
++		// the host has no IPv4 address, look for an IPv6 one in the next frame
++		file->server->resolve_ipv6 = true;
++		return 0;
++	}
++
+ 	if( res == NET_EAI_NONAME )
+ 	{
+ 		Con_Printf( S_ERROR "failed to resolve server address for %s!\n", file->server->host );
+@@ -517,7 +527,11 @@ static int HTTP_FileWaitConnect( httpfile_t *file )
+ 
+ 	if( err != 0 )
+ 	{
++#if !XASH_WIN32
++		Con_Printf( S_ERROR "cannot connect to server: %s (error %d)\n", strerror( err ), err );
++#else
+ 		Con_Printf( S_ERROR "cannot connect to server: error %d\n", err );
++#endif
+ 		HTTP_FreeFile( file, true );
+ 		return 0;
+ 	}
+@@ -1243,6 +1257,30 @@ static int HTTP_FileProcessStream( httpfile_t *curfile )
+ 	return 0; // don't block
+ }
+ 
++/*
++==============
++HTTP_GetProgress
++
++The file that is being downloaded now, for the loading window.
++Returns false when no file with a known size is in progress
++==============
++*/
++qboolean HTTP_GetProgress( char *name, size_t namelen, int *downloaded, int *size )
++{
++	for( httpfile_t *file = http.first_file; file; file = file->next )
++	{
++		if( file->to_memory || file->size <= 0 || file->pfn_process == HTTP_FileFree )
++			continue;
++
++		Q_strncpy( name, file->path, namelen );
++		*downloaded = file->downloaded;
++		*size = file->size;
++		return true;
++	}
++
++	return false;
++}
++
+ /*
+ ==============
+ HTTP_Run

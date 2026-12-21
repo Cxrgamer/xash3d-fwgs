@@ -143,10 +143,10 @@ index 5a0c3e1..4f0f293 100644
  
  #define BUTTON_NOFOCUS	0
 diff --git a/MenuStrings.cpp b/MenuStrings.cpp
-index f72f2cf..fa5229b 100644
+index f72f2cf..0d05672 100644
 --- a/MenuStrings.cpp
 +++ b/MenuStrings.cpp
-@@ -481,6 +481,616 @@ static void Localize_InitLanguage( const char *language )
+@@ -481,6 +481,620 @@ static void Localize_InitLanguage( const char *language )
  	Localize_AddToDictionary( gamedir,  language );
  }
  
@@ -269,6 +269,10 @@ index f72f2cf..fa5229b 100644
 +		{ "Multiplayer", "Multiplayer", "Multijugador", "Multijogador", "Сетевая игра" },
 +		{ "Quit", "Quit", "Salir", "Sair", "Выход" },
 +		{ "Loading...", "Loading...", "Cargando...", "Carregando...", "Загрузка..." },
++		{ "Verifying and downloading resources...", "Verifying and downloading resources...", "Verificando y descargando recursos...", "Verificando e baixando recursos...", "Проверка и загрузка ресурсов..." },
++		{ "%d seconds remaining", "%d seconds remaining", "%d segundos restantes", "%d segundos restantes", "Осталось секунд: %d" },
++		{ "%.1f/%.1f MB [%d kb/s]", "%.1f/%.1f MB [%d kb/s]", "%.1f/%.1f MB [%d kb/s]", "%.1f/%.1f MB [%d kb/s]", "%.1f/%.1f МБ [%d кБ/с]" },
++		{ "Remaining files: %d", "Remaining files: %d", "Archivos restantes: %d", "Arquivos restantes: %d", "Осталось файлов: %d" },
 +		{ "Check the Internet for updates?", "Check the Internet for updates?", "¿Buscar actualizaciones en Internet?", "Buscar atualizações na Internet?", "Проверить обновления в Интернете?" },
 +		{ "Language", "Language", "Idioma", "Idioma", "Язык" },
 +		{ "Restart the game to apply the language.", "Restart the game to apply the language.", "Reinicia el juego para aplicar el idioma.", "Reinicie o jogo para aplicar o idioma.", "Перезапустите игру, чтобы сменить язык." },
@@ -763,7 +767,7 @@ index f72f2cf..fa5229b 100644
  static void Localize_Init( void )
  {
  	EngFuncs::ClientCmd( true, "exec mainui.cfg\n" );
-@@ -508,6 +1118,9 @@ static void Localize_Init( void )
+@@ -508,6 +1122,9 @@ static void Localize_Init( void )
  	if( language[0] && strcmp( language, "english" ))
  		Localize_InitLanguage( language );
  
@@ -6119,7 +6123,7 @@ index 6e0a981..b0ff255 100644
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/ConnectionProgress.cpp b/menus/ConnectionProgress.cpp
-index 3581908..451becf 100644
+index 3581908..54ebcb2 100644
 --- a/menus/ConnectionProgress.cpp
 +++ b/menus/ConnectionProgress.cpp
 @@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -6144,16 +6148,47 @@ index 3581908..451becf 100644
  		m_iState = STATE_CONNECTING;
  	}
  	void HandleStufftext( float flProgress, const char *pszText )
-@@ -71,7 +75,7 @@ public:
+@@ -68,12 +72,36 @@ public:
+ 	}
+ 	void HandleDownload( const char *pszFileName, const char *pszServerName, int iCurrent, int iTotal, const char *comment )
+ 	{
++		int secs = -1, doneKB = -1, totalKB = -1, speedKB = 0, left = 0;
++
  		if( strstr( pszFileName, ".bsp" ) )
  			uiStatic.needMapListUpdate = true;
- 		snprintf( sDownloadString, sizeof( sDownloadString ) - 1, L( "Downloading %s \nfrom %s" ), pszFileName, pszServerName );
+-		snprintf( sDownloadString, sizeof( sDownloadString ) - 1, L( "Downloading %s \nfrom %s" ), pszFileName, pszServerName );
 -		snprintf( sCommonString, sizeof( sCommonString ) - 1, "%d of %d %s", iCurrent + 1, iTotal, comment );
-+		snprintf( sCommonString, sizeof( sCommonString ) - 1, L( "%d of %d %s" ), iCurrent + 1, iTotal, comment );
++
++		// the engine sends: seconds left, KB done, KB total, KB/s, files left (-1 = unknown)
++		if( comment )
++			sscanf( comment, "%d %d %d %d %d", &secs, &doneKB, &totalKB, &speedKB, &left );
++
++		SetCommonText( L( "Verifying and downloading resources..." ) );
++		Q_strncpy( sDownloadString, pszFileName, sizeof( sDownloadString ) );
++
++		if( secs >= 0 )
++			snprintf( sTimeString, sizeof( sTimeString ), L( "%d seconds remaining" ), secs );
++		else
++			sTimeString[0] = '\0';
++
++		sInfoString[0] = '\0';
++		if( doneKB >= 0 && totalKB > 0 )
++		{
++			snprintf( sInfoString, sizeof( sInfoString ), L( "%.1f/%.1f MB [%d kb/s]" ), doneKB / 1024.0f, totalKB / 1024.0f, speedKB );
++			strncat( sInfoString, " | ", sizeof( sInfoString ) - strlen( sInfoString ) - 1 );
++		}
++
++		char remaining[64];
++		snprintf( remaining, sizeof( remaining ), L( "Remaining files: %d" ), left );
++		strncat( sInfoString, remaining, sizeof( sInfoString ) - strlen( sInfoString ) - 1 );
++
  		m_iState = STATE_DOWNLOAD;
- 		commonProgress.SetValue( (float)iCurrent/iTotal +  0.01f / iTotal * EngFuncs::GetCvarFloat("scr_download") );
+-		commonProgress.SetValue( (float)iCurrent/iTotal +  0.01f / iTotal * EngFuncs::GetCvarFloat("scr_download") );
++		commonProgress.SetValue( iTotal > 0 ? (float)iCurrent / iTotal + 0.01f / iTotal * EngFuncs::GetCvarFloat( "scr_download" ) : 0.0f );
  	}
-@@ -91,6 +95,7 @@ public:
+ 	void HandleConnect( const char *pszText )
+ 	{
+@@ -91,6 +119,7 @@ public:
  		}
  
  		commonProgress.LinkCvar( "scr_loading", 0, 100 );
@@ -6161,7 +6196,7 @@ index 3581908..451becf 100644
  	}
  
  	void SetCommonText( const char *pszText )
-@@ -98,46 +103,31 @@ public:
+@@ -98,46 +127,37 @@ public:
  		Q_strncpy( sCommonString, pszText, sizeof( sCommonString ) );
  		// snprintf( sCommonString, sizeof( sCommonString ) - 1, "%s", pszText );
  	}
@@ -6192,7 +6227,9 @@ index 3581908..451becf 100644
 -	CMenuBackgroundBitmap background;
 +	cs16::CSLabel title;
 +	cs16::CSLabel commonText;
-+	cs16::CSLabel downloadText;
++	cs16::CSLabel downloadText; // file name
++	cs16::CSLabel timeText;
++	cs16::CSLabel infoText;
  	CMenuProgressBar commonProgress;
  	CMenuProgressBar downloadProgress;
 -	CMenuPicButton consoleButton;
@@ -6206,19 +6243,23 @@ index 3581908..451becf 100644
 +	cs16::CSButton disconnectButton; // "Cancel"
 +	cs16::CSButton skipButton;
 +	bool m_bOpen;
++	bool m_bLayoutDownload; // the layout the window was built with
  	char sDownloadString[512];
  	char sCommonString[512];
++	char sTimeString[96];
++	char sInfoString[192];
  };
  
  CMenuConnectionProgress::CMenuConnectionProgress() : CMenuBaseWindow( "ConnectionProgress" )
  {
 -	sDownloadString[0] = sCommonString[0] = sTitleString[0] = '\0';
-+	sDownloadString[0] = sCommonString[0] = '\0';
++	sDownloadString[0] = sCommonString[0] = sTimeString[0] = sInfoString[0] = '\0';
 +	m_bOpen = false;
++	m_bLayoutDownload = false;
  	m_iSource = SOURCE_CONSOLE;
  	m_iState = STATE_NONE;
  	szName = "ConnectionProgress";
-@@ -147,22 +137,29 @@ bool CMenuConnectionProgress::KeyDown( int key )
+@@ -147,22 +167,33 @@ bool CMenuConnectionProgress::KeyDown( int key )
  {
  	if( UI::Key::IsEscape( key ))
  	{
@@ -6242,6 +6283,10 @@ index 3581908..451becf 100644
  
 +void CMenuConnectionProgress::Open( void )
 +{
++	// called with every update of the download, the window is built only once
++	if( m_bOpen && IsVisible() )
++		return;
++
 +	m_bOpen = true;
 +	Show();
 +}
@@ -6258,7 +6303,7 @@ index 3581908..451becf 100644
  void CMenuConnectionProgress::HandleDisconnect( void )
  {
  	if( m_iState == STATE_NONE )
-@@ -174,29 +171,18 @@ void CMenuConnectionProgress::HandleDisconnect( void )
+@@ -174,29 +205,14 @@ void CMenuConnectionProgress::HandleDisconnect( void )
  		return;
  	}
  
@@ -6282,10 +6327,6 @@ index 3581908..451becf 100644
 -		}
 -	}
 -	
-+	// the engine reconnects after the download is over, keep the window
-+	if( m_iState == STATE_DOWNLOAD )
-+		return;
-+
 +	// only close the window: error messages are shown by a message box,
 +	// so we must not open (and cover it with) other menus here
 +	Close();
@@ -6297,7 +6338,7 @@ index 3581908..451becf 100644
  	VidInit();
  }
  
-@@ -206,111 +192,93 @@ void CMenuConnectionProgress::Disconnect()
+@@ -206,111 +222,110 @@ void CMenuConnectionProgress::Disconnect()
  	{
  		EngFuncs::ClientCmd( true, "http_clear\n" );
  		m_iState = STATE_CONNECTING;
@@ -6348,10 +6389,12 @@ index 3581908..451becf 100644
 -	skipButton.bEnableTransitions = false;
  
 -	downloadText.iFlags = commonText.iFlags = QMF_INACTIVE;
-+	commonText.col = downloadText.col = cs16::CS_DIM;
-+	commonText.align = downloadText.align = QM_TOP | QM_LEFT;
++	commonText.col = downloadText.col = timeText.col = infoText.col = cs16::CS_DIM;
++	commonText.align = downloadText.align = timeText.align = infoText.align = QM_TOP | QM_LEFT;
  	downloadText.szName = sDownloadString;
  	commonText.szName = sCommonString;
++	timeText.szName = sTimeString;
++	infoText.szName = sInfoString;
  
  	downloadProgress.LinkCvar( "scr_download", 0.0f, 100.0f );
 +	commonProgress.LinkCvar( "scr_loading", 0.0f, 100.0f );
@@ -6360,15 +6403,18 @@ index 3581908..451becf 100644
 -	AddItem( background );
 -	AddItem( consoleButton );
 -	AddItem( disconnectButton );
-+	AddItem( title );
-+	AddItem( commonText );
-+	AddItem( downloadText );
- 	AddItem( downloadProgress );
- 	AddItem( commonProgress );
--	AddItem( title );
- 	AddItem( skipButton );
+-	AddItem( downloadProgress );
+-	AddItem( commonProgress );
+ 	AddItem( title );
+-	AddItem( skipButton );
 -	AddItem( downloadText );
--	AddItem( commonText );
+ 	AddItem( commonText );
++	AddItem( commonProgress );
++	AddItem( downloadText );
++	AddItem( timeText );
++	AddItem( downloadProgress );
++	AddItem( infoText );
++	AddItem( skipButton );
 +	AddItem( disconnectButton );
  }
  
@@ -6379,12 +6425,16 @@ index 3581908..451becf 100644
 -	int cursor = dlg_h;
 -
 -	SetRect( DLG_X + 192, dlg_y, 640, dlg_h );
-+	const int dlg_w = 640;
-+	const int dlg_h = ( m_iState == STATE_DOWNLOAD ) ? 214 : 150;
++	const bool dl = ( m_iState == STATE_DOWNLOAD );
++	const int dlg_w = 560;
++	const int dlg_h = dl ? 216 : 150;
 +	const int dlg_x = ( uiStatic.width - dlg_w ) / 2;
 +	const int dlg_y = 768 / 2 - dlg_h / 2;
-+	const int m = 14; // margin
++	const int m = 16; // margin
++	const int btn_w = 110, btn_h = 30;
 +	int cursor = 10;
++
++	m_bLayoutDownload = dl;
 +
 +	SetRect( dlg_x, dlg_y, dlg_w, dlg_h );
  	pos.x += uiStatic.xOffset;
@@ -6392,68 +6442,77 @@ index 3581908..451becf 100644
  
  	title.SetCharSize( QM_DEFAULTFONT );
 -	title.SetRect( 0, 16, 640, 20 );
++	title.align = QM_LEFT;
 +	title.SetRect( m, cursor, dlg_w - m * 2, 24 );
-+	cursor += 32;
++	cursor += 36;
  
 -	cursor -= 44;
 -	consoleButton.SetRect( 188, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
 -	disconnectButton.SetRect( 338, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
--
++	commonText.SetCharSize( QM_SMALLFONT );
++	commonText.SetRect( m, cursor, dlg_w - m * 2, 22 );
++	cursor += 26;
+ 
 -	if( gpGlobals->developer )
 -		consoleButton.Hide();
-+	if( m_iState == STATE_DOWNLOAD )
-+	{
-+		downloadText.Show();
-+		downloadText.SetCharSize( QM_SMALLFONT );
-+		downloadText.SetRect( m, cursor, dlg_w - m * 2, 40 );
-+		cursor += 44;
++	commonProgress.SetRect( m, cursor, dlg_w - m * 2, 24 );
++	cursor += 24 + 10;
  
 -	cursor -= 30;
 -	commonProgress.SetRect( 20, cursor, 600, 20 );
-+		downloadProgress.Show();
-+		downloadProgress.SetRect( m, cursor, dlg_w - m * 2, 20 );
-+		cursor += 28;
-+	}
-+	else
++	if( dl )
 +	{
-+		downloadProgress.Hide();
-+		downloadText.Hide();
-+	}
++		// the file that is downloading: its name, the time left, its own bar and the cancel button
++		downloadText.Show();
++		downloadText.SetCharSize( QM_SMALLFONT );
++		downloadText.SetRect( m, cursor, dlg_w - m * 2, 22 );
++		cursor += 22;
  
 -	cursor -= 50;
- 	commonText.SetCharSize( QM_SMALLFONT );
+-	commonText.SetCharSize( QM_SMALLFONT );
 -	commonText.SetRect( 20, cursor, 500, 40 );
-+	commonText.SetRect( m, cursor, dlg_w - m * 2, 22 );
-+	cursor += 26;
-+
-+	commonProgress.SetRect( m, cursor, dlg_w - m * 2, 22 );
-+	cursor += 22 + 12;
++		timeText.Show();
++		timeText.SetCharSize( QM_SMALLFONT );
++		timeText.SetRect( m, cursor, dlg_w - m * 2, 22 );
++		cursor += 26;
  
-+	const int btn_w = 110, btn_h = 30;
-+	disconnectButton.SetRect( dlg_w - m - btn_w, cursor, btn_w, btn_h );
- 	if( m_iState == STATE_DOWNLOAD )
- 	{
+-	if( m_iState == STATE_DOWNLOAD )
+-	{
 -		cursor -= 30;
--		downloadProgress.Show();
+ 		downloadProgress.Show();
 -		downloadProgress.SetRect( 20, cursor, 500, 20 );
 -		skipButton.SetRect( 540, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
- 		skipButton.Show();
--
+-		skipButton.Show();
++		downloadProgress.SetRect( m, cursor, dlg_w - m * 3 - btn_w, 24 );
++		disconnectButton.SetRect( dlg_w - m - btn_w, cursor - 3, btn_w, btn_h );
++		cursor += 24 + 8;
+ 
 -		cursor -= 50;
 -		downloadText.Show();
 -		downloadText.SetCharSize( QM_SMALLFONT );
 -		downloadText.SetRect( 20, cursor, 500, 40 );
-+		skipButton.SetRect( dlg_w - m - btn_w * 2 - 8, cursor, btn_w, btn_h );
++		infoText.Show();
++		infoText.SetCharSize( QM_SMALLFONT );
++		infoText.SetRect( m, cursor, dlg_w - m * 2, 22 );
++
++		skipButton.Show();
++		skipButton.SetCharSize( QM_SMALLFONT );
++		skipButton.SetRect( dlg_w - m - btn_w, cursor - 2, btn_w, 24 );
  	}
  	else
  	{
--		downloadProgress.Hide();
++		downloadText.Hide();
++		timeText.Hide();
+ 		downloadProgress.Hide();
++		infoText.Hide();
  		skipButton.Hide();
 -		downloadText.Hide();
++
++		disconnectButton.SetRect( dlg_w - m - btn_w, cursor, btn_w, btn_h );
  	}
  
  	CalcPosition();
-@@ -325,13 +293,19 @@ bool CMenuConnectionProgress::DrawAnimation()
+@@ -325,13 +340,22 @@ bool CMenuConnectionProgress::DrawAnimation()
  
  void CMenuConnectionProgress::Draw( void )
  {
@@ -6467,6 +6526,9 @@ index 3581908..451becf 100644
  	}
 -	UI_FillRect( 0,0, gpGlobals->scrWidth, gpGlobals->scrHeight, m_iState == STATE_NONE ? 0xFF000000 : 0x40000000 );
 +
++	if( ( m_iState == STATE_DOWNLOAD ) != m_bLayoutDownload )
++		VidInit();
++
 +	const int t = cs16::Px();
 +
 +	UI_FillRect( 0, 0, gpGlobals->scrWidth, gpGlobals->scrHeight, 0x40000000 );
@@ -6476,7 +6538,7 @@ index 3581908..451becf 100644
  	CMenuBaseWindow::Draw();
  }
  
-@@ -349,7 +323,7 @@ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszSer
+@@ -349,7 +373,7 @@ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszSer
  		return;
  
  	menu_connectionprogress->HandleDownload( pszFileName, pszServerName, iCurrent, iTotal, comment );
@@ -6485,20 +6547,20 @@ index 3581908..451becf 100644
  }
  
  void UI_ConnectionProgress_DownloadEnd( void )
-@@ -357,9 +331,10 @@ void UI_ConnectionProgress_DownloadEnd( void )
+@@ -357,9 +381,9 @@ void UI_ConnectionProgress_DownloadEnd( void )
  	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
  		return;
  
-+	// the engine reconnects now
- 	menu_connectionprogress->m_iState = STATE_CONNECTING;
+-	menu_connectionprogress->m_iState = STATE_CONNECTING;
 -	menu_connectionprogress->HandleDisconnect();
 -	menu_connectionprogress->Show();
-+	menu_connectionprogress->HandleConnect( "" );
++	// the files are here, the engine goes on with the resources
++	menu_connectionprogress->HandlePrecache();
 +	menu_connectionprogress->Open();
  }
  
  void UI_ConnectionProgress_Precache( void )
-@@ -368,7 +343,7 @@ void UI_ConnectionProgress_Precache( void )
+@@ -368,7 +392,7 @@ void UI_ConnectionProgress_Precache( void )
  		return;
  
  	menu_connectionprogress->HandlePrecache();
@@ -6507,15 +6569,15 @@ index 3581908..451becf 100644
  }
  
  void UI_ConnectionProgress_Connect( const char *server ) // NULL for local server
-@@ -376,9 +351,15 @@ void UI_ConnectionProgress_Connect( const char *server ) // NULL for local serve
+@@ -376,9 +400,15 @@ void UI_ConnectionProgress_Connect( const char *server ) // NULL for local serve
  	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
  		return;
  
-+	// the window needs something to be drawn over, the main menu is
-+	// opened first, otherwise it would cover the loading window
-+	if( !uiStatic.menu.IsActive() )
-+		UI_Main_Menu();
-+	UI_SetActiveMenu( true );
++	// only the background of the menu stays behind the window, as in the loading
++	// screen of CS 1.6: the menus that were open (server list, main menu) are closed
++	UI_CloseMenu();
++	EngFuncs::KEY_SetDest( KEY_MENU );
++	uiStatic.nextFrameActive = false; // the main menu must not open over the window
 +
  	menu_connectionprogress->m_iState = STATE_MENU;
  	menu_connectionprogress->HandleConnect( server );
@@ -6524,7 +6586,7 @@ index 3581908..451becf 100644
  }
  
  void UI_ConnectionProgress_ChangeLevel( void )
-@@ -388,7 +369,7 @@ void UI_ConnectionProgress_ChangeLevel( void )
+@@ -388,7 +418,7 @@ void UI_ConnectionProgress_ChangeLevel( void )
  
  	menu_connectionprogress->m_iState = STATE_MENU;
  	menu_connectionprogress->SetCommonText( L( "Changing level on server" ) );
@@ -6533,7 +6595,7 @@ index 3581908..451becf 100644
  }
  
  void UI_ConnectionProgress_ParseServerInfo( const char *server )
-@@ -399,7 +380,17 @@ void UI_ConnectionProgress_ParseServerInfo( const char *server )
+@@ -399,7 +429,17 @@ void UI_ConnectionProgress_ParseServerInfo( const char *server )
  	menu_connectionprogress->SetServer( server );
  	menu_connectionprogress->m_iState = STATE_CONNECTING;
  	menu_connectionprogress->SetCommonText( L( "GameUI_ParseServerInfo" ) );
