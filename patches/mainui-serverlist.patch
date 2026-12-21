@@ -6882,10 +6882,10 @@ index 00deec5..a660781 100644
  void CMenuCreateGame::Reload( void )
 diff --git a/menus/Crosshair.cpp b/menus/Crosshair.cpp
 new file mode 100644
-index 0000000..5633d6e
+index 0000000..1512f73
 --- /dev/null
 +++ b/menus/Crosshair.cpp
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,656 @@
 +/*
 +Copyright (C) 1997-2001 Id Software, Inc.
 +Copyright (C) 2025 APAmk2, Vladislav4KZ, Velaron
@@ -6969,14 +6969,15 @@ index 0000000..5633d6e
 +class CSXhairPreview : public CMenuBaseItem
 +{
 +public:
-+	CSXhairPreview() : owner( NULL ), hImage( 0 ), hWhite( 0 )
++	CSXhairPreview() : owner( NULL ), hWhite( 0 )
 +	{
 +		SetBits( iFlags, QMF_INACTIVE );
 +	}
 +
 +	void Load()
 +	{
-+		hImage = EngFuncs::PIC_Load( "gfx/vgui/crosshair.tga", 0 );
++		// gfx/vgui/crosshair.tga has a crosshair baked into the picture,
++		// so it is not used: the preview is drawn over a flat background
 +		hWhite = EngFuncs::PIC_Load( "*white" );
 +	}
 +
@@ -6984,22 +6985,13 @@ index 0000000..5633d6e
 +	{
 +		const int t = cs16::Px();
 +
-+		if ( !hImage )
-+		{
-+			UI_FillRect( m_scPos, m_scSize, uiPromptBgColor );
-+		}
-+		else
-+		{
-+			EngFuncs::PIC_Set( hImage, 255, 255, 255 );
-+			EngFuncs::PIC_DrawTrans( m_scPos, m_scSize );
-+		}
++		UI_FillRect( m_scPos, m_scSize, uiPromptBgColor );
 +
 +		// sunken frame
 +		cs16::Bevel( m_scPos.x - t, m_scPos.y - t, m_scSize.w + t * 2, m_scSize.h + t * 2, 0, false );
 +	}
 +
 +	CMenuCrosshair *owner;
-+	HIMAGE hImage;
 +	HIMAGE hWhite;
 +};
 +
@@ -7486,12 +7478,8 @@ index 0000000..5633d6e
 +
 +void CSXhairPreviewClassic::Draw()
 +{
-+	int length = 10;
-+	int x = m_scPos.x, y = m_scPos.y;
-+	int w = m_scSize.w, h = m_scSize.h;
-+	int delta;
 +	int i = owner->classicColor.idx;
-+	int r = 0, g = 255, b = 0, a = 180;
++	int r = 0, g = 255, b = 0, a = 255;
 +
 +	if ( i >= 0 && i < V_ARRAYSIZE( g_CrosshairColors ) )
 +	{
@@ -7506,36 +7494,41 @@ index 0000000..5633d6e
 +
 +	DrawBackground();
 +
++	// same size rules as the crosshair of the game (CHudAmmo::CalculateCrosshairSize),
++	// drawn in screen pixels so it looks like it does in the match
++	int base;
++
 +	switch ( owner->classicSize.idx )
 +	{
 +	case 1:
-+		length = 10;
++		base = 1024;
 +		break;
 +	case 2:
-+		length = 20;
++		base = 800;
 +		break;
 +	case 3:
-+		length = 30;
++		base = 640;
 +		break;
 +	default:
-+		if ( ScreenWidth < 640 )
-+			length = 30;
-+		else if ( ScreenWidth < 1024 )
-+			length = 20;
++		if ( ScreenWidth > 640 )
++			base = ScreenWidth < 1024 ? 800 : 640;
 +		else
-+			length = 10;
++			base = ScreenWidth;
 +		break;
 +	}
 +
-+	length *= ScreenHeight / 768.0f;
-+	delta = ( w / 2 - length ) * 0.5f;
++	// resting crosshair: distance 4, length 5, like a weapon that is not moving
++	const int dist = (int)( ScreenWidth * 4.0f / base );
++	const int length = Q_max( 1, ScreenWidth * 5 / base );
++	const int cx = m_scPos.x + m_scSize.w / 2;
++	const int cy = m_scPos.y + m_scSize.h / 2;
 +
 +	const bool add = owner->translucent.bChecked;
 +	const int rects[4][4] = {
-+		{ x + w / 2, y + delta, 1, length },
-+		{ x + w / 2, y + h / 2 + delta, 1, length },
-+		{ x + delta, y + h / 2, length, 1 },
-+		{ x + w / 2 + delta, y + h / 2, length, 1 }
++		{ cx - dist - length + 1, cy, length, 1 }, // west
++		{ cx + dist, cy, length, 1 },              // east
++		{ cx, cy - dist - length + 1, 1, length }, // north
++		{ cx, cy + dist, 1, length }               // south
 +	};
 +
 +	for ( int k = 0; k < 4; k++ )
