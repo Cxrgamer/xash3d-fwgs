@@ -12,6 +12,7 @@ but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
+#include <time.h>
 #include "common.h"
 #include "netchan.h"
 #include "net_ws.h"
@@ -54,6 +55,11 @@ typedef struct masterstatic_s
 	struct masterstatic_s *next;
 	qboolean save;
 	qboolean in_flight;
+	qboolean fallback_pending;
+	qboolean using_fallback;
+	qboolean removed;
+	qboolean cache_replayed;
+	double next_query;
 	char base[];
 } masterstatic_t;
 
@@ -80,6 +86,13 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
 #define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
 #define MASTER_PAGE_DELAY               0.25     // seconds between two batch requests, masters ignore clients that ask in a burst
 #define MASTER_FIRST_SEED               "0.0.0.0:0"
+#define MASTER_STATIC_DEFAULT           "http://xash.su/server-list"
+#define MASTER_STATIC_MIRROR            "https://raw.githubusercontent.com/FWGS/server-list/gh-pages"
+#define MASTER_STATIC_INTERVAL          15.0
+#define MASTER_STATIC_MAX_SIZE          (1024 * 1024)
+#define MASTER_STATIC_MAXAGE            (7 * 24 * 3600)
+
+static int NET_LoadMastersVDF( const char *name );
 
 static size_t NET_BuildMasterServerScanRequest( char *buf, size_t size, uint32_t key, qboolean nat, const char *filter, connprotocol_t proto, const char *seed )
 {
@@ -321,45 +334,140 @@ NET_MasterStaticResponse
 
 ========================
 */
+static void NET_MasterStaticCachePath( const masterstatic_t *ms, char *path, size_t size )
+{
+	// Files are stored in the current game directory, separately per source.
+	Q_snprintf( path, size, "masterstatic_%08x.cache", COM_HashKey( ms->base, 1 << 24 ));
+}
+
+static void NET_MasterStaticCacheSave( const masterstatic_t *ms, const byte *data, size_t size )
+{
+	char path[128], tmp[128];
+	uint32_t stamp = (uint32_t)time( NULL );
+	byte *buf = Z_Malloc( sizeof( stamp ) + size );
+
+	NET_MasterStaticCachePath( ms, path, sizeof( path ));
+	Q_snprintf( tmp, sizeof( tmp ), "%s.tmp", path );
+	memcpy( buf, &stamp, sizeof( stamp ));
+	memcpy( buf + sizeof( stamp ), data, size );
+
+	if( !FS_WriteFile( tmp, buf, sizeof( stamp ) + size ) ||
+		!g_fsapi.Rename( tmp, path ))
+	{
+		Con_Reportf( S_WARN "masterstatic: could not save %s\n", path );
+		g_fsapi.Delete( tmp );
+	}
+
+	Mem_Free( buf );
+}
+
+static void NET_MasterStaticCacheReplay( masterstatic_t *ms )
+{
+	char path[128];
+	fs_offset_t size = 0;
+	uint32_t stamp;
+	byte *buf;
+
+	if( ms->cache_replayed )
+		return;
+
+	ms->cache_replayed = true;
+	NET_MasterStaticCachePath( ms, path, sizeof( path ));
+	buf = FS_LoadFile( path, &size, true );
+	if( !buf )
+		return;
+
+	if( size > (fs_offset_t)sizeof( stamp ) &&
+		size <= (fs_offset_t)( MASTER_STATIC_MAX_SIZE + sizeof( stamp )))
+	{
+		memcpy( &stamp, buf, sizeof( stamp ));
+		if( (int64_t)time( NULL ) - (int64_t)stamp <= MASTER_STATIC_MAXAGE )
+		{
+			NET_Config( true, false );
+#if !XASH_DEDICATED
+			CL_NotifyServerListResponse();
+#endif
+			int count = NET_ParseMasterStaticBody( buf + sizeof( stamp ), size - sizeof( stamp ));
+			Con_Reportf( "masterstatic: cache %s yielded %d server(s)\n", path, count );
+		}
+	}
+
+	Mem_Free( buf );
+}
+
+static void NET_MasterStaticFailed( masterstatic_t *ms )
+{
+	// The mirror is the same official published list, not an unrelated master.
+	if( !ms->using_fallback && !Q_stricmp( ms->base, MASTER_STATIC_DEFAULT ))
+		ms->fallback_pending = true;
+
+	NET_MasterStaticCacheReplay( ms );
+}
+
 static void NET_MasterStaticResponse( const char *url, qboolean success, const byte *data, size_t size, void *userdata )
 {
 	masterstatic_t *ms = (masterstatic_t *)userdata;
+	int count = 0;
 
-	if( ms )
-		ms->in_flight = false;
+	if( !ms )
+		return;
 
-	if( !success || !data || size == 0 )
+	ms->in_flight = false;
+	if( ms->removed )
 	{
-		Con_Reportf( "masterstatic: %s returned no data\n", url );
+		Mem_Free( ms );
 		return;
 	}
 
-	NET_Config( true, false ); // allow remote sends
-
-	int count = NET_ParseMasterStaticBody( data, size );
-
-	Con_Reportf( "masterstatic: %s yielded %d server(s)\n", url, count );
-
+	if( success && data && size && size <= MASTER_STATIC_MAX_SIZE )
+	{
+		NET_Config( true, false );
 #if !XASH_DEDICATED
-	CL_NotifyServerListResponse();
+		CL_NotifyServerListResponse();
 #endif
+		count = NET_ParseMasterStaticBody( data, size );
+	}
+
+	if( count > 0 )
+	{
+		NET_MasterStaticCacheSave( ms, data, size );
+		Con_Reportf( "masterstatic: %s yielded %d server(s)\n", url, count );
+	}
+	else
+	{
+		Con_Reportf( "masterstatic: %s returned no usable servers\n", url );
+		NET_MasterStaticFailed( ms );
+	}
+}
+
+static void NET_MasterStaticStart( masterstatic_t *ms, qboolean fallback )
+{
+	const char *gamedir = GI ? GI->gamefolder : "valve";
+	char url[1024];
+
+	ms->using_fallback = fallback;
+	ms->next_query = host.realtime + MASTER_STATIC_INTERVAL;
+	Q_snprintf( url, sizeof( url ), "%s/v1/servers/%s",
+		fallback ? MASTER_STATIC_MIRROR : ms->base, gamedir );
+
+	if( HTTP_GetToMemory( url, NET_MasterStaticResponse, ms ))
+		ms->in_flight = true;
+	else
+		NET_MasterStaticFailed( ms );
 }
 
 static void NET_MasterStaticQuery( void )
 {
-	const char *gamedir = GI ? GI->gamefolder : "valve";
-
 	for( masterstatic_t *ms = ml.static_head; ms; ms = ms->next )
 	{
-		char url[1024];
-
-		if( ms->in_flight )
+		ms->cache_replayed = false;
+		if( ms->in_flight || ms->fallback_pending || host.realtime < ms->next_query )
+		{
+			NET_MasterStaticCacheReplay( ms );
 			continue;
+		}
 
-		Q_snprintf( url, sizeof( url ), "%s/v1/servers/%s", ms->base, gamedir );
-
-		if( HTTP_GetToMemory( url, NET_MasterStaticResponse, ms ))
-			ms->in_flight = true;
+		NET_MasterStaticStart( ms, false );
 	}
 }
 
@@ -379,6 +487,11 @@ Returns true if the GoldSrc masters are going to be asked.
 qboolean NET_MasterBeginRefresh( const char *filter )
 {
 	qboolean throttled = false;
+
+	// Reload files on explicit refresh, not in the per-frame DNS retry loop.
+	NET_LoadMastersVDF( NULL );
+	NET_ClearSendState();
+	NET_MasterStaticQuery();
 
 	if( ml.gs_queried && cl_master_interval.value > 0.0f &&
 		host.realtime - ml.gs_last_query < cl_master_interval.value &&
@@ -440,8 +553,6 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
 		len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), 0, false, filter, PROTO_GOLDSRC, NULL );
 		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
 	}
-
-	NET_MasterStaticQuery();
 
 	if( !wait )
 		NET_ClearSendState();
@@ -535,8 +646,19 @@ NET_MasterFrame
 Sends the batch requests that were delayed by NET_MasterQueryNextPage
 =================
 */
+
 void NET_MasterFrame( void )
 {
+	// Schedule the HTTP fallback outside the HTTP completion callback.
+	for( masterstatic_t *ms = ml.static_head; ms; ms = ms->next )
+	{
+		if( !ms->fallback_pending || ms->in_flight )
+			continue;
+
+		ms->fallback_pending = false;
+		NET_MasterStaticStart( ms, true );
+	}
+
 	for( master_t *master = ml.head; master; master = master->next )
 	{
 		char buf[512];
@@ -809,7 +931,11 @@ static void NET_ClearMasters_f( void )
 	{
 		masterstatic_t *head = ml.static_head;
 		ml.static_head = ml.static_head->next;
-		Mem_Free( head );
+		// HTTP callbacks still own in-flight entries.
+		if( head->in_flight )
+			head->removed = true;
+		else
+			Mem_Free( head );
 	}
 
 	ml.static_tail = NULL;
@@ -886,17 +1012,20 @@ static void NET_LoadMasters( void )
 		if( !Q_strcmp( token, "master" )) // load addr
 		{
 			pfile = COM_ParseFile( pfile, token, sizeof( token ));
+			if( !pfile || !token[0] ) break;
 			master = NET_AddMaster( token );
 		}
 		else if( !Q_strcmp( token, "master6" ))
 		{
 			pfile = COM_ParseFile( pfile, token, sizeof( token ));
+			if( !pfile || !token[0] ) break;
 			master = NET_AddMaster( token );
 			master->v6only = true;
 		}
 		else if( !Q_strcmp( token, "mastergs" ))
 		{
 			pfile = COM_ParseFile( pfile, token, sizeof( token ));
+			if( !pfile || !token[0] ) break;
 			master = NET_AddMaster( token );
 			master->gs = true;
 		}
@@ -999,7 +1128,7 @@ static int NET_ParseMasterVDF( char *data )
 	char *pfile = data;
 
 	// skip UTF-8 BOM
-	if( !memcmp( pfile, "\xEF\xBB\xBF", 3 ))
+	if( Q_strlen( pfile ) >= 3 && !memcmp( pfile, "\xEF\xBB\xBF", 3 ))
 		pfile += 3;
 
 	memset( section, 0, sizeof( section ));
@@ -1035,7 +1164,7 @@ static int NET_ParseMasterVDF( char *data )
 		}
 
 		// "key" "value", only "addr" inside "hl1" matters
-		if( depth >= 2 && depth <= VDF_MAX_DEPTH && !Q_stricmp( key, "addr" ) && !Q_stricmp( section[1], "hl1" ))
+		if( depth >= 2 && depth <= VDF_MAX_DEPTH && !Q_stricmp( key, "addr" ) && !Q_stricmp( section[0], "MasterServers" ) && !Q_stricmp( section[1], "hl1" ))
 		{
 			if( NET_AddMasterGS( value ))
 				count++;
@@ -1055,32 +1184,37 @@ the usual places. Returns how many masters were added, -1 if no file was found
 */
 static int NET_LoadMastersVDF( const char *name )
 {
-	const char *found = NULL;
-	byte *data = NULL;
-	int count;
+	int total = 0;
+	qboolean found = false;
 
 	if( name && name[0] )
 	{
-		data = FS_LoadFile( name, NULL, false );
-		found = name;
+		byte *data = FS_LoadFile( name, NULL, false );
+		if( !data )
+			return -1;
+
+		total = NET_ParseMasterVDF(( char * )data );
+		Mem_Free( data );
+		Con_Reportf( "masterservers: %s added %d GoldSrc master(s)\n", name, total );
+		return total;
 	}
-	else
+
+	// Merge all available paths: an empty/broken first file cannot mask another.
+	for( int i = 0; i < ARRAYSIZE( master_vdf_names ); i++ )
 	{
-		for( int i = 0; i < ARRAYSIZE( master_vdf_names ) && !data; i++ )
-		{
-			data = FS_LoadFile( master_vdf_names[i], NULL, false );
-			found = master_vdf_names[i];
-		}
+		byte *data = FS_LoadFile( master_vdf_names[i], NULL, false );
+		if( !data )
+			continue;
+
+		found = true;
+		int count = NET_ParseMasterVDF(( char * )data );
+		Mem_Free( data );
+		total += count;
+		if( count )
+			Con_Reportf( "masterservers: %s added %d GoldSrc master(s)\n", master_vdf_names[i], count );
 	}
 
-	if( !data )
-		return -1;
-
-	count = NET_ParseMasterVDF(( char * )data );
-	Mem_Free( data );
-
-	Con_Reportf( "masterservers: %s yielded %d GoldSrc master(s)\n", found, count );
-	return count;
+	return found ? total : -1;
 }
 
 static void NET_LoadMastersVDF_f( void )
@@ -1168,8 +1302,8 @@ void NET_InitMasters( void )
 #endif
 	// NOTE: do not use fwgs.github.io for GitHub pages
 	// because org-wide URL is xash.su (for legacy reasons)
-	NET_AddMasterStatic( "http://xash.su/server-list" );
-	// FIXME: https raw.githubcontent source
+	NET_AddMasterStatic( MASTER_STATIC_DEFAULT );
+	// The official gh-pages mirror is used only when the primary fails.
 	// FIXME: cloudflare'd sources both HTTP and HTTPS
 
 	// Valve's own GoldSrc masterserver, it lists the Steam servers of Counter-Strike 1.6.
