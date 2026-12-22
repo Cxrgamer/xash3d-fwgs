@@ -1884,7 +1884,11 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
 	pglTexCoordPointer( 2, GL_FLOAT, 0, g_studio.arraycoord );
 
-	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
+	// GlowShell meshes already contain the entity's RGB in arraycolor.
+	// Do not rely on the current GL color leaking across mesh draws.
+	const qboolean useColorArray = !FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ) ||
+		RI.currententity->curstate.renderfx == kRenderFxGlowShell;
+	if( useColorArray )
 	{
 		pglEnableClientState( GL_COLOR_ARRAY );
 		pglColorPointer( 4, GL_UNSIGNED_BYTE, 0, g_studio.arraycolor );
@@ -1893,7 +1897,7 @@ static void R_StudioDrawArrays( uint startverts, uint startelems )
 	GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1, g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
 	pglDisableClientState( GL_VERTEX_ARRAY );
 	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
-	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
+	if( useColorArray )
 		pglDisableClientState( GL_COLOR_ARRAY );
 }
 
@@ -1947,8 +1951,18 @@ static void R_StudioDrawPoints( void )
 
 	if( !m_pStudioHeader ) return;
 
+	const qboolean glowShell = FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ) &&
+		RI.currententity->curstate.renderfx == kRenderFxGlowShell;
 
 	g_studio.numverts = g_studio.numelems = 0;
+
+	// A black additive shell contributes no light. Avoid drawing it, including
+	// on the attached weapon, without changing the normal model pass.
+	if( glowShell && g_studio.rendermode == kRenderTransAdd &&
+		!RI.currententity->curstate.rendercolor.r &&
+		!RI.currententity->curstate.rendercolor.g &&
+		!RI.currententity->curstate.rendercolor.b )
+		return;
 
 	int m_skinnum = RI.currententity->curstate.skin;
 	mstudiotexture_t *ptexture = (mstudiotexture_t *)((byte *)m_pStudioHeader + m_pStudioHeader->textureindex);
@@ -1994,8 +2008,8 @@ static void R_StudioDrawPoints( void )
 			R_LightStrength( pvertbone[i], pstudioverts[i], g_studio.lightpos[i] );
 	}
 
-	// generate shared normals for properly scaling glowing shell
-	if( RI.currententity->curstate.renderfx == kRenderFxGlowShell )
+	// Only expand geometry during the actual shell pass, not the base model.
+	if( glowShell )
 	{
 		float factor = (1.0f / 128.0f);
 		shellscale = Q_max( factor, RI.currententity->curstate.renderamt * factor );
@@ -2006,7 +2020,7 @@ static void R_StudioDrawPoints( void )
 	int k = 0;
 	for( int j = 0; j < m_pSubModel->nummesh; j++ )
 	{
-		g_nFaceFlags = ptexture[pskinref[pmesh[j].skinref]].flags | g_nForceFaceFlags;
+		g_nFaceFlags = glowShell ? STUDIO_NF_CHROME : ( ptexture[pskinref[pmesh[j].skinref]].flags | g_nForceFaceFlags );
 
 		// fill in sortedmesh info
 		g_studio.meshes[j].flags = g_nFaceFlags;
@@ -2077,7 +2091,9 @@ static void R_StudioDrawPoints( void )
 		pmesh = g_studio.meshes[j].mesh;
 		short *ptricmds = (short *)((byte *)m_pStudioHeader + pmesh->triindex);
 
-		g_nFaceFlags = ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags;
+		// The chrome sprite has its own additive pass; original material flags
+		// must not enable alpha testing or disable blending between shell meshes.
+		g_nFaceFlags = glowShell ? STUDIO_NF_CHROME : ( ptexture[pskinref[pmesh->skinref]].flags | g_nForceFaceFlags );
 
 		float s = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].width;
 		float t = 1.0f / (float)ptexture[pskinref[pmesh->skinref]].height;
@@ -2577,6 +2593,13 @@ static void R_StudioRestoreRenderer( void )
 
 	if( g_studio.rendermode == kRenderTransAdd || g_studio.rendermode == kRenderGlow )
 		R_AllowFog( true );
+
+	// The next draw can be the player's weapon. Restore depth writes after
+	// an additive GlowShell, even when its black shell was skipped.
+	if( RI.currententity && FBitSet( g_nForceFaceFlags, STUDIO_NF_CHROME ) &&
+		RI.currententity->curstate.renderfx == kRenderFxGlowShell &&
+		g_studio.rendermode == kRenderTransAdd )
+		pglDepthMask( GL_TRUE );
 
 	pglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE );
 	pglShadeModel( GL_FLAT );
