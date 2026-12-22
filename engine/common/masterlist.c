@@ -33,6 +33,7 @@ typedef struct master_s
 	double last_heartbeat;
 
 	double resolve_time;
+	unsigned int resolve_failures;
 
 	// GoldSrc masters answer in batches, see NET_MasterQueryNextPage
 	int pages;
@@ -82,7 +83,9 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
 
 #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
 #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
-#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (10.0f)  // negative cache: 10 seconds, a phone often has no network yet when the game starts
+#define MASTER_DNS_RETRY_FIRST           3.0
+#define MASTER_DNS_RETRY_MAX             60.0
+#define MASTER_GOLDSRC_FALLBACK          "ms.varq.net:27010"
 #define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
 #define MASTER_PAGE_DELAY               0.25     // seconds between two batch requests, masters ignore clients that ask in a burst
 #define MASTER_FIRST_SEED               "0.0.0.0:0"
@@ -159,14 +162,22 @@ static net_gai_state_t NET_GetMasterHostByName( master_t *m )
 
 	if( res == NET_EAI_OK )
 	{
+		m->resolve_failures = 0;
 		m->resolve_time = host.realtime + RESOLVE_EXPIRE_SECONDS;
 		return res;
 	}
 
 	if( res == NET_EAI_NONAME )
 	{
-		Con_Reportf( "Can't resolve adr: %s\n", m->address );
-		m->resolve_time = host.realtime + NEGATIVE_RESOLVE_EXPIRE_SECONDS;
+		// Back off on persistent DNS failures. A temporarily offline phone can
+		// still recover during a refresh, without flooding the console.
+		if( !m->resolve_failures )
+			Con_Reportf( "Can't resolve adr: %s (will retry)\n", m->address );
+
+		if( m->resolve_failures < 6 )
+			m->resolve_failures++;
+		double retry = MASTER_DNS_RETRY_FIRST * ( 1u << ( m->resolve_failures - 1 ));
+		m->resolve_time = host.realtime + ( retry < MASTER_DNS_RETRY_MAX ? retry : MASTER_DNS_RETRY_MAX );
 	}
 
 	m->adr.type = 0;
@@ -820,8 +831,39 @@ NET_AddMaster
 Add master to the list
 ========================
 */
+// The retired public Valve UDP discovery hosts no longer resolve. Ignore
+// their old VDF/xashcomm entries, not arbitrary GoldSrc/community masters.
+static qboolean NET_IsRetiredMaster( const char *addr )
+{
+	static const char *const hosts[] =
+	{
+		"hl1master.steampowered.com",
+		"hl2master.steampowered.com",
+		"hl1master.discovery.steamserver.net",
+		"hl2master.discovery.steamserver.net",
+	};
+
+	for( int i = 0; i < ARRAYSIZE( hosts ); i++ )
+	{
+		size_t len = Q_strlen( hosts[i] );
+		if( Q_strnicmp( addr, hosts[i], len ))
+			continue;
+
+		const char *suffix = addr + len;
+		if( *suffix == '.' )
+			suffix++;
+		if( *suffix == '\0' || *suffix == ':' )
+			return true;
+	}
+
+	return false;
+}
+
 static master_t *NET_AddMaster( const char *addr )
 {
+	if( !addr[0] || NET_IsRetiredMaster( addr ))
+		return NULL;
+
 	for( master_t *master = ml.head; master; master = master->next )
 	{
 		if( !Q_stricmp( master->address, addr )) // already exists
@@ -853,6 +895,11 @@ static void NET_AddMaster_f( void )
 	}
 
 	master_t *master = NET_AddMaster( Cmd_Argv( 1 ));
+	if( !master )
+	{
+		Con_Printf( "Invalid or retired UDP master: %s\n", Cmd_Argv( 1 ));
+		return;
+	}
 	master->save = true;
 
 	if( !Q_stricmp( Cmd_Argv( 2 ), "gs" ))
@@ -969,6 +1016,8 @@ static void NET_ListMasters_f( void )
 			Con_Printf( " [%u answer(s), %u server(s)]", master->replies, master->received );
 		else if( master->adr.type != 0 )
 			Con_Printf( " [no answer yet]" );
+		else if( master->resolve_failures )
+			Con_Printf( " [DNS unavailable, retry in %d s]", (int)ceil( Q_max( 0.0, master->resolve_time - host.realtime )));
 
 		Con_Printf( "\n" );
 	}
@@ -1020,14 +1069,16 @@ static void NET_LoadMasters( void )
 			pfile = COM_ParseFile( pfile, token, sizeof( token ));
 			if( !pfile || !token[0] ) break;
 			master = NET_AddMaster( token );
-			master->v6only = true;
+			if( master )
+				master->v6only = true;
 		}
 		else if( !Q_strcmp( token, "mastergs" ))
 		{
 			pfile = COM_ParseFile( pfile, token, sizeof( token ));
 			if( !pfile || !token[0] ) break;
 			master = NET_AddMaster( token );
-			master->gs = true;
+			if( master )
+				master->gs = true;
 		}
 		else if( !Q_strcmp( token, "masterstatic" ))
 		{
@@ -1075,7 +1126,7 @@ Returns true if the list changed.
 */
 static qboolean NET_AddMasterGS( const char *addr )
 {
-	if( !addr[0] )
+	if( !addr[0] || NET_IsRetiredMaster( addr ))
 		return false;
 
 	for( master_t *master = ml.head; master; master = master->next )
@@ -1090,7 +1141,10 @@ static qboolean NET_AddMasterGS( const char *addr )
 		return true;
 	}
 
-	NET_AddMaster( addr )->gs = true;
+	master_t *master = NET_AddMaster( addr );
+	if( !master )
+		return false;
+	master->gs = true;
 	return true;
 }
 
@@ -1306,10 +1360,17 @@ void NET_InitMasters( void )
 	// The official gh-pages mirror is used only when the primary fails.
 	// FIXME: cloudflare'd sources both HTTP and HTTPS
 
-	// Valve's own GoldSrc masterserver, it lists the Steam servers of Counter-Strike 1.6.
-	// Added first so xashcomm.lst and MasterServers.vdf only add what is missing
-	NET_AddMaster( "hl1master.steampowered.com:27010" )->gs = true;
-
+	// Respect the user's GoldSrc masters first, including VDF entries.
 	NET_LoadMasters();
 	NET_LoadMastersVDF( NULL );
+
+	// If no usable GoldSrc master was configured, use a community directory.
+	// This is not Valve's Steam service and does not require an API key.
+	for( master_t *master = ml.head; master; master = master->next )
+	{
+		if( master->gs )
+			return;
+	}
+	NET_AddMasterGS( MASTER_GOLDSRC_FALLBACK );
+	Con_Reportf( "masterservers: using community GoldSrc master %s\n", MASTER_GOLDSRC_FALLBACK );
 }

@@ -3482,10 +3482,10 @@ index 42ae8050..7587426d 100644
  
  	SV_Shutdown( "Server shutdown\n" );
 diff --git a/engine/common/masterlist.c b/engine/common/masterlist.c
-index 1adfa51..c007300 100644
+index ad37398..9b4e109 100644
 --- a/engine/common/masterlist.c
 +++ b/engine/common/masterlist.c
-@@ -73,7 +73,12 @@ static struct masterlist_s
+@@ -74,7 +74,12 @@ static struct masterlist_s
  	// GoldSrc (Steam) masters drop clients that ask too often, see NET_MasterBeginRefresh
  	qboolean gs_queried;
  	qboolean gs_skip;
@@ -3498,24 +3498,22 @@ index 1adfa51..c007300 100644
  } ml;
  
  static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat to console" );
-@@ -82,7 +87,8 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
- 
- #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
- #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
--#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (10.0f)  // negative cache: 10 seconds, a phone often has no network yet when the game starts
-+#define NEGATIVE_RESOLVE_EXPIRE_SECONDS (3.0f)   // negative cache: 3 seconds, a phone often has no network yet when the game starts
+@@ -86,6 +91,7 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
+ #define MASTER_DNS_RETRY_FIRST           3.0
+ #define MASTER_DNS_RETRY_MAX             60.0
+ #define MASTER_GOLDSRC_FALLBACK          "ms.varq.net:27010"
 +#define MASTER_RESOLVE_RETRY_SECONDS    (15.0)   // a refresh keeps trying to resolve the masters this long
  #define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
  #define MASTER_PAGE_DELAY               0.25     // seconds between two batch requests, masters ignore clients that ask in a burst
  #define MASTER_FIRST_SEED               "0.0.0.0:0"
-@@ -215,7 +221,14 @@ static qboolean NET_SendToMasters( netsrc_t sock, size_t len, const void *data,
+@@ -226,7 +232,14 @@ static qboolean NET_SendToMasters( netsrc_t sock, size_t len, const void *data,
  			wait = true;
  			break;
  		case NET_EAI_NONAME:
 -			master->sent = true;
 +			// no network yet or a DNS hiccup: try again for a while instead of
 +			// giving up with an empty list
-+			if( ml.retry_noname )
++			if( ml.retry_noname && master->resolve_time < ml.resolve_until )
 +			{
 +				master->sent = false;
 +				wait = true;
@@ -3524,7 +3522,7 @@ index 1adfa51..c007300 100644
  			break;
  		case NET_EAI_OK:
  			master->sent = true;
-@@ -493,7 +506,8 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+@@ -504,7 +517,8 @@ qboolean NET_MasterBeginRefresh( const char *filter )
  	NET_ClearSendState();
  	NET_MasterStaticQuery();
  
@@ -3534,7 +3532,7 @@ index 1adfa51..c007300 100644
  		host.realtime - ml.gs_last_query < cl_master_interval.value &&
  		!Q_strcmp( ml.filter, filter ))
  		throttled = true;
-@@ -505,7 +519,9 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+@@ -516,7 +530,9 @@ qboolean NET_MasterBeginRefresh( const char *filter )
  
  	// new refresh: GoldSrc masters start again from the first batch
  	ml.gs_queried = true;
@@ -3544,7 +3542,7 @@ index 1adfa51..c007300 100644
  	Q_strncpy( ml.filter, filter, sizeof( ml.filter ));
  
  	for( master_t *master = ml.head; master; master = master->next )
-@@ -521,6 +537,39 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+@@ -532,6 +548,39 @@ qboolean NET_MasterBeginRefresh( const char *filter )
  	return true;
  }
  
@@ -3584,7 +3582,7 @@ index 1adfa51..c007300 100644
  /*
  =================
  NET_MasterSecondsToRetry
-@@ -545,7 +594,10 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
+@@ -556,7 +605,10 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
  {
  	char buf[512];
  	size_t len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), key, nat, filter, PROTO_CURRENT, NULL );
@@ -3596,7 +3594,7 @@ index 1adfa51..c007300 100644
  
  	// goldsrc don't have nat traversal extensions
  	if( !nat && !ml.gs_skip )
-@@ -554,6 +606,9 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
+@@ -565,6 +617,9 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
  		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
  	}
  
@@ -3606,7 +3604,7 @@ index 1adfa51..c007300 100644
  	if( !wait )
  		NET_ClearSendState();
  
-@@ -579,6 +634,9 @@ void NET_MasterReceived( netadr_t from, int count )
+@@ -590,6 +645,9 @@ void NET_MasterReceived( netadr_t from, int count )
  	master->replies++;
  	master->received += count;
  	master->paging = false;
