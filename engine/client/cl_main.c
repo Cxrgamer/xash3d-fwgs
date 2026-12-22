@@ -1408,7 +1408,6 @@ static void CL_SendGetChallenge( netadr_t to )
 
 static void CL_MasterPoolFrame( void );
 static qboolean CL_MasterCacheReplay( void );
-static void CL_MasterCacheRestart( void );
 static void CL_QueryQueueReset( void );
 
 /*
@@ -1929,7 +1928,6 @@ static void CL_InternetServers_f( void )
 	{
 		// show the old list while the masters answer, or if they never do
 		CL_MasterCacheReplay();
-		CL_MasterCacheRestart();
 	}
 	else if( !CL_MasterCacheReplay( ))
 	{
@@ -3139,7 +3137,6 @@ static struct
 	netadr_t list[CL_MASTER_POOL_MAX];
 	int      count;
 	qboolean loaded;
-	qboolean restart; // the next answer of the masters replaces the cache
 	qboolean dirty;   // answers came after the last save
 	double   last_add;
 } cl_master_cache;
@@ -3162,7 +3159,7 @@ static int CL_MasterDedupe( netadr_t *list, int count )
 	return n;
 }
 
-static void CL_MasterCacheSave( void )
+static qboolean CL_MasterCacheSave( void )
 {
 	static netadr_t tmp[CL_MASTER_POOL_MAX];
 	uint32_t hdr[4];
@@ -3171,7 +3168,7 @@ static void CL_MasterCacheSave( void )
 	size_t size;
 
 	if( !cl_master_cache.count )
-		return;
+		return true;
 
 	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
 	n = CL_MasterDedupe( tmp, cl_master_cache.count );
@@ -3193,8 +3190,16 @@ static void CL_MasterCacheSave( void )
 		memcpy( p + 4, &tmp[i].port, 2 );
 	}
 
-	FS_WriteFile( CL_MASTER_CACHE_FILE, buf, size );
+	// Never truncate the last working cache if storage is temporarily unavailable.
+	qboolean saved = FS_WriteFile( CL_MASTER_CACHE_FILE ".tmp", buf, size ) &&
+		g_fsapi.Rename( CL_MASTER_CACHE_FILE ".tmp", CL_MASTER_CACHE_FILE );
+	if( !saved )
+	{
+		Con_Reportf( S_WARN "Could not save %s\n", CL_MASTER_CACHE_FILE );
+		g_fsapi.Delete( CL_MASTER_CACHE_FILE ".tmp" );
+	}
 	Mem_Free( buf );
+	return saved;
 }
 
 static void CL_MasterCacheLoad( void )
@@ -3207,9 +3212,8 @@ static void CL_MasterCacheLoad( void )
 	if( cl_master_cache.loaded )
 		return;
 
-	cl_master_cache.loaded = true;
-
-	buf = FS_LoadFile( CL_MASTER_CACHE_FILE, &size, false );
+	// A missing file must not permanently disable loading on later refreshes.
+	buf = FS_LoadFile( CL_MASTER_CACHE_FILE, &size, true );
 	if( !buf )
 		return;
 
@@ -3243,7 +3247,10 @@ static void CL_MasterCacheLoad( void )
 			cl_master_cache.list[cl_master_cache.count++] = adr;
 	}
 
+	cl_master_cache.count = CL_MasterDedupe( cl_master_cache.list, cl_master_cache.count );
+	cl_master_cache.loaded = true;
 	Mem_Free( buf );
+	Con_Reportf( "Loaded %d cached GoldSrc server(s)\n", cl_master_cache.count );
 }
 
 /*
@@ -3275,25 +3282,20 @@ static qboolean CL_MasterCacheReplay( void )
 
 static void CL_MasterPoolAdd( netadr_t adr )
 {
-	// the masters answered: what they say replaces what was remembered
-	if( cl_master_cache.restart )
-	{
-		cl_master_cache.restart = false;
-		cl_master_cache.count = 0;
-	}
+	qboolean added = CL_QueryQueueAdd( adr );
 
-	if( cl_master_cache.count < CL_MASTER_POOL_MAX )
+	// One master/page may fail while another answers. Merge new unique IPv4
+	// addresses with the previous cache rather than throwing it away.
+	// The old on-disk format contains IPv4 only; IPv6 is still queried live.
+	if( NET_NetadrType( &adr ) != NA_IP )
+		return;
+
+	if( added && cl_master_cache.count < CL_MASTER_POOL_MAX )
 		cl_master_cache.list[cl_master_cache.count++] = adr;
 
 	cl_master_cache.dirty = true;
 	cl_master_cache.last_add = host.realtime;
-
-	CL_QueryQueueAdd( adr );
-}
-
-static void CL_MasterCacheRestart( void )
-{
-	cl_master_cache.restart = true;
+	cl_master_cache.loaded = true;
 }
 
 /*
@@ -3313,8 +3315,10 @@ static void CL_MasterPoolFrame( void )
 	if( cl_master_cache.dirty && ( host.realtime - cl_master_cache.last_add > 8.0 ||
 		( host.realtime - cl_master_cache.last_add > 1.0 && !NET_MasterIsPaging( ))))
 	{
-		cl_master_cache.dirty = false;
-		CL_MasterCacheSave();
+		if( CL_MasterCacheSave() )
+			cl_master_cache.dirty = false;
+		else
+			cl_master_cache.last_add = host.realtime + 8.0;
 	}
 
 	if( cl_master_pool.pos >= cl_master_pool.count )
@@ -4638,6 +4642,8 @@ void CL_Shutdown( void )
 		Host_WriteOpenGLConfig ();
 		Host_WriteVideoConfig ();
 		Touch_WriteConfig();
+		if( cl_master_cache.dirty && CL_MasterCacheSave() )
+			cl_master_cache.dirty = false;
 	}
 
 	Joy_Shutdown ();
