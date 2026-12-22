@@ -660,7 +660,7 @@ index 0000000..f76258f
 +	}
 +}
 diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
-index cda1fd94..ab83970f 100644
+index 1f04db2..ff85372 100644
 --- a/engine/client/cl_main.c
 +++ b/engine/client/cl_main.c
 @@ -64,6 +64,7 @@ CVAR_DEFINE_AUTO( cl_clockreset, "0.1", 0, "frametime delta maximum value before
@@ -884,18 +884,17 @@ index cda1fd94..ab83970f 100644
  
  	Netchan_OutOfBandPrint( NS_CLIENT, to, C2S_BANDWIDTHTEST " %i %i %i\n",
  	    PROTOCOL_VERSION, cls.max_fragment_size, cls.bandwidth_test.challenge );
-@@ -1408,7 +1582,9 @@ static void CL_SendGetChallenge( netadr_t to )
+@@ -1408,6 +1582,9 @@ static void CL_SendGetChallenge( netadr_t to )
  
  static void CL_MasterPoolFrame( void );
  static qboolean CL_MasterCacheReplay( void );
--static void CL_MasterCacheRestart( void );
 +static qboolean CL_MasterCacheHasServers( void );
 +static void CL_MasterCacheBeginRound( void );
 +static void CL_MasterCacheAlive( netadr_t from );
  static void CL_QueryQueueReset( void );
  
  /*
-@@ -1464,7 +1640,7 @@ static void CL_CheckForResend( void )
+@@ -1463,7 +1640,7 @@ static void CL_CheckForResend( void )
  
  	if( res == NET_EAI_NONAME )
  	{
@@ -904,7 +903,7 @@ index cda1fd94..ab83970f 100644
  		return;
  	}
  
-@@ -1481,7 +1657,7 @@ static void CL_CheckForResend( void )
+@@ -1480,7 +1657,7 @@ static void CL_CheckForResend( void )
  		if( cls.bandwidth_test.retry >= CL_TEST_RETRIES )
  		{
  			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
@@ -913,7 +912,7 @@ index cda1fd94..ab83970f 100644
  			return;
  		}
  
-@@ -1493,7 +1669,7 @@ static void CL_CheckForResend( void )
+@@ -1492,7 +1669,7 @@ static void CL_CheckForResend( void )
  		if( cls.connect_retry >= CL_CONNECTION_RETRIES )
  		{
  			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
@@ -922,7 +921,7 @@ index cda1fd94..ab83970f 100644
  			return;
  		}
  
-@@ -1516,7 +1692,7 @@ static void CL_CheckForResend( void )
+@@ -1515,7 +1692,7 @@ static void CL_CheckForResend( void )
  	}
  	else if( !cls.broker_wait )
  	{
@@ -931,7 +930,7 @@ index cda1fd94..ab83970f 100644
  		CL_SendGetChallenge( adr );
  	}
  }
-@@ -1568,9 +1744,8 @@ static void CL_Connect_f( void )
+@@ -1567,9 +1744,8 @@ static void CL_Connect_f( void )
  	Con_Printf( "server %s\n", server );
  	CL_Disconnect();
  
@@ -943,7 +942,7 @@ index cda1fd94..ab83970f 100644
  
  	cls.state = ca_connecting;
  	cls.net_protocol = proto;
-@@ -1843,6 +2018,9 @@ void CL_Disconnect( void )
+@@ -1842,6 +2018,9 @@ void CL_Disconnect( void )
  	cls.signon = 0;
  	cls.net_protocol = PROTO_CURRENT;
  
@@ -953,7 +952,7 @@ index cda1fd94..ab83970f 100644
  	// back to menu in non-developer mode
  	if( host_developer.value || cls.key_dest == key_menu )
  		return;
-@@ -1922,18 +2100,36 @@ static void CL_InternetServers_f( void )
+@@ -1921,17 +2100,36 @@ static void CL_InternetServers_f( void )
  	Q_strncpy( cls.internetservers_customfilter, Cmd_Argv( 1 ), sizeof( cls.internetservers_customfilter ));
  
  	CL_QueryQueueReset();
@@ -966,7 +965,6 @@ index cda1fd94..ab83970f 100644
  	{
 -		// show the old list while the masters answer, or if they never do
 -		CL_MasterCacheReplay();
--		CL_MasterCacheRestart();
 +		// NAT servers are only known by the Xash masters: the remembered list is of
 +		// the servers that accept direct connections, it doesn't belong in this one
 +		if( !NET_HasXashMaster( ))
@@ -998,7 +996,7 @@ index cda1fd94..ab83970f 100644
  	}
  
  	// the key is dead extension, keep for compatibility until we use UDP based master server protocol
-@@ -2029,11 +2225,10 @@ static void CL_Retry_f( void )
+@@ -2027,11 +2225,10 @@ static void CL_Retry_f( void )
  
  	NET_Config( true, !cl_nat.value ); // allow remote
  
@@ -1012,7 +1010,7 @@ index cda1fd94..ab83970f 100644
  
  	cls.state = ca_connecting;
  	cls.connect_time = MAX_HEARTBEAT; // CL_CheckForResend() will fire immediately
-@@ -2530,6 +2725,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
+@@ -2528,6 +2725,7 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
  
  	// tell mainui about server
  	UI_AddServerToList( from, s );
@@ -1020,7 +1018,7 @@ index cda1fd94..ab83970f 100644
  	CL_ServerQueryComplete( from );
  
  	// now process NetAPI requst
-@@ -2943,7 +3139,11 @@ static void CL_ClientConnect( connprotocol_t proto, const char *c, netadr_t from
+@@ -2941,7 +3139,11 @@ static void CL_ClientConnect( connprotocol_t proto, const char *c, netadr_t from
  	}
  
  	CL_Reconnect( true );
@@ -1033,7 +1031,7 @@ index cda1fd94..ab83970f 100644
  }
  
  static void CL_Print( const char *c, const char *args, netadr_t from, sizebuf_t *msg )
-@@ -3025,18 +3225,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
+@@ -3023,18 +3225,18 @@ static void CL_ErrorMsg( const char *c, const char *args, netadr_t from, sizebuf
  	if( msg != NULL && !Q_strcmp( c, S2C_ERRORMSG ))
  	{
  		const char *s = MSG_ReadString( msg );
@@ -1056,7 +1054,7 @@ index cda1fd94..ab83970f 100644
  	}
  
  	// in case we're in console or it's classic mainui which doesn't support messageboxes
-@@ -3057,11 +3257,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
+@@ -3055,11 +3257,12 @@ static void CL_Reject( const char *c, const char *args, netadr_t from )
  	if( !CL_IsFromConnectingServer( from ))
  		return;
  
@@ -1071,7 +1069,7 @@ index cda1fd94..ab83970f 100644
  }
  
  /*
-@@ -3124,37 +3325,75 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
+@@ -3122,36 +3325,76 @@ static qboolean CL_QueryQueueAdd( netadr_t adr )
  =================
  Server cache
  
@@ -1116,7 +1114,6 @@ index cda1fd94..ab83970f 100644
  	int      count;
 +	int      alive_count;
  	qboolean loaded;
--	qboolean restart; // the next answer of the masters replaces the cache
 -	qboolean dirty;   // answers came after the last save
 -	double   last_add;
 +	qboolean round;     // a refresh is running, it ends in CL_MasterCacheEndRound
@@ -1124,6 +1121,7 @@ index cda1fd94..ab83970f 100644
 +	double   round_start;
 +	double   last_add;  // last answer of a master
 +	double   last_send; // last query sent to a server
++	double   next_save_attempt; // avoid repeated writes if storage fails
  } cl_master_cache;
  
 -static int CL_MasterDedupe( netadr_t *list, int count )
@@ -1162,12 +1160,15 @@ index cda1fd94..ab83970f 100644
  
  		list[n++] = list[i];
  	}
-@@ -3162,88 +3401,204 @@ static int CL_MasterDedupe( netadr_t *list, int count )
+@@ -3159,98 +3402,197 @@ static int CL_MasterDedupe( netadr_t *list, int count )
  	return n;
  }
  
+-static qboolean CL_MasterCacheSave( void )
 +static qboolean CL_MasterCacheEntryFromAdr( netadr_t adr, cl_cache_entry_t *entry )
-+{
+ {
+-	static netadr_t tmp[CL_MASTER_POOL_MAX];
+-	uint32_t hdr[4];
 +	// IPv6 is not remembered, the file has room for IPv4 only
 +	if( NET_NetadrType( &adr ) != NA_IP || !adr.port )
 +		return false;
@@ -1193,10 +1194,8 @@ index cda1fd94..ab83970f 100644
 +	Q_snprintf( name, size, CL_MASTER_CACHE_FILE, GI ? GI->gamefolder : "valve" );
 +}
 +
- static void CL_MasterCacheSave( void )
- {
--	static netadr_t tmp[CL_MASTER_POOL_MAX];
--	uint32_t hdr[4];
++static void CL_MasterCacheSave( void )
++{
 +	char name[128], tmpname[144];
 +	uint32_t hdr[4], sum;
  	byte *buf;
@@ -1204,10 +1203,10 @@ index cda1fd94..ab83970f 100644
 +	int i;
  	size_t size;
  
-+	cl_master_cache.dirty = false;
-+
- 	if( !cl_master_cache.count )
- 		return;
+-	if( !cl_master_cache.count )
+-		return true;
++	if( host.realtime < cl_master_cache.next_save_attempt )
++		return;
  
 -	memcpy( tmp, cl_master_cache.list, sizeof( tmp[0] ) * cl_master_cache.count );
 -	n = CL_MasterDedupe( tmp, cl_master_cache.count );
@@ -1227,15 +1226,22 @@ index cda1fd94..ab83970f 100644
  
 -	for( i = 0; i < n; i++ )
 +	for( i = 0; i < cl_master_cache.count; i++ )
-+	{
+ 	{
+-		byte *p = buf + sizeof( hdr ) + i * 6;
 +		byte *p = buf + sizeof( hdr ) + i * CL_MASTER_CACHE_ENTRY;
 +		const cl_cache_entry_t *e = &cl_master_cache.list[i];
-+
+ 
+-		memcpy( p, tmp[i].ip, 4 );
+-		memcpy( p + 4, &tmp[i].port, 2 );
 +		memcpy( p, e->ip, 4 );
 +		memcpy( p + 4, &e->port, 2 );
 +		p[6] = e->misses;
-+	}
-+
+ 	}
+ 
+-	// Never truncate the last working cache if storage is temporarily unavailable.
+-	qboolean saved = FS_WriteFile( CL_MASTER_CACHE_FILE ".tmp", buf, size ) &&
+-		g_fsapi.Rename( CL_MASTER_CACHE_FILE ".tmp", CL_MASTER_CACHE_FILE );
+-	if( !saved )
 +	sum = CL_MasterCacheChecksum( buf, size - sizeof( sum ));
 +	memcpy( buf + size - sizeof( sum ), &sum, sizeof( sum ));
 +
@@ -1244,28 +1250,22 @@ index cda1fd94..ab83970f 100644
 +	CL_MasterCacheFileName( name, sizeof( name ));
 +	Q_snprintf( tmpname, sizeof( tmpname ), "%s.tmp", name );
 +
-+	if( FS_WriteFile( tmpname, buf, size ))
++	// Keep the last valid cache if the temporary write or rename fails.
++	if( FS_WriteFile( tmpname, buf, size ) && FS_Rename( tmpname, name ))
++		cl_master_cache.dirty = false;
++	else
  	{
--		byte *p = buf + sizeof( hdr ) + i * 6;
-+		if( !FS_Rename( tmpname, name ))
-+		{
-+			FS_Delete( name );
- 
--		memcpy( p, tmp[i].ip, 4 );
--		memcpy( p + 4, &tmp[i].port, 2 );
-+			if( !FS_Rename( tmpname, name ))
-+			{
-+				// can't replace it, write it in place then
-+				FS_WriteFile( name, buf, size );
-+				FS_Delete( tmpname );
-+			}
-+		}
+-		Con_Reportf( S_WARN "Could not save %s\n", CL_MASTER_CACHE_FILE );
+-		g_fsapi.Delete( CL_MASTER_CACHE_FILE ".tmp" );
++		Con_Reportf( S_WARN "Could not save %s\n", name );
++		FS_Delete( tmpname );
++		cl_master_cache.next_save_attempt = host.realtime + 8.0;
  	}
- 
--	FS_WriteFile( CL_MASTER_CACHE_FILE, buf, size );
++
  	Mem_Free( buf );
- }
- 
+-	return saved;
++}
++
 +static qboolean CL_MasterCacheParse( const byte *buf, fs_offset_t size )
 +{
 +	uint32_t hdr[4];
@@ -1318,8 +1318,8 @@ index cda1fd94..ab83970f 100644
 +	}
 +
 +	return true;
-+}
-+
+ }
+ 
  static void CL_MasterCacheLoad( void )
  {
 +	char name[128];
@@ -1332,31 +1332,32 @@ index cda1fd94..ab83970f 100644
  	if( cl_master_cache.loaded )
  		return;
  
- 	cl_master_cache.loaded = true;
- 
--	buf = FS_LoadFile( CL_MASTER_CACHE_FILE, &size, false );
+-	// A missing file must not permanently disable loading on later refreshes.
+-	buf = FS_LoadFile( CL_MASTER_CACHE_FILE, &size, true );
 -	if( !buf )
 -		return;
+-
+-	if( size < (fs_offset_t)sizeof( hdr ))
+-	{
+-		Mem_Free( buf );
+-		return;
+-	}
++	cl_master_cache.loaded = true;
+ 
+-	memcpy( hdr, buf, sizeof( hdr ));
+-	n = (int)hdr[3];
 +	CL_MasterCacheFileName( name, sizeof( name ));
  
--	if( size < (fs_offset_t)sizeof( hdr ))
-+	buf = FS_LoadFile( name, &size, false );
+-	if( hdr[0] != CL_MASTER_CACHE_MAGIC || hdr[1] != 1 || n < 0 || n > CL_MASTER_POOL_MAX ||
+-		size < (fs_offset_t)( sizeof( hdr ) + n * 6 ) ||
+-		(int64_t)time( NULL ) - (int64_t)hdr[2] > CL_MASTER_CACHE_MAXAGE )
++	buf = FS_LoadFile( name, &size, true );
 +	if( buf )
  	{
 +		ok = CL_MasterCacheParse( buf, size );
  		Mem_Free( buf );
 -		return;
--	}
- 
--	memcpy( hdr, buf, sizeof( hdr ));
--	n = (int)hdr[3];
--
--	if( hdr[0] != CL_MASTER_CACHE_MAGIC || hdr[1] != 1 || n < 0 || n > CL_MASTER_POOL_MAX ||
--		size < (fs_offset_t)( sizeof( hdr ) + n * 6 ) ||
--		(int64_t)time( NULL ) - (int64_t)hdr[2] > CL_MASTER_CACHE_MAXAGE )
--	{
--		Mem_Free( buf );
--		return;
++
 +		if( !ok )
 +		{
 +			// broken file, it is replaced the next time the list is saved
@@ -1366,8 +1367,8 @@ index cda1fd94..ab83970f 100644
  	}
  
 -	for( i = 0; i < n; i++ )
-+	// the file of older versions has the servers of every game, use it only once
-+	if( !buf )
++	// Try the previous format if the new cache is missing or corrupt.
++	if( !ok )
  	{
 -		const byte *p = buf + sizeof( hdr ) + i * 6;
 -		netadr_t adr = { 0 };
@@ -1389,7 +1390,10 @@ index cda1fd94..ab83970f 100644
 +		}
  	}
  
+-	cl_master_cache.count = CL_MasterDedupe( cl_master_cache.list, cl_master_cache.count );
+-	cl_master_cache.loaded = true;
 -	Mem_Free( buf );
+-	Con_Reportf( "Loaded %d cached GoldSrc server(s)\n", cl_master_cache.count );
 +	if( cl_master_cache.count )
 +		cl_master_cache.count = CL_MasterCacheJoin( cl_master_cache.list, cl_master_cache.count );
 +}
@@ -1407,7 +1411,7 @@ index cda1fd94..ab83970f 100644
  }
  
  /*
-@@ -3255,45 +3610,120 @@ Query the remembered servers again. Returns false if there are none.
+@@ -3262,40 +3604,122 @@ Query the remembered servers again. Returns false if there are none.
  */
  static qboolean CL_MasterCacheReplay( void )
  {
@@ -1429,12 +1433,12 @@ index cda1fd94..ab83970f 100644
 +		memcpy( adr.ip, cl_master_cache.list[i].ip, sizeof( adr.ip ));
 +		adr.port = cl_master_cache.list[i].port;
 +		NET_NetadrSetType( &adr, NA_IP );
++
++		CL_QueryQueueAdd( adr );
++	}
  
 -	for( i = 0; i < n; i++ )
 -		CL_QueryQueueAdd( tmp[i] );
-+		CL_QueryQueueAdd( adr );
-+	}
-+
 +	cl_master_cache.last_send = host.realtime;
  
 -	Con_Printf( "Showing %i servers found last time\n", n );
@@ -1444,47 +1448,43 @@ index cda1fd94..ab83970f 100644
  
  static void CL_MasterPoolAdd( netadr_t adr )
  {
--	// the masters answered: what they say replaces what was remembered
--	if( cl_master_cache.restart )
+-	qboolean added = CL_QueryQueueAdd( adr );
 +	cl_cache_entry_t entry;
 +
 +	cl_master_cache.last_add = host.realtime;
 +
 +	if( CL_MasterCacheUsable() && CL_MasterCacheEntryFromAdr( adr, &entry ))
- 	{
--		cl_master_cache.restart = false;
--		cl_master_cache.count = 0;
--	}
++	{
 +		CL_MasterCacheLoad();
- 
--	if( cl_master_cache.count < CL_MASTER_POOL_MAX )
--		cl_master_cache.list[cl_master_cache.count++] = adr;
++
 +		// full of repeated servers? join them before giving up on this one
 +		if( cl_master_cache.count >= CL_MASTER_POOL_MAX )
 +			cl_master_cache.count = CL_MasterCacheJoin( cl_master_cache.list, cl_master_cache.count );
  
--	cl_master_cache.dirty = true;
--	cl_master_cache.last_add = host.realtime;
+-	// One master/page may fail while another answers. Merge new unique IPv4
+-	// addresses with the previous cache rather than throwing it away.
+-	// The old on-disk format contains IPv4 only; IPv6 is still queried live.
+-	if( NET_NetadrType( &adr ) != NA_IP )
 +		if( cl_master_cache.count < CL_MASTER_POOL_MAX )
 +		{
 +			cl_master_cache.list[cl_master_cache.count++] = entry;
 +			cl_master_cache.dirty = true;
 +		}
 +	}
- 
- 	CL_QueryQueueAdd( adr );
- }
- 
--static void CL_MasterCacheRestart( void )
++
++	CL_QueryQueueAdd( adr );
++}
++
 +// a server answered the query of the list, called for every answer
 +static void CL_MasterCacheAlive( netadr_t from )
- {
--	cl_master_cache.restart = true;
++{
 +	cl_cache_entry_t entry;
 +
 +	if( !cl_master_cache.round || cl_master_cache.alive_count >= CL_MASTER_POOL_MAX )
-+		return;
-+
+ 		return;
+ 
+-	if( added && cl_master_cache.count < CL_MASTER_POOL_MAX )
+-		cl_master_cache.list[cl_master_cache.count++] = adr;
 +	if( CL_MasterCacheEntryFromAdr( from, &entry ))
 +		cl_master_cache.alive[cl_master_cache.alive_count++] = entry;
 +}
@@ -1492,7 +1492,8 @@ index cda1fd94..ab83970f 100644
 +/*
 +=================
 +CL_MasterCacheBeginRound
-+
+ 
+-	cl_master_cache.dirty = true;
 +A new refresh of the list starts, the servers that answer are counted
 +=================
 +*/
@@ -1500,8 +1501,11 @@ index cda1fd94..ab83970f 100644
 +{
 +	cl_master_cache.alive_count = 0;
 +	cl_master_cache.round = CL_MasterCacheUsable();
++	if( !cl_master_cache.count && !cl_master_cache.dirty )
++		cl_master_cache.loaded = false;
 +	cl_master_cache.round_start = host.realtime;
-+	cl_master_cache.last_add = host.realtime;
+ 	cl_master_cache.last_add = host.realtime;
+-	cl_master_cache.loaded = true;
 +	cl_master_cache.last_send = host.realtime;
 +}
 +
@@ -1546,7 +1550,7 @@ index cda1fd94..ab83970f 100644
  }
  
  /*
-@@ -3310,15 +3740,20 @@ static void CL_MasterPoolFrame( void )
+@@ -3312,17 +3736,20 @@ static void CL_MasterPoolFrame( void )
  
  	CL_ServerQueryRetry();
  
@@ -1554,8 +1558,10 @@ index cda1fd94..ab83970f 100644
 -		( host.realtime - cl_master_cache.last_add > 1.0 && !NET_MasterIsPaging( ))))
 +	if( cl_master_pool.pos >= cl_master_pool.count )
  	{
--		cl_master_cache.dirty = false;
--		CL_MasterCacheSave();
+-		if( CL_MasterCacheSave() )
+-			cl_master_cache.dirty = false;
+-		else
+-			cl_master_cache.last_add = host.realtime + 8.0;
 -	}
 +		double idle = host.realtime - Q_max( cl_master_cache.last_add, cl_master_cache.last_send );
 +
@@ -1573,7 +1579,7 @@ index cda1fd94..ab83970f 100644
  
  	if( !cl_master_pool.started )
  	{
-@@ -3333,6 +3768,8 @@ static void CL_MasterPoolFrame( void )
+@@ -3337,6 +3764,8 @@ static void CL_MasterPoolFrame( void )
  	budget = (int)( CL_QUERY_RATE * host.frametime ) + 1;
  	budget = Q_min( Q_max( budget, 10 ), 80 );
  
@@ -1582,7 +1588,7 @@ index cda1fd94..ab83970f 100644
  	while( budget-- > 0 && cl_master_pool.pos < cl_master_pool.count )
  		NET_QueryServerByAddress( cl_master_pool.list[cl_master_pool.pos++], PROTO_GOLDSRC );
  }
-@@ -3719,7 +4156,7 @@ static void CL_ReadPackets( void )
+@@ -3723,7 +4152,7 @@ static void CL_ReadPackets( void )
  		if( host.realtime - cls.netchan.last_received > cl_timeout.value )
  		{
  			Con_Printf( "\nServer connection timed out.\n" );
@@ -1591,7 +1597,7 @@ index cda1fd94..ab83970f 100644
  			return;
  		}
  	}
-@@ -4350,6 +4787,7 @@ static void CL_InitLocal( void )
+@@ -4354,6 +4783,7 @@ static void CL_InitLocal( void )
  	Cvar_RegisterVariable( &cl_dlmax );
  	Cvar_RegisterVariable( &cl_upmax );
  	Cvar_RegisterVariable( &cl_nat );
@@ -1599,7 +1605,7 @@ index cda1fd94..ab83970f 100644
  	Cvar_RegisterVariable( &rate );
  	Cvar_RegisterVariable( &topcolor );
  	Cvar_RegisterVariable( &bottomcolor );
-@@ -4374,6 +4812,7 @@ static void CL_InitLocal( void )
+@@ -4378,6 +4808,7 @@ static void CL_InitLocal( void )
  	Cvar_RegisterVariable( &cl_fixtimerate );
  	Cvar_RegisterVariable( &hud_fontscale );
  	Cvar_RegisterVariable( &hud_fontrender );
@@ -1607,6 +1613,20 @@ index cda1fd94..ab83970f 100644
  	Cvar_RegisterVariable( &hud_scale );
  	Cvar_RegisterVariable( &hud_scale_minimal_width );
  	Cvar_RegisterVariable( &cl_showevents );
+@@ -4642,8 +5073,11 @@ void CL_Shutdown( void )
+ 		Host_WriteOpenGLConfig ();
+ 		Host_WriteVideoConfig ();
+ 		Touch_WriteConfig();
+-		if( cl_master_cache.dirty && CL_MasterCacheSave() )
+-			cl_master_cache.dirty = false;
++		if( cl_master_cache.dirty )
++		{
++			cl_master_cache.next_save_attempt = 0;
++			CL_MasterCacheSave();
++		}
+ 	}
+ 
+ 	Joy_Shutdown ();
 diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
 index 74220429..f7ec0e85 100644
 --- a/engine/client/cl_scrn.c
@@ -3462,10 +3482,10 @@ index 42ae8050..7587426d 100644
  
  	SV_Shutdown( "Server shutdown\n" );
 diff --git a/engine/common/masterlist.c b/engine/common/masterlist.c
-index 2cf15e44..edf81db6 100644
+index 1adfa51..c007300 100644
 --- a/engine/common/masterlist.c
 +++ b/engine/common/masterlist.c
-@@ -67,7 +67,12 @@ static struct masterlist_s
+@@ -73,7 +73,12 @@ static struct masterlist_s
  	// GoldSrc (Steam) masters drop clients that ask too often, see NET_MasterBeginRefresh
  	qboolean gs_queried;
  	qboolean gs_skip;
@@ -3478,7 +3498,7 @@ index 2cf15e44..edf81db6 100644
  } ml;
  
  static CVAR_DEFINE_AUTO( sv_verbose_heartbeats, "0", 0, "print every heartbeat to console" );
-@@ -76,7 +81,8 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
+@@ -82,7 +87,8 @@ static CVAR_DEFINE_AUTO( cl_master_pages, "30", FCVAR_ARCHIVE, "how many batches
  
  #define HEARTBEAT_SECONDS               ((sv_nat.value > 0.0f) ? 60.0f : 300.0f) // 1 or 5 minutes
  #define RESOLVE_EXPIRE_SECONDS          (60.0f)  // positive cache: 1 minute
@@ -3488,7 +3508,7 @@ index 2cf15e44..edf81db6 100644
  #define MASTER_PAGE_TIMEOUT             2.0      // seconds to wait for the next batch before giving up on it
  #define MASTER_PAGE_DELAY               0.25     // seconds between two batch requests, masters ignore clients that ask in a burst
  #define MASTER_FIRST_SEED               "0.0.0.0:0"
-@@ -202,7 +208,14 @@ static qboolean NET_SendToMasters( netsrc_t sock, size_t len, const void *data,
+@@ -215,7 +221,14 @@ static qboolean NET_SendToMasters( netsrc_t sock, size_t len, const void *data,
  			wait = true;
  			break;
  		case NET_EAI_NONAME:
@@ -3504,17 +3524,17 @@ index 2cf15e44..edf81db6 100644
  			break;
  		case NET_EAI_OK:
  			master->sent = true;
-@@ -380,7 +393,8 @@ qboolean NET_MasterBeginRefresh( const char *filter )
- {
- 	qboolean throttled = false;
+@@ -493,7 +506,8 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+ 	NET_ClearSendState();
+ 	NET_MasterStaticQuery();
  
 -	if( ml.gs_queried && cl_master_interval.value > 0.0f &&
-+	// a refresh that got nothing from the masters doesn't count, asking again is the only way to get a list
++	// a refresh that got nothing from the masters doesn't count
 +	if( ml.gs_queried && ml.gs_got_list && cl_master_interval.value > 0.0f &&
  		host.realtime - ml.gs_last_query < cl_master_interval.value &&
  		!Q_strcmp( ml.filter, filter ))
  		throttled = true;
-@@ -392,7 +406,9 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+@@ -505,7 +519,9 @@ qboolean NET_MasterBeginRefresh( const char *filter )
  
  	// new refresh: GoldSrc masters start again from the first batch
  	ml.gs_queried = true;
@@ -3524,7 +3544,7 @@ index 2cf15e44..edf81db6 100644
  	Q_strncpy( ml.filter, filter, sizeof( ml.filter ));
  
  	for( master_t *master = ml.head; master; master = master->next )
-@@ -408,6 +424,39 @@ qboolean NET_MasterBeginRefresh( const char *filter )
+@@ -521,6 +537,39 @@ qboolean NET_MasterBeginRefresh( const char *filter )
  	return true;
  }
  
@@ -3564,7 +3584,7 @@ index 2cf15e44..edf81db6 100644
  /*
  =================
  NET_MasterSecondsToRetry
-@@ -432,7 +481,10 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
+@@ -545,7 +594,10 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
  {
  	char buf[512];
  	size_t len = NET_BuildMasterServerScanRequest( buf, sizeof( buf ), key, nat, filter, PROTO_CURRENT, NULL );
@@ -3576,21 +3596,17 @@ index 2cf15e44..edf81db6 100644
  
  	// goldsrc don't have nat traversal extensions
  	if( !nat && !ml.gs_skip )
-@@ -441,7 +493,12 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
+@@ -554,6 +606,9 @@ qboolean NET_MasterQuery( uint32_t key, qboolean nat, const char *filter )
  		wait |= NET_SendToMasters( NS_CLIENT, len, buf, PROTO_GOLDSRC );
  	}
  
--	NET_MasterStaticQuery();
-+	// only a refresh retries the names, the shutdown must not wait for them
++	// Only a refresh retries the names; shutdown must not wait for them.
 +	ml.retry_noname = false;
 +
-+	// the static lists only have servers that accept direct connections
-+	if( !nat )
-+		NET_MasterStaticQuery();
- 
  	if( !wait )
  		NET_ClearSendState();
-@@ -468,6 +525,9 @@ void NET_MasterReceived( netadr_t from, int count )
+ 
+@@ -579,6 +634,9 @@ void NET_MasterReceived( netadr_t from, int count )
  	master->replies++;
  	master->received += count;
  	master->paging = false;
