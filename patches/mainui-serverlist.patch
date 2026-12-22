@@ -6123,7 +6123,7 @@ index 6e0a981..b0ff255 100644
 -ADD_MENU( menu_options, CMenuOptions, UI_Options_Menu );
 +// UI_Options_Menu is provided by menus/OptionsDialog.cpp (CS 1.6 style tabbed window)
 diff --git a/menus/ConnectionProgress.cpp b/menus/ConnectionProgress.cpp
-index 3581908..54ebcb2 100644
+index 3581908..ab28e7f 100644
 --- a/menus/ConnectionProgress.cpp
 +++ b/menus/ConnectionProgress.cpp
 @@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -6303,7 +6303,7 @@ index 3581908..54ebcb2 100644
  void CMenuConnectionProgress::HandleDisconnect( void )
  {
  	if( m_iState == STATE_NONE )
-@@ -174,29 +205,14 @@ void CMenuConnectionProgress::HandleDisconnect( void )
+@@ -174,143 +205,134 @@ void CMenuConnectionProgress::HandleDisconnect( void )
  		return;
  	}
  
@@ -6338,15 +6338,30 @@ index 3581908..54ebcb2 100644
  	VidInit();
  }
  
-@@ -206,111 +222,110 @@ void CMenuConnectionProgress::Disconnect()
- 	{
- 		EngFuncs::ClientCmd( true, "http_clear\n" );
- 		m_iState = STATE_CONNECTING;
+ void CMenuConnectionProgress::Disconnect()
+ {
+-	if( m_iState == STATE_DOWNLOAD )
+-	{
+-		EngFuncs::ClientCmd( true, "http_clear\n" );
+-		m_iState = STATE_CONNECTING;
 -		HandleDisconnect();
- 	}
- 
- 	EngFuncs::ClientCmd( false, "disconnect\n");
+-	}
++	const bool downloading = ( m_iState == STATE_DOWNLOAD );
++
++	// Close the progress dialog before cancelling HTTP or the connection.
++	// It is the only window in the stack, so Hide() alone cannot remove it:
++	// CWindowStack::Remove keeps the last menu open.
 +	HandleDisconnect();
++	UI_CloseMenu();
++
++	// Queue both operations together, before the next menu frame. An HTTP
++	// completion callback must not be able to reopen the progress window.
++	EngFuncs::ClientCmd( false, downloading ? "http_clear\ndisconnect\n" : "disconnect\n" );
+ 
+-	EngFuncs::ClientCmd( false, "disconnect\n");
++	// Explicit user cancellation returns to the main menu. Keep this out of
++	// HandleDisconnect(), which is also used by error/message-box callbacks.
++	UI_SetActiveMenu( true );
  }
  
  void CMenuConnectionProgress::_Init( void )
@@ -6512,7 +6527,7 @@ index 3581908..54ebcb2 100644
  	}
  
  	CalcPosition();
-@@ -325,13 +340,22 @@ bool CMenuConnectionProgress::DrawAnimation()
+@@ -325,13 +347,22 @@ bool CMenuConnectionProgress::DrawAnimation()
  
  void CMenuConnectionProgress::Draw( void )
  {
@@ -6538,7 +6553,7 @@ index 3581908..54ebcb2 100644
  	CMenuBaseWindow::Draw();
  }
  
-@@ -349,7 +373,7 @@ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszSer
+@@ -349,7 +380,7 @@ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszSer
  		return;
  
  	menu_connectionprogress->HandleDownload( pszFileName, pszServerName, iCurrent, iTotal, comment );
@@ -6547,7 +6562,7 @@ index 3581908..54ebcb2 100644
  }
  
  void UI_ConnectionProgress_DownloadEnd( void )
-@@ -357,9 +381,9 @@ void UI_ConnectionProgress_DownloadEnd( void )
+@@ -357,9 +388,9 @@ void UI_ConnectionProgress_DownloadEnd( void )
  	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
  		return;
  
@@ -6560,7 +6575,7 @@ index 3581908..54ebcb2 100644
  }
  
  void UI_ConnectionProgress_Precache( void )
-@@ -368,7 +392,7 @@ void UI_ConnectionProgress_Precache( void )
+@@ -368,7 +399,7 @@ void UI_ConnectionProgress_Precache( void )
  		return;
  
  	menu_connectionprogress->HandlePrecache();
@@ -6569,7 +6584,7 @@ index 3581908..54ebcb2 100644
  }
  
  void UI_ConnectionProgress_Connect( const char *server ) // NULL for local server
-@@ -376,9 +400,15 @@ void UI_ConnectionProgress_Connect( const char *server ) // NULL for local serve
+@@ -376,9 +407,15 @@ void UI_ConnectionProgress_Connect( const char *server ) // NULL for local serve
  	if( menu_connectionprogress->m_iState == STATE_CONSOLE )
  		return;
  
@@ -6586,7 +6601,7 @@ index 3581908..54ebcb2 100644
  }
  
  void UI_ConnectionProgress_ChangeLevel( void )
-@@ -388,7 +418,7 @@ void UI_ConnectionProgress_ChangeLevel( void )
+@@ -388,7 +425,7 @@ void UI_ConnectionProgress_ChangeLevel( void )
  
  	menu_connectionprogress->m_iState = STATE_MENU;
  	menu_connectionprogress->SetCommonText( L( "Changing level on server" ) );
@@ -6595,7 +6610,7 @@ index 3581908..54ebcb2 100644
  }
  
  void UI_ConnectionProgress_ParseServerInfo( const char *server )
-@@ -399,7 +429,17 @@ void UI_ConnectionProgress_ParseServerInfo( const char *server )
+@@ -399,7 +436,17 @@ void UI_ConnectionProgress_ParseServerInfo( const char *server )
  	menu_connectionprogress->SetServer( server );
  	menu_connectionprogress->m_iState = STATE_CONNECTING;
  	menu_connectionprogress->SetCommonText( L( "GameUI_ParseServerInfo" ) );

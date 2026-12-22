@@ -12,6 +12,7 @@ but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
+#include "utflib.h"
 #include "common.h"
 #include "input.h"
 #include "client.h"
@@ -1657,31 +1658,133 @@ static float Touch_EditCorner( void )
 	return Q_max( 6.0f, refState.height / 60.0f );
 }
 
-static void Touch_DrawCenteredText( float x, float y, float w, float h, const char *text, const rgba_t color )
+// The editor is drawn by the engine, not by the localized mainui DLL.
+enum { TOUCH_LANG_EN, TOUCH_LANG_ES, TOUCH_LANG_PT, TOUCH_LANG_RU };
+typedef struct
 {
-	int tw = 0, th = 0;
+	const char *save, *cancel, *hide, *show, *title, *help;
+	const char *name, *texture, *command;
+} touch_editor_strings_t;
 
-	Con_DrawStringLen( text, &tw, &th );
-	Con_DrawString( x + ( w - tw ) * 0.5f, y + ( h - th ) * 0.5f, text, color );
+static const touch_editor_strings_t touch_editor_strings[] = {
+	{ "Save and close", "Cancel and reset", "Hide button", "Show button",
+	  "Button editor", "Drag a button to move it; use a second finger to resize it.",
+	  "Button: %s", "Texture: %s", "Command: %s" },
+	{ "Guardar y cerrar", "Cancelar y restablecer", "Ocultar botón", "Mostrar botón",
+	  "Editor de botones", "Arrastra un botón para moverlo; usa un segundo dedo para cambiar su tamaño.",
+	  "Botón: %s", "Textura: %s", "Comando: %s" },
+	{ "Salvar e fechar", "Cancelar e restaurar", "Ocultar botão", "Mostrar botão",
+	  "Editor de botões", "Arraste um botão para movê-lo; use outro dedo para redimensioná-lo.",
+	  "Botão: %s", "Textura: %s", "Comando: %s" },
+	{ "Сохранить и закрыть", "Отменить и сбросить", "Скрыть кнопку", "Показать кнопку",
+	  "Редактор кнопок", "Перетащите кнопку; вторым пальцем измените её размер.",
+	  "Кнопка: %s", "Текстура: %s", "Команда: %s" },
+};
+
+static int Touch_EditorLanguage( void )
+{
+	const char *lang = Cvar_VariableString( "ui_language" );
+
+	if( !Q_stricmp( lang, "spanish" )) return TOUCH_LANG_ES;
+	if( !Q_stricmp( lang, "portuguese" )) return TOUCH_LANG_PT;
+	if( !Q_stricmp( lang, "russian" )) return TOUCH_LANG_RU;
+	return TOUCH_LANG_EN;
 }
 
-// text cut at the end so it never runs over what is next to it
+// The console codepage/font settings are independent of ui_language. Use the
+// codepage-specific fonts shipped in xash-extras, without changing global cvars.
+// Texture handles are shared with the renderer's console font cache; never free
+// them here. Validate the handle by name after a console/video font reload.
+static cl_font_t *Touch_EditorFont( int lang )
+{
+	static cl_font_t fonts[2];
+	const int index = lang == TOUCH_LANG_RU ? 0 : 1;
+	const char *path = index == 0 ? "font0_cp1251.fnt" : "font0_cp1252.fnt";
+	cl_font_t *font = &fonts[index];
+	const float scale = Q_max( 1.0f, Cvar_VariableValue( "con_fontscale" ));
+
+	if( lang == TOUCH_LANG_EN )
+		return NULL; // retain the normal console font for English
+
+	if( font->valid && ( font->scale != scale ||
+		ref.dllFuncs.GL_FindTexture( path ) != font->hFontTexture ))
+		memset( font, 0, sizeof( *font ));
+
+	if( !font->valid && !Con_LoadVariableWidthFont( path, font, scale,
+		Cvar_FindVar( "con_fontrender" ), TF_FONT|TF_NEAREST ))
+		return NULL;
+
+	return font;
+}
+
+static void Touch_EditorEncode( char *dst, size_t size, const char *text, int lang, const cl_font_t *font )
+{
+	if( !font )
+	{
+		Q_strncpy( dst, text, size );
+		return;
+	}
+
+	size_t left = Q_strlen( text );
+	size_t out = 0;
+	while( left && out + 1 < size )
+	{
+		uint32_t ch;
+		size_t n = Q_DecodeUTF8Char( text, left, &ch );
+		dst[out++] = (char)( lang == TOUCH_LANG_RU ? Q_UnicodeToCP1251( ch ) : Q_UnicodeToCP1252( ch ));
+		text += n;
+		left -= n;
+	}
+	dst[out] = 0;
+}
+
+static void Touch_EditorMeasure( cl_font_t *font, const char *text, int *w, int *h )
+{
+	if( font ) CL_DrawStringLen( font, text, w, h, 0 );
+	else Con_DrawStringLen( text, w, h );
+}
+
+static void Touch_EditorDraw( cl_font_t *font, float x, float y, const char *text, const rgba_t color )
+{
+	if( font ) CL_DrawString( x, y, text, color, font, 0 );
+	else Con_DrawString( x, y, text, color );
+}
+
+static void Touch_EditorFit( cl_font_t *font, char *buf, float maxw, int *tw, int *th )
+{
+	size_t len = Q_strlen( buf );
+	Touch_EditorMeasure( font, buf, tw, th );
+	while( *tw > maxw && len )
+	{
+		// encoded font text is single-byte; the fallback is UTF-8
+		len = font ? len - 1 : Q_UTF8PrevChar( buf, len );
+		buf[len] = 0;
+		Touch_EditorMeasure( font, buf, tw, th );
+	}
+}
+
+static void Touch_DrawCenteredText( float x, float y, float w, float h, const char *text, const rgba_t color )
+{
+	char buf[256];
+	int tw = 0, th = 0;
+	int lang = Touch_EditorLanguage();
+	cl_font_t *font = Touch_EditorFont( lang );
+
+	Touch_EditorEncode( buf, sizeof( buf ), text, lang, font );
+	Touch_EditorFit( font, buf, Q_max( 0.0f, w - Touch_EditLineWidth() * 12 ), &tw, &th );
+	Touch_EditorDraw( font, x + ( w - tw ) * 0.5f, y + ( h - th ) * 0.5f, buf, color );
+}
+
 static void Touch_DrawFittedText( float x, float y, float maxw, const char *text, const rgba_t color )
 {
 	char buf[256];
-	int tw = 0, len;
+	int tw = 0;
+	int lang = Touch_EditorLanguage();
+	cl_font_t *font = Touch_EditorFont( lang );
 
-	Q_strncpy( buf, text, sizeof( buf ));
-	len = Q_strlen( buf );
-	Con_DrawStringLen( buf, &tw, NULL );
-
-	while( tw > maxw && len > 1 )
-	{
-		buf[--len] = 0;
-		Con_DrawStringLen( buf, &tw, NULL );
-	}
-
-	Con_DrawString( x, y, buf, color );
+	Touch_EditorEncode( buf, sizeof( buf ), text, lang, font );
+	Touch_EditorFit( font, buf, maxw, &tw, NULL );
+	Touch_EditorDraw( font, x, y, buf, color );
 }
 
 // frame of a button of the user while the editor is open
@@ -1725,6 +1828,7 @@ static void Touch_DrawEditBox( const touch_button_t *b )
 
 static void Touch_DrawEditorButtons( void )
 {
+	const touch_editor_strings_t *tr = &touch_editor_strings[Touch_EditorLanguage()];
 	for( touch_button_t *b = touch.list_edit.first; b; b = b->next )
 	{
 		const float x = TO_SCRN_X( b->x1 ), y = TO_SCRN_Y( b->y1 );
@@ -1740,20 +1844,20 @@ static void Touch_DrawEditorButtons( void )
 
 		if( !Q_strcmp( b->name, "close" ))
 		{
-			label = "Guardar y cerrar";
+			label = tr->save;
 			primary = true;
 		}
 		else if( !Q_strcmp( b->name, "cancel" ))
-			label = "Cancelar y restablecer";
+			label = tr->cancel;
 		else if( !Q_strcmp( b->name, "showhide" ))
 		{
 			if( !touch.selection )
 			{
-				label = "Ocultar boton";
+				label = tr->hide;
 				MakeRGBA( text, 120, 126, 140, 255 ); // nothing selected
 			}
 			else
-				label = FBitSet( touch.selection->flags, TOUCH_FL_HIDE ) ? "Mostrar boton" : "Ocultar boton";
+				label = FBitSet( touch.selection->flags, TOUCH_FL_HIDE ) ? tr->show : tr->hide;
 		}
 
 		if( primary )
@@ -1781,20 +1885,24 @@ static void Touch_DrawEditorButtons( void )
 static void Touch_DrawEditorPanel( void )
 {
 	const char *lines[5];
+	int lang = Touch_EditorLanguage();
+	const touch_editor_strings_t *tr = &touch_editor_strings[lang];
+	cl_font_t *font = Touch_EditorFont( lang );
+	char encoded[256];
 	char name[MAX_VA_STRING], texture[MAX_VA_STRING], command[MAX_VA_STRING];
 	rgba_t fill = { 28, 31, 41, 240 }, frame = { 255, 255, 255, 40 };
 	rgba_t white = { 232, 235, 242, 255 }, orange = { 255, 160, 0, 255 };
 	int count = 0, i, tw, th = 0, maxw = 0, pad;
 	float x, y, w, h;
 
-	lines[count++] = "Editor de botones";
-	lines[count++] = "Arrastra un boton para moverlo; con un segundo dedo cambias su tamano.";
+	lines[count++] = tr->title;
+	lines[count++] = tr->help;
 
 	if( touch.selection )
 	{
-		Q_snprintf( name, sizeof( name ), "Boton: %s", touch.selection->name );
-		Q_snprintf( texture, sizeof( texture ), "Textura: %s", touch.selection->texture );
-		Q_snprintf( command, sizeof( command ), "Comando: %s", touch.selection->command );
+		Q_snprintf( name, sizeof( name ), tr->name, touch.selection->name );
+		Q_snprintf( texture, sizeof( texture ), tr->texture, touch.selection->texture );
+		Q_snprintf( command, sizeof( command ), tr->command, touch.selection->command );
 		lines[count++] = name;
 		lines[count++] = texture;
 		lines[count++] = command;
@@ -1802,7 +1910,8 @@ static void Touch_DrawEditorPanel( void )
 
 	for( i = 0; i < count; i++ )
 	{
-		Con_DrawStringLen( lines[i], &tw, &th );
+		Touch_EditorEncode( encoded, sizeof( encoded ), lines[i], lang, font );
+		Touch_EditorMeasure( font, encoded, &tw, &th );
 		maxw = Q_max( maxw, tw );
 	}
 
